@@ -6690,4 +6690,57 @@ class ScoreModuleTest {
         val noop = ScoreEditing.clearVelocitiesOnSelection(cleared, selection)
         assertSame(cleared, noop)
     }
+
+    @Test
+    fun loopModeStartsAtLoopStartWhenCursorIsOutsideLoop() {
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val d4 = SpelledPitch(NoteLetter.D, 0, 4)
+        val e4 = SpelledPitch(NoteLetter.E, 0, 4)
+        val f4 = SpelledPitch(NoteLetter.F, 0, 4)
+
+        val module = ScoreModule()
+        val engine = TestEngine()
+        module.setEngine(engine)
+        val receiver = VoiceReceiver()
+        module.output.connect(receiver.inJack)
+
+        module.scoreData.replaceMeasures(
+            listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE))),
+                ScoreMeasure(2, listOf(ScoreItem.Note(d4, NoteDuration.WHOLE))),
+                ScoreMeasure(3, listOf(ScoreItem.Note(e4, NoteDuration.WHOLE))),
+                ScoreMeasure(4, listOf(ScoreItem.Note(f4, NoteDuration.WHOLE))),
+            )
+        )
+        module.setLoopRange(1, 2) // measures 2..3 (D4, E4)
+        module.loopMode = true
+
+        // 1. Cursor before the loop (measure 1 / index 0) -> starts at loop start (D4)
+        module.cursorPosition = ScoreCursorPosition(0, 0)
+        module.startPlaybackFromCursor(ScoreTime(0L))
+        engine.scheduled.sortedBy { it.first.nanoseconds }.forEach { (_, action) -> action() }
+        val beforeFirst = receiver.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
+        assertEquals(listOf(d4.midiPitch.toDouble(), e4.midiPitch.toDouble()), beforeFirst.map { it.value })
+        module.stop.receive(Message.FloatValue(ScoreTime(10_000_000_000L), 1.0))
+
+        // 2. Cursor after the loop (measure 4 / index 3) -> starts at loop start (D4)
+        receiver.received.clear()
+        engine.scheduled.clear()
+        module.cursorPosition = ScoreCursorPosition(3, 0)
+        module.startPlaybackFromCursor(ScoreTime(20_000_000_000L))
+        engine.scheduled.sortedBy { it.first.nanoseconds }.forEach { (_, action) -> action() }
+        val afterLast = receiver.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
+        assertEquals(listOf(d4.midiPitch.toDouble(), e4.midiPitch.toDouble()), afterLast.map { it.value })
+        module.stop.receive(Message.FloatValue(ScoreTime(30_000_000_000L), 1.0))
+
+        // 3. Cursor inside the loop (measure 3 / index 2) -> starts at cursor (E4)
+        receiver.received.clear()
+        engine.scheduled.clear()
+        module.cursorPosition = ScoreCursorPosition(2, 0)
+        module.startPlaybackFromCursor(ScoreTime(40_000_000_000L))
+        engine.scheduled.sortedBy { it.first.nanoseconds }.forEach { (_, action) -> action() }
+        val insideLoop = receiver.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
+        assertEquals(listOf(e4.midiPitch.toDouble()), insideLoop.map { it.value })
+        module.stop.receive(Message.FloatValue(ScoreTime(50_000_000_000L), 1.0))
+    }
 }

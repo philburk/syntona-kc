@@ -861,7 +861,7 @@ class ScoreModule : Module("score"), EngineAware {
     }
 
     internal fun startPlaybackFromCursor(now: ScoreTime = ScoreClock.now()) {
-        startPlayback(now, startCursor = cursorPosition)
+        startPlayback(now, startCursor = cursorPosition, snapOutsideLoopToLoopStart = true)
     }
 
     /**
@@ -894,6 +894,7 @@ class ScoreModule : Module("score"), EngineAware {
         startCursor: ScoreCursorPosition? = null,
         explicitStartTick: RationalTicks? = null,
         keepRealTimeRecording: Boolean = false,
+        snapOutsideLoopToLoopStart: Boolean = false,
     ) {
         if (isPlaying) stopPlayback(now, keepRealTimeRecording = keepRealTimeRecording || isRealTimeRecording)
         val e = engine ?: return
@@ -945,6 +946,7 @@ class ScoreModule : Module("score"), EngineAware {
             skipAtOrBeforeTick = null,
             engine = e,
             allowEmptyCursorAbort = targetCursor != null && !loopMode && !isRealTimeRecording,
+            snapOutsideLoopToLoopStart = snapOutsideLoopToLoopStart,
         )
         if (!ok) {
             isPlaying = false
@@ -998,6 +1000,7 @@ class ScoreModule : Module("score"), EngineAware {
         skipAtOrBeforeTick: Double?,
         engine: DataFlowEngine,
         allowEmptyCursorAbort: Boolean = false,
+        snapOutsideLoopToLoopStart: Boolean = false,
     ): Boolean {
         val nsPerTick = playbackNsPerTick
         val staffIds = scoreData.allStaffIds()
@@ -1116,7 +1119,10 @@ class ScoreModule : Module("score"), EngineAware {
         val loopEndTick = measureEndTicks.getOrElse(loopRange.last) { totalScoreEndTick }
 
         var resolvedStartTick = cycleStartTick
-        if (loopMode && skipAtOrBeforeTick == null && resolvedStartTick >= totalScoreEndTick) {
+        if (loopMode && skipAtOrBeforeTick == null &&
+            (resolvedStartTick >= totalScoreEndTick ||
+                (snapOutsideLoopToLoopStart && (resolvedStartTick < loopStartTick || resolvedStartTick >= loopEndTick)))
+        ) {
             resolvedStartTick = loopStartTick
         }
         val cycleEndTick = if (loopMode && resolvedStartTick < loopEndTick) {
