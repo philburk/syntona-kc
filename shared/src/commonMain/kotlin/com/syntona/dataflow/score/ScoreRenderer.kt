@@ -154,6 +154,20 @@ data class ScorePlacedTechnique(
     val location: ScoreTechniqueLocation get() = ScoreTechniqueLocation(measureIdx, itemIdx, staff = staff)
 }
 
+data class ScorePlacedTempo(
+    val measureIdx: Int,
+    val marking: ScoreTempoMarking,
+    val x: Float,
+    val baselineY: Float,
+    val noteX: Float,
+    val dotX: Float?,
+    val textX: Float,
+    val boxLeft: Float,
+    val boxTop: Float,
+    val boxRight: Float,
+    val boxBottom: Float,
+)
+
 data class ScorePlacedTimeSignature(
     val measureIdx: Int,
     val timeSignature: TimeSignature,
@@ -329,6 +343,7 @@ data class ScoreLayout(
     val placedClefChanges: List<ScorePlacedClefChange> = emptyList(),
     val placedDynamics: List<ScorePlacedDynamic> = emptyList(),
     val placedTechniques: List<ScorePlacedTechnique> = emptyList(),
+    val placedTempos: List<ScorePlacedTempo> = emptyList(),
     val staves: List<ScorePlacedStaff> = emptyList(),
     val instrumentGroups: List<ScorePlacedInstrumentGroup> = emptyList(),
     val showInstrumentLabels: Boolean = false,
@@ -484,6 +499,17 @@ data class ScoreLayout(
     fun techniqueTargetAt(x: Float, y: Float): ScoreTechniqueLocation? {
         val (dynLoc, _) = dynamicTargetAt(x, y) ?: return null
         return ScoreTechniqueLocation(dynLoc.measureIdx, dynLoc.itemIdx, staff = dynLoc.staff)
+    }
+
+    /** Returns the [ScorePlacedTempo] under `(x, y)`, or `null` if none. */
+    fun tempoAt(x: Float, y: Float): ScorePlacedTempo? {
+        val sp = staffSpacePx
+        val padX = sp * 0.4f
+        val padY = sp * 0.4f
+        return placedTempos.firstOrNull { tempo ->
+            x >= tempo.boxLeft - padX && x <= tempo.boxRight + padX &&
+                y >= tempo.boxTop - padY && y <= tempo.boxBottom + padY
+        }
     }
 
     /** Returns the [ScorePlacedItem] under `(x, y)`, preferring the nearest item center if boxes touch. */
@@ -755,7 +781,7 @@ object ScoreRenderer {
 
     private const val STEM_LENGTH_SPACES = 3.5f
     private const val STEM_LENGTH_32ND_SPACES = 4.25f
-    private const val TOP_MARGIN_SPACES = 4.5f
+    private const val TOP_MARGIN_SPACES = 5.8f
     private const val BOTTOM_MARGIN_SPACES = 5.5f
     private const val CLEF_CHANGE_SCALE = 0.72f
 
@@ -910,6 +936,7 @@ object ScoreRenderer {
         val allClefChanges = mutableListOf<ScorePlacedClefChange>()
         val allDynamics = mutableListOf<ScorePlacedDynamic>()
         val allTechniques = mutableListOf<ScorePlacedTechnique>()
+        val allTempos = mutableListOf<ScorePlacedTempo>()
         for (st in staffStates) {
             st.effectiveTime = st.measures.firstOrNull()?.timeSignature ?: score.timeSignature
             val ts = ScorePlacedTimeSignature(
@@ -1751,6 +1778,59 @@ object ScoreRenderer {
                 st.placedTechniques.addAll(placedTechniquesForMeasure)
                 allTechniques.addAll(placedTechniquesForMeasure)
 
+                if (st.staffId == ScoreStaffId(0, 0)) {
+                    val tempoMark = if (mIdx == 0) {
+                        measure.tempo ?: score.tempo
+                    } else {
+                        measure.tempo
+                    }
+                    if (tempoMark != null) {
+                        val metroEmPx = emPx * 0.68f
+                        val noteGlyph = tempoMark.beatUnit.noteSymbolGlyph
+                        val noteW = max(measureGlyphWidth(noteGlyph, metroEmPx), sp * 0.9f)
+                        val dotW = if (tempoMark.isDotted) {
+                            max(measureGlyphWidth(SmuflGlyphs.AUGMENTATION_DOT, metroEmPx), sp * 0.35f) + sp * 0.15f
+                        } else {
+                            0f
+                        }
+                        val eqText = " = ${tempoMark.bpmText()}"
+                        val textW = max(sp * 2.2f, eqText.length * sp * 0.72f + sp * 0.25f)
+                        val anchorX = if (mIdx == 0) {
+                            timeSigX
+                        } else {
+                            contentStartX + sp * 0.2f
+                        }
+                        val aboveAnnotTop = (
+                            placedTechniquesForMeasure.map { it.boxTop } +
+                                placedDynamicsForMeasure
+                                    .filter { it.marking.placement == DynamicPlacement.ABOVE }
+                                    .map { it.boxTop }
+                            ).minOrNull()
+                        val baselineY = minOf(
+                            st.topStaffY - sp * 3.1f,
+                            (aboveAnnotTop ?: st.topStaffY) - sp * 0.65f,
+                        ).coerceAtLeast(sp * 2.4f)
+                        val noteX = anchorX
+                        val dotX = if (tempoMark.isDotted) noteX + noteW + sp * 0.12f else null
+                        val textX = noteX + noteW + dotW
+                        allTempos.add(
+                            ScorePlacedTempo(
+                                measureIdx = mIdx,
+                                marking = tempoMark,
+                                x = anchorX,
+                                baselineY = baselineY,
+                                noteX = noteX,
+                                dotX = dotX,
+                                textX = textX,
+                                boxLeft = anchorX - sp * 0.2f,
+                                boxTop = baselineY - sp * 1.9f,
+                                boxRight = textX + textW + sp * 0.2f,
+                                boxBottom = baselineY + sp * 0.35f,
+                            )
+                        )
+                    }
+                }
+
                 st.placedMeasures.add(
                     ScorePlacedMeasure(
                         measureIdx = mIdx,
@@ -1845,6 +1925,7 @@ object ScoreRenderer {
             placedClefChanges = allClefChanges,
             placedDynamics = allDynamics,
             placedTechniques = allTechniques,
+            placedTempos = allTempos,
             staves = staffResults.map { it.staff },
             instrumentGroups = instrumentGroups,
             showInstrumentLabels = showInstrumentLabels,
@@ -1899,6 +1980,7 @@ object ScoreRenderer {
         selectedClefChange: ScoreClefLocation? = null,
         selectedDynamics: Set<ScoreDynamicLocation> = emptySet(),
         selectedTechniques: Set<ScoreTechniqueLocation> = emptySet(),
+        selectedTempoMeasures: Set<Int> = emptySet(),
         ghostPreview: ScoreGhostPreview? = null,
         rubberBand: ScoreRubberBand? = null,
         cursorPosition: ScoreCursorPosition? = null,
@@ -2230,6 +2312,38 @@ object ScoreRenderer {
                 colors = colors,
                 selectedLocations = selectedLocations,
                 activeItemGlobalIndex = staffActiveIdx,
+            )
+        }
+
+        // 1b. Metronome tempo markings above top staff
+        val metroEmPx = emPx * 0.68f
+        for (pt in layout.placedTempos) {
+            val isTempoSelected = pt.measureIdx in selectedTempoMeasures
+            if (isTempoSelected) {
+                val pad = sp * 0.2f
+                val rx = pt.boxLeft - pad
+                val ry = pt.boxTop - pad
+                val rw = (pt.boxRight - pt.boxLeft) + pad * 2f
+                val rh = (pt.boxBottom - pt.boxTop) + pad * 2f
+                target.fillRect(rx, ry, rw, rh, colors.selectedBoxFill)
+                val borderThick = (sp * 0.12f).coerceAtLeast(1f)
+                target.drawLine(rx, ry, rx + rw, ry, borderThick, colors.selectedBoxBorder)
+                target.drawLine(rx, ry + rh, rx + rw, ry + rh, borderThick, colors.selectedBoxBorder)
+                target.drawLine(rx, ry, rx, ry + rh, borderThick, colors.selectedBoxBorder)
+                target.drawLine(rx + rw, ry, rx + rw, ry + rh, borderThick, colors.selectedBoxBorder)
+            }
+            val tempoColor = if (isTempoSelected) colors.selectedNote else colors.ink
+            target.drawGlyph(pt.marking.beatUnit.noteSymbolGlyph, pt.noteX, pt.baselineY - sp * 0.12f, metroEmPx, tempoColor)
+            pt.dotX?.let { dx ->
+                target.drawGlyph(SmuflGlyphs.AUGMENTATION_DOT, dx, pt.baselineY - sp * 0.12f, metroEmPx, tempoColor)
+            }
+            target.drawText(
+                text = " = ${pt.marking.bpmText()}",
+                x = pt.textX,
+                baselineY = pt.baselineY,
+                fontSizePx = sp * 1.45f,
+                color = tempoColor,
+                bold = true,
             )
         }
 

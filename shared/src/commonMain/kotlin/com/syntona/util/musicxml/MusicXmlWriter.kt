@@ -131,14 +131,26 @@ object MusicXmlWriter {
     }
 
     private fun StringBuilder.appendTempoDirection(dir: MusicXmlMeasureElement.TempoDirection) {
+        val unitMultiplier = when (dir.beatUnit) {
+            MusicXmlNoteType.WHOLE -> 4.0
+            MusicXmlNoteType.HALF -> 2.0
+            MusicXmlNoteType.QUARTER -> 1.0
+            MusicXmlNoteType.EIGHTH -> 0.5
+            MusicXmlNoteType.SIXTEENTH -> 0.25
+            MusicXmlNoteType.THIRTY_SECOND -> 0.125
+        } * if (dir.beatUnitDot) 1.5 else 1.0
+        val soundTempo = kotlin.math.round(dir.bpm * unitMultiplier).toInt().coerceAtLeast(1)
         appendLine("""			<direction placement="${dir.placement.xmlName}">""")
         appendLine("\t\t\t\t<direction-type>")
         appendLine("\t\t\t\t\t<metronome>")
         appendLine("\t\t\t\t\t\t<beat-unit>${dir.beatUnit.xmlName}</beat-unit>")
+        if (dir.beatUnitDot) {
+            appendLine("\t\t\t\t\t\t<beat-unit-dot/>")
+        }
         appendLine("\t\t\t\t\t\t<per-minute>${dir.bpm}</per-minute>")
         appendLine("\t\t\t\t\t</metronome>")
         appendLine("\t\t\t\t</direction-type>")
-        appendLine("""				<sound tempo="${dir.bpm}"/>""")
+        appendLine("""				<sound tempo="$soundTempo"/>""")
         appendLine("\t\t\t</direction>")
     }
 

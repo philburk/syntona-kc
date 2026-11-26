@@ -3440,7 +3440,7 @@ class ScoreModuleTest {
             afterInstruments = listOf(leadInst, pianoInst, celloInst),
         )
         cmd.execute()
-        assertEquals(listOf("out", "Piano", "Cello"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "Piano", "Cello", "tempo"), module.outputs.map { it.name })
 
         val recvLead = VoiceReceiver()
         val recvPiano = VoiceReceiver()
@@ -3458,7 +3458,7 @@ class ScoreModuleTest {
 
         // Start playback at 120 BPM (bar 1 = 2.0s in 4/4)
         module.scoreData.timeSignature = TimeSignature.COMMON_TIME
-        module.tempo.setValue(120.0)
+        module.scoreData.tempo = ScoreTempoMarking(bpm = 120.0)
         module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
 
         // Record NOTE times (in seconds) per receiver
@@ -3490,10 +3490,10 @@ class ScoreModuleTest {
 
         // Undo restores single instrument and disconnects/removes extra outputs
         cmd.undo()
-        assertEquals(listOf("out"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "tempo"), module.outputs.map { it.name })
         assertFalse(outPiano in graph.connections.map { it.output })
         cmd.execute()
-        assertEquals(listOf("out", "Piano", "Cello"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "Piano", "Cello", "tempo"), module.outputs.map { it.name })
     }
 
     @Test
@@ -3698,7 +3698,7 @@ class ScoreModuleTest {
         assertEquals("Trumpet", rTrumpet.jackName)
 
         // Verify per-instrument output jacks AND wire connections were restored
-        assertEquals(listOf("out", "Trumpet"), restoredScore.outputs.map { it.name })
+        assertEquals(listOf("out", "Trumpet", "tempo"), restoredScore.outputs.map { it.name })
         assertEquals(2, restoredGraph.connections.size)
         assertTrue(restoredGraph.connections.any { it.output.module === restoredScore && it.output.name == "out" })
         assertTrue(restoredGraph.connections.any { it.output.module === restoredScore && it.output.name == "Trumpet" })
@@ -3728,7 +3728,7 @@ class ScoreModuleTest {
             beforeInstruments = listOf(inst0),
             afterInstruments = listOf(inst0, inst1),
         ).execute()
-        assertEquals(listOf("out", "Piano"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "Piano", "tempo"), module.outputs.map { it.name })
 
         graph.connect(module.outputForInstrument(0), sink0.input)
         graph.connect(module.outputForInstrument(1), sink1.input)
@@ -3740,17 +3740,17 @@ class ScoreModuleTest {
             afterInstruments = listOf(inst0, inst1.copy(name = "Frog", jackName = "Frog")),
         )
         renameSecondCmd.execute()
-        assertEquals(listOf("out", "Frog"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "Frog", "tempo"), module.outputs.map { it.name })
         assertEquals(2, graph.connections.size)
 
         // Undo restores "Piano" jack name while keeping wire intact
         renameSecondCmd.undo()
-        assertEquals(listOf("out", "Piano"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "Piano", "tempo"), module.outputs.map { it.name })
         assertEquals(2, graph.connections.size)
 
         // Redo re-applies "Frog"
         renameSecondCmd.execute()
-        assertEquals(listOf("out", "Frog"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "Frog", "tempo"), module.outputs.map { it.name })
 
         // Rename Instrument 0 ("Instrument 1") -> "Toad"
         val afterSecond = module.scoreData.instruments.toList()
@@ -3760,7 +3760,7 @@ class ScoreModuleTest {
             afterInstruments = listOf(afterSecond[0].copy(name = "Toad", jackName = "Toad"), afterSecond[1]),
         )
         renameFirstCmd.execute()
-        assertEquals(listOf("Toad", "Frog"), module.outputs.map { it.name })
+        assertEquals(listOf("Toad", "Frog", "tempo"), module.outputs.map { it.name })
         assertEquals(2, graph.connections.size)
 
         // Verify JSON serialization/deserialization preserves renamed jacks and their wires
@@ -3768,14 +3768,14 @@ class ScoreModuleTest {
         val restoredGraph = GraphState()
         val restoredModules = GraphSerializer.deserialize(restoredGraph, json)
         val restoredScore = restoredModules.filterIsInstance<ScoreModule>().first()
-        assertEquals(listOf("Toad", "Frog"), restoredScore.outputs.map { it.name })
+        assertEquals(listOf("Toad", "Frog", "tempo"), restoredScore.outputs.map { it.name })
         assertEquals(2, restoredGraph.connections.size)
         assertTrue(restoredGraph.connections.any { it.output.module === restoredScore && it.output.name == "Toad" })
         assertTrue(restoredGraph.connections.any { it.output.module === restoredScore && it.output.name == "Frog" })
 
         // Undo restores Instrument 0 jack back to "out"
         renameFirstCmd.undo()
-        assertEquals(listOf("out", "Frog"), module.outputs.map { it.name })
+        assertEquals(listOf("out", "Frog", "tempo"), module.outputs.map { it.name })
     }
 
     @Test
@@ -3816,7 +3816,7 @@ class ScoreModuleTest {
             beforeInstruments = module.scoreData.instruments.toList(),
             afterInstruments = initialRoster,
         ).execute()
-        assertEquals(listOf("Violin", "Viola", "Cello"), module.outputs.map { it.name })
+        assertEquals(listOf("Violin", "Viola", "Cello", "tempo"), module.outputs.map { it.name })
 
         val jackA = module.outputForInstrument(0)
         val jackB = module.outputForInstrument(1)
@@ -3830,13 +3830,13 @@ class ScoreModuleTest {
         assertEquals(listOf("Violin", "Cello", "Viola"), afterUp1.map { it.name })
         val cmdUp1 = ReplaceScoreInstrumentsCommand(module, initialRoster, afterUp1)
         cmdUp1.execute()
-        assertEquals(listOf("Violin", "Cello", "Viola"), module.outputs.map { it.name })
+        assertEquals(listOf("Violin", "Cello", "Viola", "tempo"), module.outputs.map { it.name })
 
         val afterUp2 = ScoreInstrumentPart.reorderInstruments(afterUp1, 1, 0)
         assertEquals(listOf("Cello", "Violin", "Viola"), afterUp2.map { it.name })
         val cmdUp2 = ReplaceScoreInstrumentsCommand(module, afterUp1, afterUp2)
         cmdUp2.execute()
-        assertEquals(listOf("Cello", "Violin", "Viola"), module.outputs.map { it.name })
+        assertEquals(listOf("Cello", "Violin", "Viola", "tempo"), module.outputs.map { it.name })
 
         // Same jack objects stay wired to their original receivers!
         assertSame(jackC, module.outputForInstrument(0))
@@ -3882,7 +3882,7 @@ class ScoreModuleTest {
         val restoredModules = GraphSerializer.deserialize(restoredGraph, json)
         val restoredScore = restoredModules.filterIsInstance<ScoreModule>().first()
         assertEquals(listOf("Cello", "Violin", "Viola"), restoredScore.scoreData.instruments.map { it.name })
-        assertEquals(listOf("Cello", "Violin", "Viola"), restoredScore.outputs.map { it.name })
+        assertEquals(listOf("Cello", "Violin", "Viola", "tempo"), restoredScore.outputs.map { it.name })
         assertEquals(3, restoredGraph.connections.size)
         assertTrue(restoredGraph.connections.any { it.output.name == "Cello" && it.input.module === restoredModules[1] })
         assertTrue(restoredGraph.connections.any { it.output.name == "Violin" && it.input.module === restoredModules[2] })
@@ -3891,7 +3891,7 @@ class ScoreModuleTest {
         // Undo restores order and keeps all 3 wires intact
         cmdUp2.undo()
         cmdUp1.undo()
-        assertEquals(listOf("Violin", "Viola", "Cello"), module.outputs.map { it.name })
+        assertEquals(listOf("Violin", "Viola", "Cello", "tempo"), module.outputs.map { it.name })
         assertSame(jackA, module.outputForInstrument(0))
         assertSame(jackB, module.outputForInstrument(1))
         assertSame(jackC, module.outputForInstrument(2))
@@ -4086,7 +4086,7 @@ class ScoreModuleTest {
             ),
         )
         module.scoreData.timeSignature = TimeSignature.COMMON_TIME // 4/4 = 960 ticks
-        module.tempo.receive(Message.FloatValue(ScoreTime(0L), 120.0)) // 240 ticks = 0.5s -> 160 ticks = 1/3 s, 320 ticks = 2/3 s, 480 ticks = 1.0 s, bar 2 = 2.0 s
+        module.scoreData.tempo = ScoreTempoMarking(bpm = 120.0) // 240 ticks = 0.5s -> 160 ticks = 1/3 s, 320 ticks = 2/3 s, 480 ticks = 1.0 s, bar 2 = 2.0 s
         module.scoreData.replaceAllInstruments(listOf(inst1, inst2))
         module.syncInstrumentOutputs()
 
@@ -6742,5 +6742,160 @@ class ScoreModuleTest {
         val insideLoop = receiver.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
         assertEquals(listOf(e4.midiPitch.toDouble()), insideLoop.map { it.value })
         module.stop.receive(Message.FloatValue(ScoreTime(50_000_000_000L), 1.0))
+    }
+
+    @Test
+    fun testPhase27JacksAndTempoMarkingMath() {
+        val module = ScoreModule()
+        assertEquals(listOf("start", "stop", "speed", "in"), module.inputs.map { it.name })
+        assertEquals(listOf("out", "tempo"), module.outputs.map { it.name })
+        assertEquals(1.0, module.speed.getValue(), 1e-6)
+        assertEquals(120.0, module.scoreData.tempo.quarterBpm, 1e-6)
+
+        val dottedQuarter = ScoreTempoMarking(NoteDuration.QUARTER, isDotted = true, bpm = 80.0)
+        assertEquals(120.0, dottedQuarter.quarterBpm, 1e-6)
+        assertEquals("80", dottedQuarter.bpmText())
+
+        val half = ScoreTempoMarking(NoteDuration.HALF, isDotted = false, bpm = 60.0)
+        assertEquals(120.0, half.quarterBpm, 1e-6)
+
+        val eighth = ScoreTempoMarking(NoteDuration.EIGHTH, isDotted = false, bpm = 240.0)
+        assertEquals(120.0, eighth.quarterBpm, 1e-6)
+
+        assertEquals(
+            ScoreTempoMarking(NoteDuration.QUARTER, true, 90.0),
+            ScoreTempoMarking.parse("q.=90"),
+        )
+        assertEquals(
+            ScoreTempoMarking(NoteDuration.HALF, false, 72.5),
+            ScoreTempoMarking.parse("72.5", defaultBeatUnit = NoteDuration.HALF),
+        )
+    }
+
+    @Test
+    fun testPhase27TempoEditingRenderingAndUndoRedo() {
+        val module = ScoreModule()
+        val beforeMeasures = module.scoreData.measures.toList()
+        val (nextInit, afterMeasures) = ScoreEditing.setTempoOnMeasures(
+            initialTempo = module.scoreData.tempo,
+            measures = beforeMeasures,
+            selectedMeasureIndices = setOf(1, 2),
+            newTempo = ScoreTempoMarking(NoteDuration.QUARTER, false, 90.0),
+        )
+        val cmd = SetScoreTempoCommand(
+            scoreData = module.scoreData,
+            beforeInitialTempo = module.scoreData.tempo,
+            beforeMeasures = beforeMeasures,
+            afterInitialTempo = nextInit,
+            afterMeasures = afterMeasures,
+        )
+        cmd.execute()
+        assertEquals(120.0, ScoreEditing.effectiveTempoAtMeasure(module.scoreData.measures, module.scoreData.tempo, 0).bpm)
+        assertEquals(90.0, ScoreEditing.effectiveTempoAtMeasure(module.scoreData.measures, module.scoreData.tempo, 1).bpm)
+        assertEquals(null, module.scoreData.measures[2].tempo)
+
+        val target = RecordingDrawTarget()
+        val layout = ScoreRenderer.render(
+            score = module.scoreData,
+            target = target,
+            staffSpacePx = 10f,
+            minWidthPx = 400f,
+            colors = ScoreRenderColors.forTheme(darkMode = false),
+        )
+        assertEquals(2, layout.placedTempos.size)
+        assertEquals(0, layout.placedTempos[0].measureIdx)
+        assertEquals(1, layout.placedTempos[1].measureIdx)
+        assertTrue(target.texts.any { it.text == " = 120" })
+        assertTrue(target.texts.any { it.text == " = 90" })
+        val hit1 = layout.tempoAt(
+            (layout.placedTempos[1].boxLeft + layout.placedTempos[1].boxRight) * 0.5f,
+            (layout.placedTempos[1].boxTop + layout.placedTempos[1].boxBottom) * 0.5f,
+        )
+        assertNotNull(hit1)
+        assertEquals(1, hit1.measureIdx)
+
+        cmd.undo()
+        assertEquals(null, module.scoreData.measures[1].tempo)
+    }
+
+    @Test
+    fun testPhase27PlaybackTempoOutputAndSpeedScaling() {
+        val engine = TestEngine()
+        val graph = GraphState()
+        val module = ScoreModule()
+        module.setEngine(engine)
+        val voiceRecv = VoiceReceiver()
+        val receivedTempos = mutableListOf<Pair<Long, Double>>()
+        val tempoSpy = object : com.syntona.dataflow.model.InputJack("tempoSpy", voiceRecv) {
+            override fun receive(msg: Message) {
+                if (msg is Message.FloatValue) {
+                    receivedTempos.add(msg.time.nanoseconds to msg.value)
+                }
+            }
+        }
+        graph.addModule(module, Offset.Zero)
+        graph.addModule(voiceRecv, Offset(200f, 0f))
+        graph.connect(module.output, voiceRecv.inJack)
+        module.tempo.connect(tempoSpy)
+
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val d4 = SpelledPitch(NoteLetter.D, 0, 4)
+        module.scoreData.timeSignature = TimeSignature.COMMON_TIME // 4/4 = 4 beats
+        module.scoreData.tempo = ScoreTempoMarking(NoteDuration.QUARTER, false, 120.0) // bar 1 = 2.0s
+        module.scoreData.replaceMeasures(
+            listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE))),
+                ScoreMeasure(2, listOf(ScoreItem.Note(d4, NoteDuration.WHOLE)), tempo = ScoreTempoMarking(NoteDuration.QUARTER, false, 60.0)),
+            )
+        )
+
+        // 1. Speed = 1.0: bar 1 @ 120 BPM (2.0s), bar 2 @ 60 BPM
+        module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
+        engine.scheduled.sortedBy { it.first.nanoseconds }.forEach { (_, action) -> action() }
+        val notes1x = voiceRecv.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
+        assertEquals(listOf(0L, 2_000_000_000L), notes1x.map { it.time.nanoseconds })
+        assertEquals(listOf(0L to 120.0, 2_000_000_000L to 60.0), receivedTempos)
+
+        // 2. Speed = 2.0: bar 1 @ 240 BPM (1.0s), bar 2 @ 120 BPM
+        module.stop.receive(Message.FloatValue(ScoreTime(10_000_000_000L), 1.0))
+        voiceRecv.received.clear()
+        receivedTempos.clear()
+        engine.scheduled.clear()
+        module.speed.receive(Message.FloatValue(ScoreTime(10_000_000_000L), 2.0))
+        module.start.receive(Message.FloatValue(ScoreTime(20_000_000_000L), 1.0))
+        engine.scheduled.sortedBy { it.first.nanoseconds }.forEach { (_, action) -> action() }
+        val notes2x = voiceRecv.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
+        assertEquals(listOf(20_000_000_000L, 21_000_000_000L), notes2x.map { it.time.nanoseconds })
+        assertEquals(listOf(20_000_000_000L to 240.0, 21_000_000_000L to 120.0), receivedTempos)
+
+        // 3. notifyTempoChanged() when stopped sends updated tempo immediately
+        module.stop.receive(Message.FloatValue(ScoreTime(30_000_000_000L), 1.0))
+        receivedTempos.clear()
+        module.speed.setValue(1.0)
+        module.scoreData.tempo = ScoreTempoMarking(NoteDuration.QUARTER, isDotted = true, bpm = 100.0) // quarterBpm = 150.0
+        module.notifyTempoChanged(ScoreTime(31_000_000_000L))
+        assertEquals(listOf(31_000_000_000L to 150.0), receivedTempos)
+    }
+
+    @Test
+    fun testPhase27SerializationRoundTripAndLegacyTempoMigration() {
+        val graph = GraphState()
+        val module = ScoreModule()
+        module.scoreData.tempo = ScoreTempoMarking(NoteDuration.QUARTER, isDotted = true, bpm = 96.0)
+        module.speed.setValue(1.5)
+        module.scoreData.replaceMeasures(
+            listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Rest(NoteDuration.WHOLE))),
+                ScoreMeasure(2, listOf(ScoreItem.Rest(NoteDuration.WHOLE)), tempo = ScoreTempoMarking(NoteDuration.EIGHTH, false, 160.0)),
+            )
+        )
+        graph.addModule(module, Offset.Zero)
+
+        val json = GraphSerializer.serialize(graph, graph.modules)
+        val restoredGraph = GraphState()
+        val restored = GraphSerializer.deserialize(restoredGraph, json).filterIsInstance<ScoreModule>().single()
+        assertEquals(ScoreTempoMarking(NoteDuration.QUARTER, true, 96.0), restored.scoreData.tempo)
+        assertEquals(1.5, restored.speed.getValue(), 1e-6)
+        assertEquals(ScoreTempoMarking(NoteDuration.EIGHTH, false, 160.0), restored.scoreData.measures[1].tempo)
     }
 }

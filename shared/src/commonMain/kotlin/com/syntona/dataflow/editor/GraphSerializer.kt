@@ -54,6 +54,7 @@ import com.syntona.dataflow.score.ScoreMeasure
 import com.syntona.dataflow.score.ScoreModule
 import com.syntona.dataflow.score.ScoreQuantizeGrid
 import com.syntona.dataflow.score.ScoreRecordMode
+import com.syntona.dataflow.score.ScoreTempoMarking
 import com.syntona.dataflow.score.ScoreTuplet
 import com.syntona.dataflow.score.SpelledPitch
 import com.syntona.dataflow.score.TimeSignature
@@ -574,6 +575,16 @@ object GraphSerializer {
                 append(",\"key\":\"${module.scoreData.keySignature.name}\"")
                 append(",\"timeNum\":${module.scoreData.timeSignature.numerator}")
                 append(",\"timeDen\":${module.scoreData.timeSignature.denominator}")
+                val openingTempo = module.scoreData.tempo
+                if (openingTempo != ScoreTempoMarking.DEFAULT) {
+                    append(",\"tempoBpm\":${openingTempo.bpm}")
+                    if (openingTempo.beatUnit != NoteDuration.QUARTER) {
+                        append(",\"tempoBeatUnit\":\"${openingTempo.beatUnit.name}\"")
+                    }
+                    if (openingTempo.isDotted) {
+                        append(",\"tempoDotted\":true")
+                    }
+                }
                 if (!module.autoFillRests) {
                     append(",\"autoFillRests\":false")
                 }
@@ -727,6 +738,10 @@ object GraphSerializer {
             measure.timeSignature?.let {
                 append(",\"timeNum\":${it.numerator},\"timeDen\":${it.denominator}")
             }
+            measure.tempo?.let { t ->
+                val dottedFlag = if (t.isDotted) 1 else 0
+                append(",\"tempo\":[${t.bpm},\"${t.beatUnit.name}\",$dottedFlag]")
+            }
             if (measure.clefChanges.isNotEmpty()) {
                 append(",\"clefs\":[")
                 measure.clefChanges.entries.sortedBy { it.key }.forEachIndexed { cIdx, (iIdx, clef) ->
@@ -830,6 +845,24 @@ object GraphSerializer {
             val mTimeDen = (mObj.map["timeDen"] as? JsonValue.Num)?.value?.toInt()
             val mTime = if (mTimeNum != null && mTimeDen != null && TimeSignature.isValid(mTimeNum, mTimeDen)) {
                 TimeSignature(mTimeNum, mTimeDen)
+            } else {
+                null
+            }
+            val tempoArr = (mObj.map["tempo"] as? JsonValue.Arr)?.items
+            val mTempo = if (tempoArr != null) {
+                val tBpm = (tempoArr.getOrNull(0) as? JsonValue.Num)?.value
+                val tUnitStr = (tempoArr.getOrNull(1) as? JsonValue.Str)?.value
+                val tUnit = tUnitStr?.let { u -> NoteDuration.entries.firstOrNull { it.name == u } } ?: NoteDuration.QUARTER
+                val tDotted = ((tempoArr.getOrNull(2) as? JsonValue.Num)?.value?.toInt() ?: 0) != 0
+                if (tBpm != null && tBpm.isFinite() && tBpm > 0.0) {
+                    ScoreTempoMarking(
+                        beatUnit = tUnit,
+                        isDotted = tDotted,
+                        bpm = tBpm.coerceIn(ScoreTempoMarking.MIN_BPM, ScoreTempoMarking.MAX_BPM),
+                    )
+                } else {
+                    null
+                }
             } else {
                 null
             }
@@ -1009,6 +1042,7 @@ object GraphSerializer {
                     dynamics = mDynamics,
                     techniques = mTechniques,
                     beamOverrides = mBeams,
+                    tempo = mTempo,
                 )
             )
         }
@@ -1911,6 +1945,24 @@ object GraphSerializer {
                 val den = (obj?.map?.get("timeDen") as? JsonValue.Num)?.value?.toInt()
                 if (num != null && den != null && TimeSignature.isValid(num, den)) {
                     module.scoreData.timeSignature = TimeSignature(num, den)
+                }
+                val savedTempoBpm = (obj?.map?.get("tempoBpm") as? JsonValue.Num)?.value
+                val legacyTempoBpm = if (savedTempoBpm == null) {
+                    (jacks?.map?.get("tempo") as? JsonValue.Num)?.value
+                } else {
+                    null
+                }
+                val resolvedTempoBpm = savedTempoBpm ?: legacyTempoBpm
+                if (resolvedTempoBpm != null && resolvedTempoBpm.isFinite() && resolvedTempoBpm > 0.0) {
+                    val unitStr = (obj?.map?.get("tempoBeatUnit") as? JsonValue.Str)?.value
+                    val beatUnit = unitStr?.let { u -> NoteDuration.entries.firstOrNull { it.name == u } }
+                        ?: NoteDuration.QUARTER
+                    val isDotted = (obj?.map?.get("tempoDotted") as? JsonValue.Bool)?.value ?: false
+                    module.scoreData.tempo = ScoreTempoMarking(
+                        beatUnit = beatUnit,
+                        isDotted = isDotted,
+                        bpm = resolvedTempoBpm.coerceIn(ScoreTempoMarking.MIN_BPM, ScoreTempoMarking.MAX_BPM),
+                    )
                 }
                 (obj?.map?.get("autoFillRests") as? JsonValue.Bool)?.value?.let {
                     module.autoFillRests = it

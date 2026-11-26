@@ -245,6 +245,13 @@ private data class TimeSigEditSession(
     val anchorY: Float,
 )
 
+private data class TempoEditSession(
+    val measureIdx: Int,
+    val original: ScoreTempoMarking,
+    val anchorX: Float,
+    val anchorY: Float,
+)
+
 private enum class DurationEditPendingState {
     AWAITING_DURATION,
     AWAITING_DURATION_DOTTED,
@@ -310,6 +317,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     var hoverPos by remember { mutableStateOf<Offset?>(null) }
     var hoveringItem by remember { mutableStateOf(false) }
     var hoveringTimeSig by remember { mutableStateOf(false) }
+    var hoveringTempo by remember { mutableStateOf(false) }
     var hoveringClef by remember { mutableStateOf(false) }
     var dragState by remember { mutableStateOf<ScoreDragState?>(null) }
     var pendingScrollMeasures by remember { mutableStateOf<Set<Int>>(emptySet()) }
@@ -317,6 +325,12 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     var timeSigInputValue by remember { mutableStateOf(TextFieldValue("")) }
     var timeSigHadFocus by remember { mutableStateOf(false) }
     val timeSigFocusRequester = remember { FocusRequester() }
+    var editingTempo by remember { mutableStateOf<TempoEditSession?>(null) }
+    var tempoInputValue by remember { mutableStateOf(TextFieldValue("")) }
+    var tempoEditBeatUnit by remember { mutableStateOf(NoteDuration.QUARTER) }
+    var tempoEditDotted by remember { mutableStateOf(false) }
+    var tempoHadFocus by remember { mutableStateOf(false) }
+    val tempoFocusRequester = remember { FocusRequester() }
     var instrumentDialog by remember { mutableStateOf<InstrumentDialogState?>(null) }
     var importErrorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -336,8 +350,8 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         val beforeInst = score.instruments.toList()
         val beforeKey = score.keySignature
         val beforeTime = score.timeSignature
-        val beforeTempo = module.tempo.getValue()
-        val afterTempo = imported.tempoBpm
+        val beforeTempo = score.tempo
+        val afterTempo = imported.tempoMarking
 
         selectedLocations = emptySet()
         selectedMeasures = emptySet()
@@ -880,16 +894,19 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         val beforeInst = score.instruments.toList()
         val beforeKey = score.keySignature
         val beforeTime = score.timeSignature
+        val beforeTempo = score.tempo
         var nextKey = beforeKey
         var nextTime = beforeTime
+        var nextTempo = beforeTempo
         val afterInst = beforeInst.mapIndexed { instIdx, part ->
-            val res0 = ScoreEditing.deleteMeasures(beforeKey, beforeTime, part.clef, part.measures, targetMeasures)
+            val res0 = ScoreEditing.deleteMeasures(beforeKey, beforeTime, part.clef, part.measures, targetMeasures, beforeTempo)
             if (instIdx == 0) {
                 nextKey = res0.initialKey
                 nextTime = res0.initialTime
+                nextTempo = res0.initialTempo
             }
             if (part.staffCount >= 2) {
-                val res1 = ScoreEditing.deleteMeasures(beforeKey, beforeTime, part.lowerClef, part.lowerMeasures, targetMeasures)
+                val res1 = ScoreEditing.deleteMeasures(beforeKey, beforeTime, part.lowerClef, part.lowerMeasures, targetMeasures, beforeTempo)
                 part.copy(
                     clef = res0.initialClef,
                     lowerClef = res1.initialClef,
@@ -903,7 +920,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 )
             }
         }
-        if (afterInst == beforeInst && nextKey == beforeKey && nextTime == beforeTime) return
+        if (afterInst == beforeInst && nextKey == beforeKey && nextTime == beforeTime && nextTempo == beforeTempo) return
         val prevMeasures = selectedMeasures
         val prevLocs = selectedLocations
         val prevDynamics = selectedDynamics
@@ -919,6 +936,8 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 afterKeySignature = nextKey,
                 beforeTimeSignature = beforeTime,
                 afterTimeSignature = nextTime,
+                beforeTempo = beforeTempo,
+                afterTempo = nextTempo,
             ) {
                 if (score.instruments.toList() == beforeInst) {
                     selectedMeasures = prevMeasures
@@ -1258,6 +1277,77 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         focusRequester.requestFocus()
     }
 
+    fun applyTempo(newTempo: ScoreTempoMarking?, targetMeasures: Set<Int>) {
+        if (targetMeasures.isEmpty()) return
+        val beforeInitialTempo = score.tempo
+        val beforeMeasures = score.measures.toList()
+        val (afterInitialTempo, afterMeasures) = ScoreEditing.setTempoOnMeasures(
+            initialTempo = beforeInitialTempo,
+            measures = beforeMeasures,
+            selectedMeasureIndices = targetMeasures,
+            newTempo = newTempo,
+        )
+        if (afterInitialTempo == beforeInitialTempo && afterMeasures == beforeMeasures) return
+        postCommand(
+            SetScoreTempoCommand(
+                scoreData = score,
+                beforeInitialTempo = beforeInitialTempo,
+                beforeMeasures = beforeMeasures,
+                afterInitialTempo = afterInitialTempo,
+                afterMeasures = afterMeasures,
+                onSync = { module.notifyTempoChanged() },
+            )
+        )
+    }
+
+    fun openTempoEdit(measureIdx: Int, anchorX: Float, anchorY: Float) {
+        val current = ScoreEditing.effectiveTempoAtMeasure(score.measures, score.tempo, measureIdx)
+        val bpmStr = current.bpmText()
+        editingTempo = TempoEditSession(
+            measureIdx = measureIdx,
+            original = current,
+            anchorX = anchorX,
+            anchorY = anchorY,
+        )
+        tempoEditBeatUnit = current.beatUnit
+        tempoEditDotted = current.isDotted
+        tempoInputValue = TextFieldValue(
+            text = bpmStr,
+            selection = TextRange(0, bpmStr.length),
+        )
+        tempoHadFocus = false
+    }
+
+    fun commitTempoEdit(returnFocusToCanvas: Boolean = true) {
+        val session = editingTempo ?: return
+        editingTempo = null
+        tempoHadFocus = false
+        val trimmed = tempoInputValue.text.trim()
+        if (trimmed.isEmpty()) {
+            if (session.measureIdx > 0) {
+                applyTempo(null, setOf(session.measureIdx))
+            }
+        } else {
+            ScoreTempoMarking.parse(
+                text = trimmed,
+                defaultBeatUnit = tempoEditBeatUnit,
+                defaultDotted = tempoEditDotted,
+            )?.let { parsed ->
+                applyTempo(parsed, setOf(session.measureIdx))
+            }
+        }
+        if (returnFocusToCanvas) {
+            focusRequester.requestFocus()
+        }
+    }
+
+    fun cancelTempoEdit() {
+        if (editingTempo == null) return
+        editingTempo = null
+        tempoHadFocus = false
+        focusRequester.requestFocus()
+    }
+
     fun toggleArticulation(articulation: Articulation) {
         val hasSelectedNotes = selectedLocations.any { loc ->
             ScoreEditing.itemAt(score.staffMeasures(loc.staff), loc)?.soundingPitches()?.isNotEmpty() == true
@@ -1448,7 +1538,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     }
 
     LaunchedEffect(openPalette) {
-        if (openPalette == null && editingTimeSig == null) {
+        if (openPalette == null && editingTimeSig == null && editingTempo == null) {
             focusRequester.requestFocus()
         }
     }
@@ -1456,6 +1546,12 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     LaunchedEffect(editingTimeSig) {
         if (editingTimeSig != null) {
             timeSigFocusRequester.requestFocus()
+        }
+    }
+
+    LaunchedEffect(editingTempo) {
+        if (editingTempo != null) {
+            tempoFocusRequester.requestFocus()
         }
     }
 
@@ -1482,7 +1578,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (editingTimeSig != null || customTupletDialogOpen) return false
+        if (editingTimeSig != null || editingTempo != null || customTupletDialogOpen) return false
         if (event.type != KeyEventType.KeyDown) return false
         if (event.isMetaPressed || event.isCtrlPressed) return false
         if (event.key == Key.Escape) {
@@ -1951,6 +2047,20 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 onSelect = { applyTimeSignature(it, targetMeasureIndices) },
             )
 
+            val activeTargetTempo = ScoreEditing.effectiveTempoAtMeasure(
+                score.measures,
+                score.tempo,
+                targetMeasureIndices.minOrNull() ?: 0,
+            )
+            ScoreTempoChip(
+                tempo = activeTargetTempo,
+                textColor = toolbarText,
+                musicFontFamily = musicFontFamily,
+                onClick = {
+                    openPalette = ScorePaletteKind.TEMPO
+                },
+            )
+
             TextButton(
                 onClick = {
                     insertEmptyBar()
@@ -2231,6 +2341,33 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         onDismiss = { openPalette = null },
                         onKeyEvent = ::handleKeyEvent,
                     )
+                } else if (kind == openPalette && kind == ScorePaletteKind.TEMPO) {
+                    val tempoTargetMeasure = targetMeasureIndices.minOrNull() ?: 0
+                    val canRemoveMeasureTempo = tempoTargetMeasure > 0 &&
+                        score.measures.getOrNull(tempoTargetMeasure)?.tempo != null
+                    TempoPalettePopup(
+                        offsetX = popupOffsetX,
+                        targetMeasureIdx = tempoTargetMeasure,
+                        activeTempo = ScoreEditing.effectiveTempoAtMeasure(score.measures, score.tempo, tempoTargetMeasure),
+                        canRemove = canRemoveMeasureTempo,
+                        isDark = isDark,
+                        toolbarText = toolbarText,
+                        accentColor = accentColor,
+                        borderMuted = borderMuted,
+                        musicFontFamily = musicFontFamily,
+                        onApplyTempo = { chosenTempo ->
+                            applyTempo(chosenTempo, targetMeasureIndices)
+                            openPalette = null
+                            focusRequester.requestFocus()
+                        },
+                        onRemoveTempo = {
+                            applyTempo(null, setOf(tempoTargetMeasure))
+                            openPalette = null
+                            focusRequester.requestFocus()
+                        },
+                        onDismiss = { openPalette = null },
+                        onKeyEvent = ::handleKeyEvent,
+                    )
                 }
             }
 
@@ -2354,7 +2491,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             }
             val activeCursor = when {
                 dragState is ScoreDragState.PitchDrag -> moveCursor()
-                hoveringInstrument || hoveringTimeSig ||
+                hoveringInstrument || hoveringTimeSig || hoveringTempo ||
                     (editorMode == ScoreEditMode.SELECT && !module.isStepRecording && (hoveringClef || hoveringDynamic || hoveringTechnique)) ->
                     PointerIcon.Hand
                 !module.isStepRecording && editorMode == ScoreEditMode.ENTRY ->
@@ -2383,15 +2520,17 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 pendingAccidental,
                 pendingArticulation,
                 editingTimeSig,
+                editingTempo,
                 activeTupletRatio,
             ) {
-                if (module.isStepRecording || editorMode != ScoreEditMode.ENTRY || dragState != null || editingTimeSig != null) {
+                if (module.isStepRecording || editorMode != ScoreEditMode.ENTRY || dragState != null || editingTimeSig != null || editingTempo != null) {
                     return@remember null
                 }
                 val pos = hoverPos ?: return@remember null
                 if (pos.x < layout.headerEndX - layout.staffSpacePx * 0.5f) return@remember null
                 if (layout.instrumentGroupAt(pos.x, pos.y) != null) return@remember null
                 if (layout.timeSignatureAt(pos.x, pos.y) != null) return@remember null
+                if (layout.tempoAt(pos.x, pos.y) != null) return@remember null
                 if (layout.clefChangeAt(pos.x, pos.y) != null) return@remember null
                 val hoverStaff = layout.staffAtY(pos.y) ?: return@remember null
                 val step = hoverStaff.stepAtY(pos.y)
@@ -2594,6 +2733,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                             hoverPos = pos
                                             hoveringInstrument = pos != null && currentLayout.instrumentGroupAt(pos.x, pos.y) != null
                                             hoveringTimeSig = pos != null && currentLayout.timeSignatureAt(pos.x, pos.y) != null
+                                            hoveringTempo = pos != null && currentLayout.tempoAt(pos.x, pos.y) != null
                                             hoveringClef = pos != null && currentLayout.clefChangeAt(pos.x, pos.y) != null
                                             hoveringDynamic = pos != null && currentLayout.dynamicAt(pos.x, pos.y) != null
                                             hoveringTechnique = pos != null && currentLayout.techniqueAt(pos.x, pos.y) != null
@@ -2603,6 +2743,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                             hoverPos = null
                                             hoveringInstrument = false
                                             hoveringTimeSig = false
+                                            hoveringTempo = false
                                             hoveringClef = false
                                             hoveringDynamic = false
                                             hoveringTechnique = false
@@ -2619,6 +2760,10 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                 down.consume()
                                 if (editingTimeSig != null) {
                                     commitTimeSigEdit(returnFocusToCanvas = true)
+                                    return@awaitEachGesture
+                                }
+                                if (editingTempo != null) {
+                                    commitTempoEdit(returnFocusToCanvas = true)
                                     return@awaitEachGesture
                                 }
                                 focusRequester.requestFocus()
@@ -2665,6 +2810,16 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                         selection = TextRange(0, label.length),
                                     )
                                     timeSigHadFocus = false
+                                    return@awaitEachGesture
+                                }
+                                val hitTempo = lyt.tempoAt(downPos.x, downPos.y)
+                                if (hitTempo != null && !isShift) {
+                                    selectedClefChange = null
+                                    openTempoEdit(
+                                        measureIdx = hitTempo.measureIdx,
+                                        anchorX = hitTempo.x,
+                                        anchorY = hitTempo.boxBottom,
+                                    )
                                     return@awaitEachGesture
                                 }
                                 val hit = lyt.itemAt(downPos.x, downPos.y)
@@ -3311,6 +3466,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         selectedClefChange = selectedClefChange,
                         selectedDynamics = displayedSelectedDynamics,
                         selectedTechniques = displayedSelectedTechniques,
+                        selectedTempoMeasures = editingTempo?.let { setOf(it.measureIdx) } ?: emptySet(),
                         ghostPreview = ghostPreview,
                         rubberBand = rubberBand,
                         cursorPosition = module.cursorPosition,
@@ -3411,6 +3567,48 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                 },
                         )
                     }
+                }
+                val activeTempoEdit = editingTempo
+                if (activeTempoEdit != null) {
+                    TempoEditOverlay(
+                        session = activeTempoEdit,
+                        beatUnit = tempoEditBeatUnit,
+                        isDotted = tempoEditDotted,
+                        inputValue = tempoInputValue,
+                        isDark = isDark,
+                        accentColor = accentColor,
+                        borderMuted = borderMuted,
+                        musicFontFamily = musicFontFamily,
+                        focusRequester = tempoFocusRequester,
+                        onInputChange = { next ->
+                            if (next.text.all { it.isDigit() || it == '.' || it == '=' || it.lowercaseChar() in listOf('h', 'q', 'e') || it.isWhitespace() }) {
+                                tempoInputValue = next
+                            }
+                        },
+                        onSelectBeatUnit = { unit, dotted ->
+                            tempoEditBeatUnit = unit
+                            tempoEditDotted = dotted
+                        },
+                        onFocusChanged = { focused ->
+                            if (focused) {
+                                tempoHadFocus = true
+                            } else if (tempoHadFocus) {
+                                commitTempoEdit(returnFocusToCanvas = false)
+                            }
+                        },
+                        onCommit = { commitTempoEdit(returnFocusToCanvas = true) },
+                        onCancel = { cancelTempoEdit() },
+                        onRemove = if (activeTempoEdit.measureIdx > 0) {
+                            {
+                                editingTempo = null
+                                tempoHadFocus = false
+                                applyTempo(null, setOf(activeTempoEdit.measureIdx))
+                                focusRequester.requestFocus()
+                            }
+                        } else {
+                            null
+                        },
+                    )
                 }
                 }
             }
@@ -4522,7 +4720,7 @@ private fun ScorePalettePanel(
                             (activeArticulation != null && activeArticulation != Articulation.NORMAL)
                     ScorePaletteKind.DYNAMICS ->
                         editorMode == ScoreEditMode.DYNAMIC && !isStepRecording
-                    ScorePaletteKind.KEY_SIGNATURES, ScorePaletteKind.CLEFS -> false
+                    ScorePaletteKind.KEY_SIGNATURES, ScorePaletteKind.CLEFS, ScorePaletteKind.TEMPO -> false
                 }
                 val highlighted = isOpen || isToolActive
                 val contentColor = if (highlighted) {
@@ -4642,6 +4840,25 @@ private fun ScorePalettePanel(
                                     fontSize = 18.sp,
                                     color = contentColor,
                                 )
+                            }
+                            ScorePaletteKind.TEMPO -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = NoteDuration.QUARTER.noteSymbolGlyph,
+                                        fontFamily = musicFontFamily,
+                                        fontSize = 16.sp,
+                                        color = contentColor,
+                                    )
+                                    Text(
+                                        text = "=",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = contentColor,
+                                    )
+                                }
                             }
                         }
                         Row(
@@ -6830,6 +7047,355 @@ private fun DynamicPaletteRow(
                     color = contentColor,
                     maxLines = 1,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScoreTempoChip(
+    tempo: ScoreTempoMarking,
+    textColor: Color,
+    musicFontFamily: FontFamily,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        modifier = Modifier
+            .height(28.dp)
+            .focusProperties { canFocus = false },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = tempo.beatUnitGlyph(),
+                fontFamily = musicFontFamily,
+                fontSize = 14.sp,
+                color = textColor,
+            )
+            Text(
+                text = "=${tempo.bpmText()}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TempoEditOverlay(
+    session: TempoEditSession,
+    beatUnit: NoteDuration,
+    isDotted: Boolean,
+    inputValue: TextFieldValue,
+    isDark: Boolean,
+    accentColor: Color,
+    borderMuted: Color,
+    musicFontFamily: FontFamily,
+    focusRequester: FocusRequester,
+    onInputChange: (TextFieldValue) -> Unit,
+    onSelectBeatUnit: (NoteDuration, Boolean) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onCommit: () -> Unit,
+    onCancel: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val boxX = (session.anchorX - 6f).roundToInt().coerceAtLeast(0)
+    val boxY = (session.anchorY + 4f).roundToInt().coerceAtLeast(0)
+    val editBg = if (isDark) Color(0xFF0F172A) else Color.White
+    val editTextColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+    Column(
+        modifier = Modifier
+            .offset { IntOffset(boxX, boxY) }
+            .width(IntrinsicSize.Max)
+            .background(editBg, RoundedCornerShape(6.dp))
+            .border(1.5.dp, accentColor, RoundedCornerShape(6.dp))
+            .padding(6.dp)
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                    Key.Enter, Key.NumPadEnter -> {
+                        onCommit()
+                        true
+                    }
+                    Key.Escape -> {
+                        onCancel()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ScorePalettes.tempoBeatOptions.forEach { opt ->
+                val selected = opt.beatUnit == beatUnit && opt.isDotted == isDotted
+                val bg = if (selected) accentColor.copy(alpha = 0.24f) else Color.Transparent
+                Box(
+                    modifier = Modifier
+                        .size(width = 24.dp, height = 24.dp)
+                        .background(bg, RoundedCornerShape(4.dp))
+                        .border(1.dp, if (selected) accentColor else borderMuted, RoundedCornerShape(4.dp))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { onSelectBeatUnit(opt.beatUnit, opt.isDotted) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = opt.glyph,
+                        fontFamily = musicFontFamily,
+                        fontSize = 14.sp,
+                        color = if (selected) accentColor else editTextColor,
+                    )
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("=", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = editTextColor)
+            Box(
+                modifier = Modifier
+                    .width(64.dp)
+                    .border(1.dp, borderMuted, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                BasicTextField(
+                    value = inputValue,
+                    onValueChange = onInputChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = editTextColor,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(accentColor),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onCommit() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { onFocusChanged(it.isFocused) },
+                )
+            }
+            if (onRemove != null) {
+                TextButton(
+                    onClick = onRemove,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(24.dp),
+                ) {
+                    Text("Remove", fontSize = 11.sp, color = Color(0xFFEF4444))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TempoPalettePopup(
+    offsetX: Int,
+    targetMeasureIdx: Int,
+    activeTempo: ScoreTempoMarking,
+    canRemove: Boolean,
+    isDark: Boolean,
+    toolbarText: Color,
+    accentColor: Color,
+    borderMuted: Color,
+    musicFontFamily: FontFamily,
+    onApplyTempo: (ScoreTempoMarking) -> Unit,
+    onRemoveTempo: () -> Unit,
+    onDismiss: () -> Unit,
+    onKeyEvent: (KeyEvent) -> Boolean,
+) {
+    val popupBg = if (isDark) Color(0xFF1E2238) else Color(0xFFF8FAFC)
+    val tileBg = if (isDark) Color(0xFF282E4A) else Color(0xFFE2E8F0).copy(alpha = 0.7f)
+    val fieldBg = if (isDark) Color(0xFF0F172A) else Color.White
+    var beatUnit by remember(activeTempo) { mutableStateOf(activeTempo.beatUnit) }
+    var isDotted by remember(activeTempo) { mutableStateOf(activeTempo.isDotted) }
+    var bpmText by remember(activeTempo) { mutableStateOf(activeTempo.bpmText()) }
+
+    fun applyCurrent() {
+        val parsed = ScoreTempoMarking.parse(bpmText, beatUnit, isDotted) ?: return
+        onApplyTempo(parsed)
+    }
+
+    Popup(
+        alignment = Alignment.TopStart,
+        offset = IntOffset(offsetX, 0),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            color = popupBg,
+            shape = RoundedCornerShape(8.dp),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .wrapContentSize()
+                .border(1.dp, borderMuted, RoundedCornerShape(8.dp))
+                .onKeyEvent(onKeyEvent),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(IntrinsicSize.Max)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (targetMeasureIdx == 0) "Tempo (Bar 1 Opening)" else "Tempo (Bar ${targetMeasureIdx + 1})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = toolbarText,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "${ScoreTempoMarking.MIN_BPM.toInt()}–${ScoreTempoMarking.MAX_BPM.toInt()} BPM",
+                        fontSize = 10.sp,
+                        color = toolbarText.copy(alpha = 0.7f),
+                    )
+                }
+
+                // Beat unit selector row
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("Beat", fontSize = 10.sp, color = toolbarText, modifier = Modifier.width(34.dp))
+                    ScorePalettes.tempoBeatOptions.forEach { opt ->
+                        val selected = opt.beatUnit == beatUnit && opt.isDotted == isDotted
+                        val contentColor = if (selected) (if (isDark) Color.White else accentColor) else toolbarText
+                        val bg = if (selected) accentColor.copy(alpha = 0.22f) else tileBg
+                        Box(
+                            modifier = Modifier
+                                .size(width = 34.dp, height = 28.dp)
+                                .background(bg, RoundedCornerShape(5.dp))
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accentColor else borderMuted,
+                                    shape = RoundedCornerShape(5.dp),
+                                )
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    beatUnit = opt.beatUnit
+                                    isDotted = opt.isDotted
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = opt.glyph,
+                                fontFamily = musicFontFamily,
+                                fontSize = 16.sp,
+                                color = contentColor,
+                            )
+                        }
+                    }
+                }
+
+                // BPM input + Apply
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("BPM", fontSize = 10.sp, color = toolbarText, modifier = Modifier.width(34.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(74.dp)
+                            .background(fieldBg, RoundedCornerShape(4.dp))
+                            .border(1.dp, borderMuted, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (keyEvent.type == KeyEventType.KeyDown &&
+                                    (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter)
+                                ) {
+                                    applyCurrent()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                    ) {
+                        BasicTextField(
+                            value = bpmText,
+                            onValueChange = { next ->
+                                if (next.all { it.isDigit() || it == '.' }) {
+                                    bpmText = next
+                                }
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = toolbarText,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            cursorBrush = SolidColor(accentColor),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { applyCurrent() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Button(
+                        onClick = { applyCurrent() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(26.dp),
+                    ) {
+                        Text("Apply", fontSize = 11.sp)
+                    }
+                    if (canRemove) {
+                        TextButton(
+                            onClick = onRemoveTempo,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp),
+                        ) {
+                            Text("Remove", fontSize = 11.sp, color = Color(0xFFEF4444))
+                        }
+                    }
+                }
+
+                // Common tempo presets
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ScorePalettes.tempoPresets.forEach { preset ->
+                        val selected = kotlin.math.abs(activeTempo.bpm - preset.bpm) < 0.5 &&
+                            activeTempo.beatUnit == beatUnit &&
+                            activeTempo.isDotted == isDotted
+                        val bg = if (selected) accentColor.copy(alpha = 0.22f) else tileBg
+                        Column(
+                            modifier = Modifier
+                                .background(bg, RoundedCornerShape(5.dp))
+                                .border(1.dp, if (selected) accentColor else borderMuted, RoundedCornerShape(5.dp))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    onApplyTempo(
+                                        ScoreTempoMarking(
+                                            beatUnit = beatUnit,
+                                            isDotted = isDotted,
+                                            bpm = preset.bpm,
+                                        )
+                                    )
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(preset.label, fontSize = 9.sp, color = toolbarText, fontWeight = FontWeight.Medium)
+                            Text("${preset.bpm.toInt()}", fontSize = 10.sp, color = toolbarText, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
     }

@@ -54,28 +54,31 @@ object ScoreMusicXml {
         metadata: MusicXmlMetadata = defaultMetadata(),
     ): String = exportToString(
         scoreData = module.scoreData,
-        tempoBpm = module.tempo.getValue(),
         metadata = metadata,
     )
 
     /** Exports [scoreData] to a MusicXML 3.1 `<score-partwise>` XML string. */
     fun exportToString(
         scoreData: ScoreData,
-        tempoBpm: Double = PianoRollTiming.DEFAULT_TEMPO,
+        tempoBpm: Double? = null,
         metadata: MusicXmlMetadata = defaultMetadata(),
     ): String = MusicXmlWriter.write(toMusicXmlScore(scoreData, tempoBpm, metadata))
 
-    /** Converts [scoreData] and [tempoBpm] into a standalone [MusicXmlScore] document model. */
+    /** Converts [scoreData] and optional [tempoBpm] override into a standalone [MusicXmlScore] document model. */
     fun toMusicXmlScore(
         scoreData: ScoreData,
-        tempoBpm: Double = PianoRollTiming.DEFAULT_TEMPO,
+        tempoBpm: Double? = null,
         metadata: MusicXmlMetadata = defaultMetadata(),
     ): MusicXmlScore {
         val measureCount = scoreData.maxMeasureCount().coerceAtLeast(1)
         val primaryMeasures = scoreData.measures.ifEmpty {
             scoreData.instruments.firstOrNull()?.measures.orEmpty()
         }
-        val roundedTempo = tempoBpm.roundToInt().coerceAtLeast(1)
+        val openingTempo = if (tempoBpm != null) {
+            ScoreTempoMarking(bpm = tempoBpm.coerceIn(ScoreTempoMarking.MIN_BPM, ScoreTempoMarking.MAX_BPM))
+        } else {
+            scoreData.tempo
+        }
 
         val parts = scoreData.instruments.mapIndexed { instIdx, instrument ->
             buildPart(
@@ -87,7 +90,7 @@ object ScoreMusicXml {
                 initialKey = scoreData.keySignature,
                 initialTime = scoreData.timeSignature,
                 includeTempo = instIdx == 0,
-                tempoBpm = roundedTempo,
+                openingTempo = openingTempo,
             )
         }
 
@@ -103,7 +106,7 @@ object ScoreMusicXml {
         initialKey: KeySignature,
         initialTime: TimeSignature,
         includeTempo: Boolean,
-        tempoBpm: Int,
+        openingTempo: ScoreTempoMarking,
     ): MusicXmlPart {
         val staffCount = instrument.staffCount.coerceIn(1, 2)
         val staffMeasuresList = List(staffCount) { sIdx ->
@@ -155,8 +158,21 @@ object ScoreMusicXml {
             prevTime = effectiveTime
 
             val elements = mutableListOf<MusicXmlMeasureElement>()
-            if (mIdx == 0 && includeTempo) {
-                elements.add(MusicXmlMeasureElement.TempoDirection(bpm = tempoBpm))
+            if (includeTempo) {
+                val measureTempo = if (mIdx == 0) {
+                    primaryMeasures.firstOrNull()?.tempo ?: openingTempo
+                } else {
+                    primaryMeasures.getOrNull(mIdx)?.tempo
+                }
+                if (measureTempo != null) {
+                    elements.add(
+                        MusicXmlMeasureElement.TempoDirection(
+                            bpm = measureTempo.bpm.roundToInt().coerceAtLeast(1),
+                            beatUnit = toMusicXmlNoteType(measureTempo.beatUnit),
+                            beatUnitDot = measureTempo.isDotted,
+                        )
+                    )
+                }
             }
 
             var staff0Duration = 0
@@ -627,6 +643,7 @@ object ScoreMusicXml {
         val timeSignature: TimeSignature,
         val tempoBpm: Double?,
         val instruments: List<ScoreInstrumentPart>,
+        val tempoMarking: ScoreTempoMarking? = tempoBpm?.let { ScoreTempoMarking(bpm = it) },
     )
 
     /** Parses a MusicXML `<score-partwise>` XML string into [ImportResult]. */
@@ -640,24 +657,34 @@ object ScoreMusicXml {
         }
 
         val measureCount = xmlScore.parts.maxOfOrNull { it.measures.size }?.coerceAtLeast(1) ?: 1
-        val tempoBpm = extractOpeningTempo(xmlScore)
+        val openingTempoMarking = extractOpeningTempoMarking(xmlScore)
+        val tempoBpm = openingTempoMarking?.quarterBpm
         val scoreHasBeamTags = xmlScore.parts.any { part ->
             part.measures.any { m ->
                 m.elements.any { el -> el is MusicXmlMeasureElement.Note && el.beams.isNotEmpty() }
             }
         }
 
-        // First collect measure-level key and time signatures across parts so global score timeline matches.
+        // First collect measure-level key, time, and tempo signatures across parts so global score timeline matches.
         val measureKeys = Array<KeySignature?>(measureCount) { null }
         val measureTimes = Array<TimeSignature?>(measureCount) { null }
+        val measureTempos = Array<ScoreTempoMarking?>(measureCount) { null }
         for (part in xmlScore.parts) {
             for (mIdx in part.measures.indices) {
-                val attrs = part.measures[mIdx].attributes ?: continue
-                if (measureKeys[mIdx] == null) {
-                    attrs.key?.let { measureKeys[mIdx] = mapKeySignature(it) }
+                val attrs = part.measures[mIdx].attributes
+                if (attrs != null) {
+                    if (measureKeys[mIdx] == null) {
+                        attrs.key?.let { measureKeys[mIdx] = mapKeySignature(it) }
+                    }
+                    if (measureTimes[mIdx] == null) {
+                        attrs.time?.let { measureTimes[mIdx] = mapTimeSignature(it) }
+                    }
                 }
-                if (measureTimes[mIdx] == null) {
-                    attrs.time?.let { measureTimes[mIdx] = mapTimeSignature(it) }
+                if (mIdx > 0 && measureTempos[mIdx] == null) {
+                    part.measures[mIdx].elements
+                        .filterIsInstance<MusicXmlMeasureElement.TempoDirection>()
+                        .firstOrNull()
+                        ?.let { measureTempos[mIdx] = toScoreTempoMarking(it) }
                 }
             }
         }
@@ -690,17 +717,24 @@ object ScoreMusicXml {
             )
         }
 
-        // Propagate measure-level key and time signature changes to all staves of all instruments
-        // so ScoreRenderer displays and validates meter/key consistently across the grand staff and parts.
+        // Propagate measure-level key, time, and tempo changes to all staves of all instruments
+        // so ScoreRenderer displays and validates meter/key/tempo consistently across the grand staff and parts.
         val deltaKeys = arrayOfNulls<KeySignature>(measureCount)
         val deltaTimes = arrayOfNulls<TimeSignature>(measureCount)
+        val deltaTempos = arrayOfNulls<ScoreTempoMarking>(measureCount)
         var prevK = initialKey
         var prevT = initialTime
+        var prevTempo = openingTempoMarking ?: ScoreTempoMarking.DEFAULT
         for (mIdx in 1 until measureCount) {
             val effK = effectiveKeys[mIdx]
             val effT = effectiveTimes[mIdx]
             deltaKeys[mIdx] = effK.takeIf { it != prevK }
             deltaTimes[mIdx] = effT.takeIf { it != prevT }
+            val mTempo = measureTempos[mIdx]
+            if (mTempo != null && mTempo != prevTempo) {
+                deltaTempos[mIdx] = mTempo
+                prevTempo = mTempo
+            }
             prevK = effK
             prevT = effT
         }
@@ -708,14 +742,22 @@ object ScoreMusicXml {
             var updated = part.withStaffMeasures(
                 0,
                 part.measures.mapIndexed { mIdx, m ->
-                    m.copy(keySignature = deltaKeys[mIdx], timeSignature = deltaTimes[mIdx])
+                    m.copy(
+                        keySignature = deltaKeys[mIdx],
+                        timeSignature = deltaTimes[mIdx],
+                        tempo = deltaTempos[mIdx],
+                    )
                 },
             )
             if (part.staffCount >= 2) {
                 updated = updated.withStaffMeasures(
                     1,
                     part.lowerMeasures.mapIndexed { mIdx, m ->
-                        m.copy(keySignature = deltaKeys[mIdx], timeSignature = deltaTimes[mIdx])
+                        m.copy(
+                            keySignature = deltaKeys[mIdx],
+                            timeSignature = deltaTimes[mIdx],
+                            tempo = deltaTempos[mIdx],
+                        )
                     },
                 )
             }
@@ -728,28 +770,37 @@ object ScoreMusicXml {
             timeSignature = initialTime,
             tempoBpm = tempoBpm,
             instruments = finalInstruments,
+            tempoMarking = openingTempoMarking,
         )
     }
 
-    private fun extractOpeningTempo(xmlScore: MusicXmlScore): Double? {
+    private fun toScoreTempoMarking(dir: MusicXmlMeasureElement.TempoDirection): ScoreTempoMarking {
+        val beatUnit = when (dir.beatUnit) {
+            MusicXmlNoteType.HALF -> NoteDuration.HALF
+            MusicXmlNoteType.EIGHTH -> NoteDuration.EIGHTH
+            else -> NoteDuration.QUARTER
+        }
+        val adjustedBpm = when (dir.beatUnit) {
+            MusicXmlNoteType.WHOLE -> dir.bpm * 4.0
+            MusicXmlNoteType.SIXTEENTH -> dir.bpm * 0.25
+            MusicXmlNoteType.THIRTY_SECOND -> dir.bpm * 0.125
+            else -> dir.bpm.toDouble()
+        }
+        return ScoreTempoMarking(
+            beatUnit = beatUnit,
+            isDotted = dir.beatUnitDot,
+            bpm = adjustedBpm.coerceIn(ScoreTempoMarking.MIN_BPM, ScoreTempoMarking.MAX_BPM),
+        )
+    }
+
+    private fun extractOpeningTempoMarking(xmlScore: MusicXmlScore): ScoreTempoMarking? {
         for (part in xmlScore.parts) {
             val firstMeasure = part.measures.firstOrNull() ?: continue
             val tempoDir = firstMeasure.elements
                 .filterIsInstance<MusicXmlMeasureElement.TempoDirection>()
                 .firstOrNull()
             if (tempoDir != null) {
-                val multiplier = when (tempoDir.beatUnit) {
-                    MusicXmlNoteType.WHOLE -> 4.0
-                    MusicXmlNoteType.HALF -> 2.0
-                    MusicXmlNoteType.QUARTER -> 1.0
-                    MusicXmlNoteType.EIGHTH -> 0.5
-                    MusicXmlNoteType.SIXTEENTH -> 0.25
-                    MusicXmlNoteType.THIRTY_SECOND -> 0.125
-                }
-                return (tempoDir.bpm * multiplier).coerceIn(
-                    PianoRollTiming.MIN_TEMPO,
-                    PianoRollTiming.MAX_TEMPO,
-                )
+                return toScoreTempoMarking(tempoDir)
             }
         }
         return null

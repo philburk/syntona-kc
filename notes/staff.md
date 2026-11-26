@@ -383,6 +383,14 @@ to the dynamic markings.
 In the KSynInstrumentModule.onMessageReceived(), extract the articulation and pass it to the
 instrument's noteOn() method.
 
+### Phase 27 - Tempo control
+Add support for changing the tempo of the score.
+Use standard notation like a quarter note = 120.
+Also remove the "tempo" input jack and add a "tempo" output jack that
+sends the tempo when playback starts or when the tempo changes.
+Add a "speed" input jack that defaults to a value of 1.0.
+When playing back, scale the playback rate by the input "speed" value.
+
 ### Phase ? - Measure Lines
 Add support for typical measure lines.
 Put the select buttons for measure lines into a palette called "Measure Lines".

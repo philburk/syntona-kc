@@ -31,6 +31,10 @@ enum class ScorePaletteKind(
         title = "Dynamics",
         buttonLabel = "Dynamics",
     ),
+    TEMPO(
+        title = "Tempo",
+        buttonLabel = "Tempo",
+    ),
 }
 
 /**
@@ -105,6 +109,24 @@ data class ScoreTechniqueOption(
     val mark: ScoreTechniqueMark,
     val label: String = mark.displayText,
     val description: String = mark.label,
+)
+
+/**
+ * A selectable beat-unit option inside the Tempo popup palette (e.g. quarter note, dotted quarter).
+ */
+data class ScoreTempoBeatOption(
+    val beatUnit: NoteDuration,
+    val isDotted: Boolean,
+    val glyph: String,
+    val label: String,
+)
+
+/**
+ * A standard metronome preset inside the Tempo popup palette.
+ */
+data class ScoreTempoPreset(
+    val label: String,
+    val bpm: Double,
 )
 
 /**
@@ -222,6 +244,25 @@ object ScorePalettes {
         ScoreTechniqueOption(ScoreTechniqueMark.SENZA_SORDINO),
         ScoreTechniqueOption(ScoreTechniqueMark.SON_FILE),
         ScoreTechniqueOption(ScoreTechniqueMark.ORDINARIO),
+    )
+
+    val tempoBeatOptions: List<ScoreTempoBeatOption> = listOf(
+        ScoreTempoBeatOption(NoteDuration.HALF, false, NoteDuration.HALF.noteSymbolGlyph, "Half"),
+        ScoreTempoBeatOption(NoteDuration.HALF, true, "${NoteDuration.HALF.noteSymbolGlyph}${SmuflGlyphs.AUGMENTATION_DOT}", "Dotted Half"),
+        ScoreTempoBeatOption(NoteDuration.QUARTER, false, NoteDuration.QUARTER.noteSymbolGlyph, "Quarter"),
+        ScoreTempoBeatOption(NoteDuration.QUARTER, true, "${NoteDuration.QUARTER.noteSymbolGlyph}${SmuflGlyphs.AUGMENTATION_DOT}", "Dotted Quarter"),
+        ScoreTempoBeatOption(NoteDuration.EIGHTH, false, NoteDuration.EIGHTH.noteSymbolGlyph, "Eighth"),
+        ScoreTempoBeatOption(NoteDuration.EIGHTH, true, "${NoteDuration.EIGHTH.noteSymbolGlyph}${SmuflGlyphs.AUGMENTATION_DOT}", "Dotted Eighth"),
+    )
+
+    val tempoPresets: List<ScoreTempoPreset> = listOf(
+        ScoreTempoPreset("Largo", 50.0),
+        ScoreTempoPreset("Adagio", 66.0),
+        ScoreTempoPreset("Andante", 84.0),
+        ScoreTempoPreset("Moderato", 104.0),
+        ScoreTempoPreset("Allegro", 120.0),
+        ScoreTempoPreset("Vivace", 144.0),
+        ScoreTempoPreset("Presto", 176.0),
     )
 }
 

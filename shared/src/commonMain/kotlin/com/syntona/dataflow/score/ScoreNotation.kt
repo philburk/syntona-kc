@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.softsynth.ksyn.voices.Articulation
 import com.syntona.dataflow.modules.PianoRollTiming
+import kotlin.math.roundToInt
 
 enum class NoteLetter(val semitoneOffset: Int, val display: String) {
     C(0, "C"),
@@ -637,6 +638,87 @@ data class ScoreTechniqueMarking(
     val placement: DynamicPlacement = DynamicPlacement.ABOVE,
 )
 
+/** Standard metronome tempo marking (e.g. `♩ = 120`, `♩. = 80`). */
+data class ScoreTempoMarking(
+    val beatUnit: NoteDuration = NoteDuration.QUARTER,
+    val isDotted: Boolean = false,
+    val bpm: Double = PianoRollTiming.DEFAULT_TEMPO,
+) {
+    /** Equivalent quarter-note BPM used for engine tick scheduling and `"tempo"` output jack. */
+    val quarterBpm: Double
+        get() = (bpm * (beatUnit.totalTicks(isDotted).toDouble() / PianoRollTiming.TPB.toDouble()))
+            .coerceIn(MIN_QUARTER_BPM, MAX_QUARTER_BPM)
+
+    /** Formats [bpm] without trailing `.0` for whole numbers, or rounded to 1 decimal place otherwise. */
+    fun bpmText(): String {
+        val roundedTenths = (bpm * 10.0).roundToInt()
+        return if (roundedTenths % 10 == 0) {
+            (roundedTenths / 10).toString()
+        } else {
+            val whole = roundedTenths / 10
+            val frac = kotlin.math.abs(roundedTenths % 10)
+            "$whole.$frac"
+        }
+    }
+
+    /** Returns the SMuFL note glyph for [beatUnit] (optionally suffixed with an augmentation dot). */
+    fun beatUnitGlyph(): String = if (isDotted) {
+        "${beatUnit.noteSymbolGlyph}${SmuflGlyphs.AUGMENTATION_DOT}"
+    } else {
+        beatUnit.noteSymbolGlyph
+    }
+
+    companion object {
+        const val MIN_BPM = 20.0
+        const val MAX_BPM = 400.0
+        const val MIN_QUARTER_BPM = 10.0
+        const val MAX_QUARTER_BPM = 600.0
+        val DEFAULT = ScoreTempoMarking()
+        val SUPPORTED_BEAT_UNITS: List<NoteDuration> = listOf(
+            NoteDuration.HALF,
+            NoteDuration.QUARTER,
+            NoteDuration.EIGHTH,
+        )
+
+        /**
+         * Parses a plain number (`"120"`, `"92.5"`) or optional beat-unit prefix
+         * (`"q=120"`, `"q.=90"`, `"h=60"`, `"h.=50"`, `"e=140"`, `"e.=120"`), clamping BPM to [MIN_BPM]..[MAX_BPM].
+         */
+        fun parse(
+            text: String,
+            defaultBeatUnit: NoteDuration = NoteDuration.QUARTER,
+            defaultDotted: Boolean = false,
+        ): ScoreTempoMarking? {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return null
+            val eqIdx = trimmed.indexOf('=')
+            val (unit, dotted, bpmStr) = if (eqIdx >= 0) {
+                val prefix = trimmed.substring(0, eqIdx).trim().lowercase()
+                val rhs = trimmed.substring(eqIdx + 1).trim()
+                val hasDot = prefix.endsWith(".")
+                val basePrefix = if (hasDot) prefix.dropLast(1).trim() else prefix
+                val parsedUnit = when (basePrefix) {
+                    "h", "half" -> NoteDuration.HALF
+                    "q", "quarter" -> NoteDuration.QUARTER
+                    "e", "eighth" -> NoteDuration.EIGHTH
+                    "" -> defaultBeatUnit
+                    else -> return null
+                }
+                Triple(parsedUnit, if (basePrefix.isEmpty()) defaultDotted else hasDot, rhs)
+            } else {
+                Triple(defaultBeatUnit, defaultDotted, trimmed)
+            }
+            val parsedBpm = bpmStr.toDoubleOrNull() ?: return null
+            if (!parsedBpm.isFinite() || parsedBpm <= 0.0) return null
+            return ScoreTempoMarking(
+                beatUnit = unit,
+                isDotted = dotted,
+                bpm = parsedBpm.coerceIn(MIN_BPM, MAX_BPM),
+            )
+        }
+    }
+}
+
 /** Identifies one rendered staff belonging to an instrument (`staffIdx = 0` primary/upper, `1` lower/bass). */
 data class ScoreStaffId(
     val instrumentIdx: Int,
@@ -846,6 +928,7 @@ data class ScoreMeasure(
      * `true` forces a beam across a beat/clef boundary; `false` breaks an automatic beam.
      */
     val beamOverrides: Map<Int, Boolean> = emptyMap(),
+    val tempo: ScoreTempoMarking? = null,
 )
 
 /** Contiguous group of 2 or more flagged notes/chords rendered under a shared beam. */
@@ -881,6 +964,7 @@ data class ScoreDeleteMeasuresResult(
     val initialClef: Clef,
     val measures: List<ScoreMeasure>,
     val indexMap: Map<Int, Int>,
+    val initialTempo: ScoreTempoMarking = ScoreTempoMarking.DEFAULT,
 )
 
 /** Mode controlling how pitch transposition steps selected notes. */
@@ -1899,6 +1983,7 @@ object ScoreEditing {
         initialClef: Clef,
         measures: List<ScoreMeasure>,
         indicesToDelete: Set<Int>,
+        initialTempo: ScoreTempoMarking = ScoreTempoMarking.DEFAULT,
     ): ScoreDeleteMeasuresResult {
         val normalized = renumber(measures)
         val validDelete = indicesToDelete.filterTo(mutableSetOf()) { it in normalized.indices }
@@ -1909,6 +1994,7 @@ object ScoreEditing {
                 initialClef = initialClef,
                 measures = normalized,
                 indexMap = normalized.indices.associateWith { it },
+                initialTempo = initialTempo,
             )
         }
         val keptOrigIndices = normalized.indices.filter { it !in validDelete }
@@ -1919,6 +2005,7 @@ object ScoreEditing {
                 initialClef = initialClef,
                 measures = clearToSingleEmptyMeasure(),
                 indexMap = emptyMap(),
+                initialTempo = initialTempo,
             )
         }
         val firstKeptOrig = keptOrigIndices.first()
@@ -1937,12 +2024,17 @@ object ScoreEditing {
         } else {
             initialClef
         }
+        val nextInitialTempo = if (firstKeptOrig > 0) {
+            effectiveTempoAtMeasure(normalized, initialTempo, firstKeptOrig)
+        } else {
+            initialTempo
+        }
         val indexMap = keptOrigIndices.withIndex().associate { (newIdx, origIdx) -> origIdx to newIdx }
         val keptMutable = keptOrigIndices.mapIndexed { newIdx, origIdx ->
             val orig = normalized[origIdx]
             if (newIdx == 0 && firstKeptOrig > 0) {
                 val trimmedClefs = if (0 in orig.clefChanges) orig.clefChanges - 0 else orig.clefChanges
-                orig.copy(keySignature = null, timeSignature = null, clefChanges = trimmedClefs)
+                orig.copy(keySignature = null, timeSignature = null, clefChanges = trimmedClefs, tempo = null)
             } else {
                 orig
             }
@@ -1969,6 +2061,7 @@ object ScoreEditing {
             initialClef = nextInitialClef,
             measures = renumber(keptMutable),
             indexMap = indexMap,
+            initialTempo = nextInitialTempo,
         )
     }
 
@@ -2125,6 +2218,58 @@ object ScoreEditing {
             }
         }
         return nextInitialTime to updated
+    }
+
+    /** Returns the [ScoreTempoMarking] in effect during [measureIdx] (`0`-based). */
+    fun effectiveTempoAtMeasure(
+        measures: List<ScoreMeasure>,
+        initialTempo: ScoreTempoMarking,
+        measureIdx: Int,
+    ): ScoreTempoMarking {
+        var effective = measures.firstOrNull()?.tempo ?: initialTempo
+        val limit = measureIdx.coerceAtMost(measures.lastIndex)
+        for (i in 1..limit) {
+            measures[i].tempo?.let { effective = it }
+        }
+        return effective
+    }
+
+    /**
+     * Inserts, updates, or removes (`newTempo == null`) the tempo marking on the first measure in
+     * [selectedMeasureIndices], clearing redundant tempo markings on subsequent selected measures.
+     * Measure 0's opening tempo cannot be removed.
+     */
+    fun setTempoOnMeasures(
+        initialTempo: ScoreTempoMarking,
+        measures: List<ScoreMeasure>,
+        selectedMeasureIndices: Set<Int>,
+        newTempo: ScoreTempoMarking?,
+    ): Pair<ScoreTempoMarking, List<ScoreMeasure>> {
+        val normalized = renumber(measures)
+        val validSelected = selectedMeasureIndices.filter { it in normalized.indices }.sorted()
+        val firstIdx = validSelected.firstOrNull() ?: return initialTempo to normalized
+        if (newTempo == null && firstIdx == 0) {
+            return initialTempo to normalized
+        }
+        val nextInitialTempo = if (firstIdx == 0 && newTempo != null) newTempo else initialTempo
+        val laterSelected = validSelected.drop(1).toSet()
+        val updated = normalized.mapIndexed { idx, measure ->
+            when {
+                idx == firstIdx -> {
+                    val assigned = if (idx == 0) {
+                        null
+                    } else if (newTempo != null && newTempo == effectiveTempoAtMeasure(normalized, initialTempo, idx - 1)) {
+                        null
+                    } else {
+                        newTempo
+                    }
+                    measure.copy(tempo = assigned)
+                }
+                idx in laterSelected -> measure.copy(tempo = null)
+                else -> measure
+            }
+        }
+        return nextInitialTempo to updated
     }
 
     /**
@@ -4159,6 +4304,7 @@ internal object ScoreClipboard {
 class ScoreData {
     var keySignature by mutableStateOf(KeySignature.C_MAJOR)
     var timeSignature by mutableStateOf(TimeSignature.COMMON_TIME)
+    var tempo by mutableStateOf(ScoreTempoMarking.DEFAULT)
     val instruments = mutableStateListOf<ScoreInstrumentPart>()
     val measures = mutableStateListOf<ScoreMeasure>()
 
@@ -4322,6 +4468,7 @@ class ScoreData {
     ) {
         keySignature = key
         timeSignature = time
+        tempo = ScoreTempoMarking.DEFAULT
         instruments.clear()
         instruments.add(
             ScoreInstrumentPart(

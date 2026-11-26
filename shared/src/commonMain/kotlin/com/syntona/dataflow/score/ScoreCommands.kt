@@ -245,6 +245,66 @@ class SetScoreTimeSignatureCommand(
 }
 
 /**
+ * Undoable command updating the score's opening and/or per-measure tempo markings across all staves.
+ */
+class SetScoreTempoCommand(
+    private val scoreData: ScoreData,
+    private val beforeInitialTempo: ScoreTempoMarking,
+    private val beforeMeasures: List<ScoreMeasure>,
+    private val afterInitialTempo: ScoreTempoMarking,
+    private val afterMeasures: List<ScoreMeasure>,
+    private val staff: ScoreStaffId = ScoreStaffId(0, 0),
+    private val onSync: (() -> Unit)? = null,
+) : SyntonaCommand {
+    override val isUndoable = true
+    private var beforeInstrumentsSnapshot: List<ScoreInstrumentPart>? = null
+
+    override fun execute() {
+        if (beforeInstrumentsSnapshot == null) {
+            beforeInstrumentsSnapshot = scoreData.instruments.toList()
+        }
+        scoreData.tempo = afterInitialTempo
+        scoreData.replaceStaffMeasures(staff, afterMeasures)
+        val syncTempos = afterMeasures.map { it.tempo }
+        for (iIdx in scoreData.instruments.indices) {
+            val part = scoreData.instruments[iIdx]
+            var updatedPart = part
+            if (ScoreStaffId(iIdx, 0) != staff) {
+                val synced = part.measures.mapIndexed { mIdx, m ->
+                    val t = syncTempos.getOrNull(mIdx)
+                    if (m.tempo != t) m.copy(tempo = t) else m
+                }
+                updatedPart = updatedPart.withStaffMeasures(0, synced)
+            }
+            if (part.staffCount >= 2 && ScoreStaffId(iIdx, 1) != staff) {
+                val syncedLower = part.lowerMeasures.mapIndexed { mIdx, m ->
+                    val t = syncTempos.getOrNull(mIdx)
+                    if (m.tempo != t) m.copy(tempo = t) else m
+                }
+                updatedPart = updatedPart.withStaffMeasures(1, syncedLower)
+            }
+            if (updatedPart !== part) {
+                scoreData.instruments[iIdx] = updatedPart
+            }
+        }
+        onSync?.invoke()
+        FileState.markDirty()
+    }
+
+    override fun undo() {
+        scoreData.tempo = beforeInitialTempo
+        val snapshot = beforeInstrumentsSnapshot
+        if (snapshot != null) {
+            scoreData.replaceAllInstruments(snapshot)
+        } else {
+            scoreData.replaceStaffMeasures(staff, beforeMeasures)
+        }
+        onSync?.invoke()
+        FileState.markDirty()
+    }
+}
+
+/**
  * Undoable command updating a staff's opening clef and/or per-measure / mid-measure clefs
  * while leaving all note pitch values unchanged.
  */
@@ -286,6 +346,8 @@ class ReplaceScoreDocumentCommand(
     private val afterInitialTime: TimeSignature,
     private val afterMeasures: List<ScoreMeasure>,
     private val staff: ScoreStaffId = ScoreStaffId(0, 0),
+    private val beforeInitialTempo: ScoreTempoMarking? = null,
+    private val afterInitialTempo: ScoreTempoMarking? = null,
     private val onSync: ((List<ScoreMeasure>, Boolean) -> Unit)? = null,
 ) : SyntonaCommand {
     override val isUndoable = true
@@ -294,6 +356,7 @@ class ReplaceScoreDocumentCommand(
         scoreData.setStaffClef(staff, afterInitialClef)
         scoreData.keySignature = afterInitialKey
         scoreData.timeSignature = afterInitialTime
+        afterInitialTempo?.let { scoreData.tempo = it }
         scoreData.replaceStaffMeasures(staff, afterMeasures)
         onSync?.invoke(afterMeasures, false)
         FileState.markDirty()
@@ -303,6 +366,7 @@ class ReplaceScoreDocumentCommand(
         scoreData.setStaffClef(staff, beforeInitialClef)
         scoreData.keySignature = beforeInitialKey
         scoreData.timeSignature = beforeInitialTime
+        beforeInitialTempo?.let { scoreData.tempo = it }
         scoreData.replaceStaffMeasures(staff, beforeMeasures)
         onSync?.invoke(beforeMeasures, true)
         FileState.markDirty()
@@ -321,8 +385,8 @@ class ReplaceScoreInstrumentsCommand(
     private val afterKeySignature: KeySignature? = null,
     private val beforeTimeSignature: TimeSignature? = null,
     private val afterTimeSignature: TimeSignature? = null,
-    private val beforeTempo: Double? = null,
-    private val afterTempo: Double? = null,
+    private val beforeTempo: ScoreTempoMarking? = null,
+    private val afterTempo: ScoreTempoMarking? = null,
     private val onSync: (() -> Unit)? = null,
 ) : SyntonaCommand {
     override val isUndoable = true
@@ -330,7 +394,10 @@ class ReplaceScoreInstrumentsCommand(
     override fun execute() {
         afterKeySignature?.let { module.scoreData.keySignature = it }
         afterTimeSignature?.let { module.scoreData.timeSignature = it }
-        afterTempo?.let { module.tempo.setValue(it.coerceIn(module.tempo.min, module.tempo.max)) }
+        afterTempo?.let {
+            module.scoreData.tempo = it
+            module.notifyTempoChanged()
+        }
         module.scoreData.replaceAllInstruments(afterInstruments)
         module.syncInstrumentOutputs()
         onSync?.invoke()
@@ -340,7 +407,10 @@ class ReplaceScoreInstrumentsCommand(
     override fun undo() {
         beforeKeySignature?.let { module.scoreData.keySignature = it }
         beforeTimeSignature?.let { module.scoreData.timeSignature = it }
-        beforeTempo?.let { module.tempo.setValue(it.coerceIn(module.tempo.min, module.tempo.max)) }
+        beforeTempo?.let {
+            module.scoreData.tempo = it
+            module.notifyTempoChanged()
+        }
         module.scoreData.replaceAllInstruments(beforeInstruments)
         module.syncInstrumentOutputs()
         onSync?.invoke()

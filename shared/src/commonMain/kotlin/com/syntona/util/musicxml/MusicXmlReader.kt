@@ -229,12 +229,14 @@ object MusicXmlReader {
         for (dirType in dirEl.childrenNamed("direction-type")) {
             dirType.child("metronome")?.let { metroEl ->
                 val beatUnit = parseNoteType(metroEl.childText("beat-unit")) ?: MusicXmlNoteType.QUARTER
+                val beatUnitDot = metroEl.hasChild("beat-unit-dot")
                 val bpm = parseIntRounded(metroEl.childText("per-minute")) ?: soundTempo
                 if (bpm != null && bpm > 0) {
                     out.add(
                         MusicXmlMeasureElement.TempoDirection(
                             bpm = bpm,
                             beatUnit = beatUnit,
+                            beatUnitDot = beatUnitDot,
                             placement = placement ?: MusicXmlPlacement.ABOVE,
                         )
                     )

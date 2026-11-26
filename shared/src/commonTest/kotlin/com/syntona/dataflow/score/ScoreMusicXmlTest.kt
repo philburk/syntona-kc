@@ -20,7 +20,7 @@ class ScoreMusicXmlTest {
     @Test
     fun testDefaultMetadataAndTempoFromModule() {
         val module = ScoreModule()
-        module.tempo.setValue(90.0)
+        module.scoreData.tempo = ScoreTempoMarking(bpm = 90.0)
 
         val meta = ScoreMusicXml.defaultMetadata()
         assertEquals("Untitled", meta.title)
@@ -483,7 +483,7 @@ class ScoreMusicXmlTest {
         val module = ScoreModule()
         val originalInstCount = module.scoreData.instruments.size
         val originalKey = module.scoreData.keySignature
-        val originalTempo = module.tempo.getValue()
+        val originalTempo = module.scoreData.tempo
 
         val xml = """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -546,14 +546,14 @@ class ScoreMusicXmlTest {
             afterKeySignature = imported.keySignature,
             beforeTimeSignature = module.scoreData.timeSignature,
             afterTimeSignature = imported.timeSignature,
-            beforeTempo = module.tempo.getValue(),
-            afterTempo = imported.tempoBpm,
+            beforeTempo = module.scoreData.tempo,
+            afterTempo = imported.tempoMarking,
         )
         cmd.execute()
 
         assertEquals(KeySignature.G_MAJOR, module.scoreData.keySignature)
         assertEquals(TimeSignature.THREE_FOUR, module.scoreData.timeSignature)
-        assertEquals(132.0, module.tempo.getValue())
+        assertEquals(132.0, module.scoreData.tempo.bpm)
         assertEquals(2, module.scoreData.instruments.size)
         assertEquals(Clef.TREBLE_8VB, module.scoreData.instruments[1].clef)
         // Secondary voice 2 ignored cleanly; primary voice 1 retained
@@ -562,7 +562,7 @@ class ScoreMusicXmlTest {
         cmd.undo()
         assertEquals(originalKey, module.scoreData.keySignature)
         assertEquals(originalInstCount, module.scoreData.instruments.size)
-        assertEquals(originalTempo, module.tempo.getValue())
+        assertEquals(originalTempo, module.scoreData.tempo)
     }
 
     @Test
@@ -741,5 +741,30 @@ class ScoreMusicXmlTest {
             }
             assertEquals(eItem, normalizedActual, "$context item[$idx]")
         }
+    }
+
+    @Test
+    fun testPhase27DottedOpeningAndMidScoreTempoRoundTrip() {
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val d4 = SpelledPitch(NoteLetter.D, 0, 4)
+        val module = ScoreModule()
+        module.scoreData.tempo = ScoreTempoMarking(NoteDuration.QUARTER, isDotted = true, bpm = 96.0)
+        module.scoreData.replaceMeasures(
+            listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE))),
+                ScoreMeasure(2, listOf(ScoreItem.Note(d4, NoteDuration.WHOLE)), tempo = ScoreTempoMarking(NoteDuration.HALF, false, 60.0)),
+            )
+        )
+
+        val xml = ScoreMusicXml.exportModuleToString(module)
+        assertContains(xml, "<beat-unit-dot/>")
+        assertContains(xml, "<per-minute>96</per-minute>")
+        assertContains(xml, """<sound tempo="144"/>""")
+        assertContains(xml, "<per-minute>60</per-minute>")
+
+        val imported = ScoreMusicXml.importFromString(xml)
+        assertEquals(ScoreTempoMarking(NoteDuration.QUARTER, true, 96.0), imported.tempoMarking)
+        assertEquals(144.0, imported.tempoBpm)
+        assertEquals(ScoreTempoMarking(NoteDuration.HALF, false, 60.0), imported.instruments[0].measures[1].tempo)
     }
 }

@@ -168,6 +168,7 @@ sealed interface MusicXmlMeasureElement {
     data class TempoDirection(
         val bpm: Int,
         val beatUnit: MusicXmlNoteType = MusicXmlNoteType.QUARTER,
+        val beatUnitDot: Boolean = false,
         val placement: MusicXmlPlacement = MusicXmlPlacement.ABOVE,
     ) : MusicXmlMeasureElement
 
