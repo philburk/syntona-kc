@@ -2175,6 +2175,17 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 onTogglePalette = { kind ->
                     openPalette = if (openPalette == kind) null else kind
                 },
+                onAddInstrument = {
+                    val nextNum = score.instruments.size + 1
+                    instrumentDialog = InstrumentDialogState(
+                        editingIndex = null,
+                        name = "Synth $nextNum",
+                        instrumentType = ScoreInstrumentPart.DEFAULT_TYPE,
+                        lowPitchText = ScoreInstrumentPart.formatMidiPitch(ScoreInstrumentPart.DEFAULT_MIN_MIDI),
+                        highPitchText = ScoreInstrumentPart.formatMidiPitch(ScoreInstrumentPart.DEFAULT_MAX_MIDI),
+                        selectedPreset = InstrumentPreset.SYNTH,
+                    )
+                },
             ) { kind, buttonWidthPx ->
                 val gapPx = with(density) { 4.dp.roundToPx() }
                 val popupOffsetX = (buttonWidthPx + gapPx).coerceAtLeast(1)
@@ -2673,17 +2684,6 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     },
                     onReorderInstrument = { fromIdx, toIdx ->
                         reorderInstrument(fromIdx, toIdx)
-                    },
-                    onAddInstrument = {
-                        val nextNum = score.instruments.size + 1
-                        instrumentDialog = InstrumentDialogState(
-                            editingIndex = null,
-                            name = "Synth $nextNum",
-                            instrumentType = ScoreInstrumentPart.DEFAULT_TYPE,
-                            lowPitchText = ScoreInstrumentPart.formatMidiPitch(ScoreInstrumentPart.DEFAULT_MIN_MIDI),
-                            highPitchText = ScoreInstrumentPart.formatMidiPitch(ScoreInstrumentPart.DEFAULT_MAX_MIDI),
-                            selectedPreset = InstrumentPreset.SYNTH,
-                        )
                     },
                 )
                 Box(
@@ -4719,6 +4719,7 @@ private fun ScorePalettePanel(
     musicFontFamily: FontFamily,
     textMeasurer: TextMeasurer,
     onTogglePalette: (ScorePaletteKind) -> Unit,
+    onAddInstrument: () -> Unit,
     popupContent: @Composable (ScorePaletteKind, Int) -> Unit,
 ) {
     val panelScrollState = rememberScrollState()
@@ -4909,6 +4910,26 @@ private fun ScorePalettePanel(
                     }
                     popupContent(kind, buttonWidthPx)
                 }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        color = accentColor.copy(alpha = if (isDark) 0.22f else 0.12f),
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                    .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(onClick = onAddInstrument)
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDark) Color.White else accentColor,
+                )
             }
         }
         Box(
@@ -6053,7 +6074,6 @@ private fun ScoreInstrumentSidePanel(
     onToggleSolo: (Int) -> Unit,
     onToggleInputMonitor: (Int) -> Unit,
     onReorderInstrument: (Int, Int) -> Unit,
-    onAddInstrument: () -> Unit,
 ) {
     val density = LocalDensity.current
     val loopHeaderBg = if (isDark) Color(0xFF111827) else Color(0xFFF3F4F6)
@@ -6223,30 +6243,6 @@ private fun ScoreInstrumentSidePanel(
                             )
                         }
                     }
-                }
-
-                // Pinned '+' button below the last instrument to add a new track/instrument
-                val lastBottomY = layout.staves.lastOrNull()?.bottomStaffY ?: layout.bottomStaffY
-                val addBtnY = with(density) { (lastBottomY + staffSpacePx * 2.5f).toDp() }
-                Box(
-                    modifier = Modifier
-                        .offset(x = 6.dp, y = addBtnY)
-                        .background(
-                            color = accentColor.copy(alpha = if (isDark) 0.22f else 0.12f),
-                            shape = RoundedCornerShape(4.dp),
-                        )
-                        .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onAddInstrument)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "+",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDark) Color.White else accentColor,
-                    )
                 }
             }
         }
