@@ -414,7 +414,7 @@ For example, if one stave has 4:4 and another stave has 3:4 then align the measu
 Add graphical staves, custom glyphs, text.
 
 ### Phase ? - Save to PDF, All Together or as Parts
-This is music HARDER THAN MusicXML. So maybe punt this, at least on web.
+This is much HARDER THAN MusicXML. So maybe punt this, at least on web.
 
 ## TODO
 Make sure the score editor window opens high enough to see the palettes.
@@ -423,19 +423,6 @@ Add staccato articulation to the tutorial.
 
 ## BUG
 
-
-## Design Considerations
-
-Pizzicato is required. Should articulations be implemented using:
-* a new parameter in the ChannelVoiceMessage
-* a separate output
-* a separate channel
-
-What are the new articulations defined for the Orchestra Profile in MIDI 2.0?
-
-We could have a separate package for the MIDI 2.0 articulations in preparation for eventually
-outputting MIDI 2.0 notes directly.
-Also maybe some day we can get note durations back in the MIDI 2.0 standard.
 
 ## Advanced Features
 

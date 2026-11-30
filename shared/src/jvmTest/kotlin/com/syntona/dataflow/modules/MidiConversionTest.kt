@@ -39,9 +39,8 @@ class MidiConversionTest {
     @Test
     fun noteOnAppliesQuadraticVelocityCurve() {
         val msg = voiceMessageOf(Midi1Messages.noteOn(60, 64))!!
-        val linearFraction = 64.0 / 127.0
-        val expectedAmplitude = linearFraction * linearFraction
-        assertEquals(expectedAmplitude, msg.extra, 0.001)
+        // MIDI 1.0 midpoint velocity 64 upscales to ~0.5; quadratic curve gives 0.5^2 = 0.25.
+        assertEquals(0.25, msg.extra, 0.001)
     }
 
     @Test
