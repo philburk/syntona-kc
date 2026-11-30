@@ -101,6 +101,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -2389,7 +2390,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     val viewportWidth = maxWidth
                     val viewportHeight = maxHeight
                     val staffSpacePx = with(density) { staffSpaceDp.dp.toPx() }
-                    val sidePanelWidthDp = maxOf(104.dp, with(density) { (staffSpacePx * 8.2f).toDp() })
+                    val sidePanelWidthDp = maxOf(112.dp, with(density) { (staffSpacePx * 8.4f).toDp() })
                     val scoreViewportWidth = (viewportWidth - sidePanelWidthDp - 1.dp).coerceAtLeast(160.dp)
                     val minWidthPx = with(density) { scoreViewportWidth.toPx() }.coerceAtLeast(480f)
                     val instrumentsSnapshot = score.instruments.toList()
@@ -2653,6 +2654,21 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     },
                     onToggleRecordArm = { idx ->
                         module.toggleRecordArm(idx)
+                        focusRequester.requestFocus()
+                    },
+                    onToggleMute = { idx ->
+                        module.toggleMute(idx)
+                        FileState.markDirty()
+                        focusRequester.requestFocus()
+                    },
+                    onToggleSolo = { idx ->
+                        module.toggleSolo(idx)
+                        FileState.markDirty()
+                        focusRequester.requestFocus()
+                    },
+                    onToggleInputMonitor = { idx ->
+                        module.toggleInputMonitor(idx)
+                        FileState.markDirty()
                         focusRequester.requestFocus()
                     },
                     onReorderInstrument = { fromIdx, toIdx ->
@@ -3908,21 +3924,23 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
 }
 
 @Composable
-private fun ScoreRecordArmButton(
-    isArmed: Boolean,
+private fun ScoreTrackToggleButton(
+    text: String,
+    isActive: Boolean,
+    activeColor: Color,
+    activeTextColor: Color,
     isDark: Boolean,
     borderMuted: Color,
     onClick: () -> Unit,
 ) {
-    val activeRed = Color(0xFFE53935)
     val bgColor = when {
-        isArmed -> activeRed
+        isActive -> activeColor
         isDark -> Color(0xFF1E293B)
         else -> Color(0xFFF1F5F9)
     }
-    val strokeColor = if (isArmed) activeRed else borderMuted
+    val strokeColor = if (isActive) activeColor else borderMuted
     val textColor = when {
-        isArmed -> Color.White
+        isActive -> activeTextColor
         isDark -> Color(0xFFCBD5E1)
         else -> Color(0xFF475569)
     }
@@ -3936,10 +3954,19 @@ private fun ScoreRecordArmButton(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "R",
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
+            text = text,
             color = textColor,
+            style = TextStyle(
+                fontSize = 9.sp,
+                lineHeight = 9.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.Both,
+                ),
+            ),
+            modifier = Modifier.offset(y = (-0.5).dp),
         )
     }
 }
@@ -6022,6 +6049,9 @@ private fun ScoreInstrumentSidePanel(
     onToggleLoopMode: () -> Unit,
     onEditInstrument: (Int, ScoreInstrumentPart) -> Unit,
     onToggleRecordArm: (Int) -> Unit,
+    onToggleMute: (Int) -> Unit,
+    onToggleSolo: (Int) -> Unit,
+    onToggleInputMonitor: (Int) -> Unit,
     onReorderInstrument: (Int, Int) -> Unit,
     onAddInstrument: () -> Unit,
 ) {
@@ -6104,37 +6134,33 @@ private fun ScoreInstrumentSidePanel(
                             .padding(horizontal = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Column(
+                        Text(
+                            text = part.name,
+                            fontSize = nameFontSize,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable { onEditInstrument(idx, part) },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = part.name,
-                                fontSize = nameFontSize,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                             Text(
                                 text = rangeText,
                                 fontSize = rangeFontSize,
                                 color = colors.measureNumber,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ScoreRecordArmButton(
-                                isArmed = recordArmedInstrumentIdx == idx,
-                                isDark = isDark,
-                                borderMuted = borderMuted,
-                                onClick = { onToggleRecordArm(idx) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable { onEditInstrument(idx, part) },
                             )
                             if (layout.instrumentGroups.size > 1) {
                                 InstrumentReorderButton(
@@ -6154,6 +6180,47 @@ private fun ScoreInstrumentSidePanel(
                                     onClick = { onReorderInstrument(idx, idx + 1) },
                                 )
                             }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ScoreTrackToggleButton(
+                                text = "M",
+                                isActive = part.isMuted,
+                                activeColor = Color(0xFFFFA000),
+                                activeTextColor = Color.Black,
+                                isDark = isDark,
+                                borderMuted = borderMuted,
+                                onClick = { onToggleMute(idx) },
+                            )
+                            ScoreTrackToggleButton(
+                                text = "S",
+                                isActive = part.isSoloed,
+                                activeColor = Color(0xFFFFD54F),
+                                activeTextColor = Color.Black,
+                                isDark = isDark,
+                                borderMuted = borderMuted,
+                                onClick = { onToggleSolo(idx) },
+                            )
+                            ScoreTrackToggleButton(
+                                text = "R",
+                                isActive = recordArmedInstrumentIdx == idx,
+                                activeColor = Color(0xFFE53935),
+                                activeTextColor = Color.White,
+                                isDark = isDark,
+                                borderMuted = borderMuted,
+                                onClick = { onToggleRecordArm(idx) },
+                            )
+                            ScoreTrackToggleButton(
+                                text = "I",
+                                isActive = part.isInputMonitored,
+                                activeColor = Color(0xFFFF7043),
+                                activeTextColor = Color.Black,
+                                isDark = isDark,
+                                borderMuted = borderMuted,
+                                onClick = { onToggleInputMonitor(idx) },
+                            )
                         }
                     }
                 }

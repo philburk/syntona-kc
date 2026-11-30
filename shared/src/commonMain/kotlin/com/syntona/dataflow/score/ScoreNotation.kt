@@ -778,6 +778,9 @@ data class ScoreInstrumentPart(
     val jackName: String = DEFAULT_JACK_NAME,
     val measures: List<ScoreMeasure> = listOf(ScoreMeasure(1, emptyList())),
     val lowerMeasures: List<ScoreMeasure> = listOf(ScoreMeasure(1, emptyList())),
+    val isMuted: Boolean = false,
+    val isSoloed: Boolean = false,
+    val isInputMonitored: Boolean = false,
 ) {
     fun measuresForStaff(staffIdx: Int): List<ScoreMeasure> =
         if (staffIdx == 1) lowerMeasures else measures

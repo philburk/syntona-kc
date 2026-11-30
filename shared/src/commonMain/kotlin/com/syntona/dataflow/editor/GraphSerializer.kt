@@ -626,6 +626,9 @@ object GraphSerializer {
                         inst.maxMidiPitch != ScoreInstrumentPart.DEFAULT_MAX_MIDI ||
                         inst.staffCount != 1 ||
                         inst.jackName != ScoreInstrumentPart.DEFAULT_JACK_NAME ||
+                        inst.isMuted ||
+                        inst.isSoloed ||
+                        inst.isInputMonitored ||
                         inst.id != "inst-1"
                 }
                 if (hasMultiOrCustomInstrument) {
@@ -641,6 +644,9 @@ object GraphSerializer {
                         append(",\"staffCount\":${inst.staffCount}")
                         append(",\"clef\":\"${inst.clef.name}\"")
                         append(",\"lowerClef\":\"${inst.lowerClef.name}\"")
+                        if (inst.isMuted) append(",\"muted\":true")
+                        if (inst.isSoloed) append(",\"soloed\":true")
+                        if (inst.isInputMonitored) append(",\"monitored\":true")
                         append(",\"measures\":")
                         appendScoreMeasuresJson(inst.measures)
                         if (inst.staffCount >= 2) {
@@ -2017,6 +2023,9 @@ object GraphSerializer {
                         } else {
                             emptyList()
                         }
+                        val isMuted = (instObj.map["muted"] as? JsonValue.Bool)?.value ?: false
+                        val isSoloed = (instObj.map["soloed"] as? JsonValue.Bool)?.value ?: false
+                        val isInputMonitored = (instObj.map["monitored"] as? JsonValue.Bool)?.value ?: false
                         loadedInstruments.add(
                             ScoreInstrumentPart(
                                 id = id,
@@ -2030,6 +2039,9 @@ object GraphSerializer {
                                 lowerClef = lowerClef,
                                 measures = upperMeasures.ifEmpty { listOf(ScoreMeasure(1, emptyList())) },
                                 lowerMeasures = lowerMeasures,
+                                isMuted = isMuted,
+                                isSoloed = isSoloed,
+                                isInputMonitored = isInputMonitored,
                             )
                         )
                     }

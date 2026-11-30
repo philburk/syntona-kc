@@ -6898,4 +6898,94 @@ class ScoreModuleTest {
         assertEquals(1.5, restored.speed.getValue(), 1e-6)
         assertEquals(ScoreTempoMarking(NoteDuration.EIGHTH, false, 160.0), restored.scoreData.measures[1].tempo)
     }
+
+    @Test
+    fun testInstrumentMuteSoloInputMonitorAndPersistence() {
+        val engine = TestEngine()
+        val graph = GraphState()
+        val module = ScoreModule()
+        module.setEngine(engine)
+
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val g4 = SpelledPitch(NoteLetter.G, 0, 4)
+        val inst0 = ScoreInstrumentPart(
+            id = "inst-1",
+            name = "Violin 1",
+            jackName = "out",
+            measures = listOf(ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.QUARTER)))),
+        )
+        val inst1 = ScoreInstrumentPart(
+            id = "inst-2",
+            name = "Violin 2",
+            jackName = "Violin 2",
+            measures = listOf(ScoreMeasure(1, listOf(ScoreItem.Note(g4, NoteDuration.QUARTER)))),
+        )
+        module.scoreData.replaceAllInstruments(listOf(inst0, inst1))
+        module.syncInstrumentOutputs()
+
+        val recv0 = VoiceReceiver()
+        val recv1 = VoiceReceiver()
+        graph.addModule(module, Offset.Zero)
+        graph.addModule(recv0, Offset(200f, 0f))
+        graph.addModule(recv1, Offset(200f, 100f))
+        graph.connect(module.outputForInstrument(0), recv0.inJack)
+        graph.connect(module.outputForInstrument(1), recv1.inJack)
+
+        // 1. Mute instrument 0 -> only instrument 1 plays
+        module.toggleMute(0)
+        assertFalse(module.isInstrumentAudible(0))
+        assertTrue(module.isInstrumentAudible(1))
+        module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
+        engine.scheduled.sortedBy { it.first.nanoseconds }.forEach { (_, action) -> action() }
+        assertEquals(0, recv0.received.count { it.opcode == Message.VoiceOpcode.NOTE })
+        assertEquals(1, recv1.received.count { it.opcode == Message.VoiceOpcode.NOTE })
+
+        // 2. Unmute 0, Solo 0 -> only instrument 0 plays
+        module.stop.receive(Message.FloatValue(ScoreTime(5_000_000_000L), 1.0))
+        recv0.received.clear()
+        recv1.received.clear()
+        engine.scheduled.clear()
+        module.toggleMute(0)
+        module.toggleSolo(0)
+        assertTrue(module.isInstrumentAudible(0))
+        assertFalse(module.isInstrumentAudible(1))
+        module.start.receive(Message.FloatValue(ScoreTime(10_000_000_000L), 1.0))
+        engine.scheduled.sortedBy { it.first.nanoseconds }.forEach { (_, action) -> action() }
+        assertEquals(1, recv0.received.count { it.opcode == Message.VoiceOpcode.NOTE })
+        assertEquals(0, recv1.received.count { it.opcode == Message.VoiceOpcode.NOTE })
+
+        // 3. Input monitoring ('I') is exclusive like 'R', forwards MIDI input to the monitored & audible instrument,
+        // and still forwards NOTE_OFF if monitoring is switched/turned off mid-note.
+        module.stop.receive(Message.FloatValue(ScoreTime(15_000_000_000L), 1.0))
+        recv0.received.clear()
+        recv1.received.clear()
+        module.toggleSolo(0) // both audible again
+        module.toggleInputMonitor(0)
+        assertTrue(module.scoreData.instruments[0].isInputMonitored)
+        assertFalse(module.scoreData.instruments[1].isInputMonitored)
+        module.toggleInputMonitor(1)
+        assertFalse(module.scoreData.instruments[0].isInputMonitored)
+        assertTrue(module.scoreData.instruments[1].isInputMonitored)
+        module.input.receive(Message.VoiceMessage(ScoreTime(20_000_000_000L), Message.VoiceOpcode.NOTE_ON, tag = 7, value = 64.0, extra = 0.8))
+        assertEquals(0, recv0.received.size)
+        assertEquals(1, recv1.received.size)
+        module.toggleInputMonitor(1)
+        assertFalse(module.scoreData.instruments[1].isInputMonitored)
+        module.input.receive(Message.VoiceMessage(ScoreTime(20_500_000_000L), Message.VoiceOpcode.NOTE_OFF, tag = 7, value = 64.0, extra = 0.0))
+        assertEquals(2, recv1.received.size)
+        assertEquals(Message.VoiceOpcode.NOTE_OFF, recv1.received.last().opcode)
+
+        // 4. Mute/Solo/InputMonitor persist through GraphSerializer
+        module.toggleMute(0)
+        module.toggleSolo(1)
+        module.toggleInputMonitor(1)
+        val json = GraphSerializer.serialize(graph, graph.modules)
+        val restored = GraphSerializer.deserialize(GraphState(), json).filterIsInstance<ScoreModule>().single()
+        assertTrue(restored.scoreData.instruments[0].isMuted)
+        assertFalse(restored.scoreData.instruments[0].isSoloed)
+        assertFalse(restored.scoreData.instruments[0].isInputMonitored)
+        assertFalse(restored.scoreData.instruments[1].isMuted)
+        assertTrue(restored.scoreData.instruments[1].isSoloed)
+        assertTrue(restored.scoreData.instruments[1].isInputMonitored)
+    }
 }

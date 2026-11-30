@@ -198,6 +198,60 @@ class ScoreModule : Module("score"), EngineAware {
         recordArmedInstrumentIdx = instrumentIdx?.takeIf { it in scoreData.instruments.indices }
     }
 
+    /** Returns `true` if [instrumentIdx] should sound (not muted and passes solo filtering). */
+    fun isInstrumentAudible(instrumentIdx: Int): Boolean {
+        val part = scoreData.instruments.getOrNull(instrumentIdx) ?: return false
+        val anySoloed = scoreData.instruments.any { it.isSoloed }
+        val isSoloActive = if (anySoloed) part.isSoloed else true
+        return !part.isMuted && isSoloActive
+    }
+
+    /** Toggles Mute for [instrumentIdx], silencing any ringing playback notes if it becomes inaudible. */
+    fun toggleMute(instrumentIdx: Int) {
+        val part = scoreData.instruments.getOrNull(instrumentIdx) ?: return
+        scoreData.instruments[instrumentIdx] = part.copy(isMuted = !part.isMuted)
+        silenceInaudibleIfPlaying()
+    }
+
+    /** Toggles Solo for [instrumentIdx], silencing any ringing playback notes on non-soloed instruments. */
+    fun toggleSolo(instrumentIdx: Int) {
+        val part = scoreData.instruments.getOrNull(instrumentIdx) ?: return
+        scoreData.instruments[instrumentIdx] = part.copy(isSoloed = !part.isSoloed)
+        silenceInaudibleIfPlaying()
+    }
+
+    /** Exclusively toggles live MIDI input monitoring (`I`) for [instrumentIdx] (at most one instrument monitored). */
+    fun toggleInputMonitor(instrumentIdx: Int) {
+        val target = scoreData.instruments.getOrNull(instrumentIdx) ?: return
+        val nextEnabled = !target.isInputMonitored
+        for (i in scoreData.instruments.indices) {
+            val part = scoreData.instruments[i]
+            val shouldMonitor = nextEnabled && i == instrumentIdx
+            if (part.isInputMonitored != shouldMonitor) {
+                scoreData.instruments[i] = part.copy(isInputMonitored = shouldMonitor)
+            }
+        }
+    }
+
+    private fun silenceInaudibleIfPlaying() {
+        if (!isPlaying) return
+        val now = ScoreClock.now()
+        val e = engine
+        if (e != null) {
+            e.post(SilenceInaudibleScoreInstrumentsCommand(this, now))
+        } else {
+            silenceInaudibleInstruments(now)
+        }
+    }
+
+    internal fun silenceInaudibleInstruments(now: ScoreTime) {
+        for (i in scoreData.instruments.indices) {
+            if (!isInstrumentAudible(i)) {
+                silenceActivePlaybackNotesForInstrument(i, now)
+            }
+        }
+    }
+
     /**
      * Estimates output audio latency as 3/4 of the measured round-trip latency for active devices,
      * falling back to `0.0 ms` when no calibration is stored.
@@ -316,6 +370,7 @@ class ScoreModule : Module("score"), EngineAware {
     private val scheduledEvents = mutableListOf<ScheduledEvent>()
     private val noteOffCleanupEvents = mutableListOf<ScheduledEvent>()
     private val soundingNotesByOutput = linkedMapOf<VoiceOutputJack, MutableMap<Int, Double>>() // jack -> (tag -> pitch)
+    private val monitoredNoteTagsByInstrument = mutableMapOf<Int, MutableSet<Int>>()
 
     // Active playback cycle clock state (used for real-time MIDI timestamping & live mid-loop edits)
     private var playbackCycleStartTime: ScoreTime = ScoreTime(0L)
@@ -505,16 +560,48 @@ class ScoreModule : Module("score"), EngineAware {
                 resyncPlaybackTempo(msg.time, emitTempo = true)
             }
         } else if (jack === input && msg is Message.VoiceMessage) {
-            when {
-                isRealTimeRecording -> handleRealTimeVoiceMessage(msg)
-                isStepRecording -> handleIncomingVoiceMessage(msg)
-                recordArmedInstrumentIdx != null && !isPlaying -> {
-                    // Live input monitoring on the armed instrument even before pressing Record
-                    outputForInstrument(recordArmedInstrumentIdx!!).send(msg)
-                }
+            val stepHandledInst = if (isStepRecording && !isRealTimeRecording) {
+                val targetStaff = cursorPosition?.staff ?: ScoreStaffId(0, 0)
+                handleIncomingVoiceMessage(msg)
+                if (!isPlaying) targetStaff.instrumentIdx else null
+            } else {
+                null
             }
+            val realTimeHandledInst = if (isRealTimeRecording) {
+                val armIdx = recordArmedInstrumentIdx
+                handleRealTimeVoiceMessage(msg)
+                armIdx
+            } else {
+                null
+            }
+            forwardMonitoredVoiceMessage(msg, skipInstrumentIdx = realTimeHandledInst ?: stepHandledInst)
         }
         super.onMessageReceived(jack, msg)
+    }
+
+    private fun isVoiceNoteOff(msg: Message.VoiceMessage): Boolean =
+        msg.opcode == Message.VoiceOpcode.NOTE_OFF ||
+            (msg.opcode == Message.VoiceOpcode.NOTE_ON && msg.extra <= 0.0)
+
+    private fun forwardMonitoredVoiceMessage(msg: Message.VoiceMessage, skipInstrumentIdx: Int?) {
+        val noteOff = isVoiceNoteOff(msg)
+        for (instIdx in scoreData.instruments.indices) {
+            if (instIdx == skipInstrumentIdx) continue
+            val part = scoreData.instruments[instIdx]
+            val trackedTags = monitoredNoteTagsByInstrument.getOrPut(instIdx) { mutableSetOf() }
+            val shouldSend = if (noteOff) {
+                part.isInputMonitored || msg.tag in trackedTags
+            } else {
+                part.isInputMonitored && isInstrumentAudible(instIdx)
+            }
+            if (!shouldSend) continue
+            outputForInstrument(instIdx).send(msg)
+            if (noteOff) {
+                trackedTags.remove(msg.tag)
+            } else if (msg.opcode == Message.VoiceOpcode.NOTE_ON) {
+                trackedTags.add(msg.tag)
+            }
+        }
     }
 
     private fun handleIncomingVoiceMessage(msg: Message.VoiceMessage) {
@@ -544,7 +631,10 @@ class ScoreModule : Module("score"), EngineAware {
     private fun handleRealTimeVoiceMessage(msg: Message.VoiceMessage) {
         val armIdx = recordArmedInstrumentIdx ?: return
         val inst = scoreData.instruments.getOrNull(armIdx) ?: return
-        outputForInstrument(armIdx).send(msg)
+        val noteOff = isVoiceNoteOff(msg)
+        if (noteOff || isInstrumentAudible(armIdx)) {
+            outputForInstrument(armIdx).send(msg)
+        }
         if (!isPlaying || playbackNsPerTick <= 0.0 || playbackMeasureStartTicks.isEmpty()) return
 
         val tick = mapMessageTimeToTick(msg.time)
@@ -1386,7 +1476,7 @@ class ScoreModule : Module("score"), EngineAware {
                     val mutedByReplacePunch = isRealTimeRecording &&
                         recordMode == ScoreRecordMode.REPLACE &&
                         (staff.instrumentIdx to slot.loc.measureIdx) in punchedReplaceMeasures
-                    if (!mutedByReplacePunch) {
+                    if (!mutedByReplacePunch && isInstrumentAudible(staff.instrumentIdx)) {
                         val activeMap = soundingNotesByOutput.getOrPut(targetOutput) { mutableMapOf() }
                         for (spec in attackSpecs) {
                             targetOutput.send(
@@ -1629,6 +1719,7 @@ class ScoreModule : Module("score"), EngineAware {
 
     override fun teardown() {
         stopPlayback(ScoreClock.now())
+        monitoredNoteTagsByInstrument.clear()
         super.teardown()
     }
 
@@ -1711,6 +1802,19 @@ private class PreviewScoreNoteCommand(
                 articulation = articulation,
             )
         )
+    }
+
+    override fun undo() {}
+}
+
+private class SilenceInaudibleScoreInstrumentsCommand(
+    private val module: ScoreModule,
+    private val now: ScoreTime,
+) : SyntonaCommand {
+    override val isUndoable = false
+
+    override fun execute() {
+        module.silenceInaudibleInstruments(now)
     }
 
     override fun undo() {}
