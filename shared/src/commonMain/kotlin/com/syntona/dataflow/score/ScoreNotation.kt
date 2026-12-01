@@ -1319,7 +1319,7 @@ object ScoreEditing {
                 beamOverrides = shiftBeamOverridesOnDelete(measure.beamOverrides, removedIndices),
             )
         }
-        return fillMeasureWithRests(trimmed, timeSignature)
+        return fillMeasureWithRests(trimmed, timeSignature, completeIncompleteTuplet = false)
     }
 
     fun replaceItem(
@@ -3907,16 +3907,56 @@ object ScoreEditing {
     }
 
     /**
+     * Returns the scaled tick duration still reserved for any incomplete tuplet groups in [measure]
+     * so auto-fill rests start at the beat boundary after those open tuplets complete.
+     */
+    private fun incompleteTupletMissingTicks(measure: ScoreMeasure): RationalTicks {
+        val items = measure.items
+        var reserved = RationalTicks.ZERO
+        var i = 0
+        while (i < items.size) {
+            val t = items[i].tuplet
+            if (t == null) {
+                i++
+                continue
+            }
+            val start = i
+            while (i + 1 < items.size && items[i + 1].tuplet?.groupId == t.groupId) {
+                i++
+            }
+            val end = i
+            val missingUnscaled = if (t.baseTicks > 0) {
+                val unscaledSum = (start..end).sumOf { items[it].totalTicks }
+                t.actualCount * t.baseTicks - unscaledSum
+            } else {
+                val count = end - start + 1
+                if (count < t.actualCount) (t.actualCount - count) * items[end].totalTicks else 0
+            }
+            if (missingUnscaled > 0) {
+                reserved += RationalTicks.simplified(
+                    missingUnscaled.toLong() * t.normalCount.toLong(),
+                    t.actualCount.toLong(),
+                )
+            }
+            i++
+        }
+        return reserved
+    }
+
+    /**
      * Resolves rests in [measure] and fills any remaining capacity up to [timeSignature]'s capacity:
      * 1. Merges contiguous runs of non-tuplet rests into the fewest beat-aligned rests (smaller rests first).
      * 2. Strips trailing non-tuplet rests at the end of the measure (deleting any past capacity) and
      *    re-emits beat-aligned rests for any remaining capacity.
-     * 3. Completes an incomplete trailing tuplet with tuplet rests if it fits within remaining capacity.
+     * 3. When [completeIncompleteTuplet] is true, completes an incomplete trailing tuplet with tuplet
+     *    rests if it fits within remaining capacity; otherwise reserves the open tuplet's missing
+     *    duration before appending trailing plain rests.
      * Overfull measures with no trailing rests are left unchanged.
      */
     fun fillMeasureWithRests(
         measure: ScoreMeasure,
         timeSignature: TimeSignature,
+        completeIncompleteTuplet: Boolean = true,
     ): ScoreMeasure {
         val base = resolveExistingMeasureRests(measure, timeSignature)
         val capacity = RationalTicks.of(timeSignature.measureCapacityTicks)
@@ -3924,48 +3964,56 @@ object ScoreEditing {
         if (used >= capacity) return base
 
         val appended = mutableListOf<ScoreItem.Rest>()
-        val lastTuplet = base.items.lastOrNull()?.tuplet
-        if (lastTuplet != null) {
-            val runStart = (base.items.lastIndex downTo 0)
-                .takeWhile { base.items[it].tuplet?.groupId == lastTuplet.groupId }
-                .last()
-            val runItems = base.items.subList(runStart, base.items.size)
-            val unscaledSum = runItems.sumOf { it.totalTicks }
-            if (lastTuplet.baseTicks > 0) {
-                val targetUnscaled = lastTuplet.actualCount * lastTuplet.baseTicks
-                val missingUnscaled = targetUnscaled - unscaledSum
-                if (missingUnscaled > 0) {
-                    val missingScaled = RationalTicks.simplified(
-                        missingUnscaled.toLong() * lastTuplet.normalCount.toLong(),
-                        lastTuplet.actualCount.toLong(),
-                    )
-                    if (used + missingScaled <= capacity) {
-                        var remUnscaled = missingUnscaled
-                        while (remUnscaled > 0) {
-                            val spec = (if (remUnscaled >= lastTuplet.baseTicks) durationForTicks(lastTuplet.baseTicks) else null)
-                                ?: largestRestSpecAtMost(remUnscaled)
-                                ?: break
-                            appended.add(ScoreItem.Rest(spec.duration, isDotted = spec.isDotted, tuplet = lastTuplet))
-                            remUnscaled -= spec.ticks
-                        }
-                        used += missingScaled
-                    }
-                }
-            } else if (runItems.size < lastTuplet.actualCount) {
-                val unitTicks = runItems.last().totalTicks
-                val unitSpec = durationForTicks(unitTicks) ?: largestRestSpecAtMost(unitTicks)
-                if (unitSpec != null) {
-                    val unitScaled = RationalTicks.simplified(
-                        unitSpec.ticks.toLong() * lastTuplet.normalCount.toLong(),
-                        lastTuplet.actualCount.toLong(),
-                    )
-                    repeat(lastTuplet.actualCount - runItems.size) {
-                        if (used + unitScaled <= capacity) {
-                            appended.add(ScoreItem.Rest(unitSpec.duration, isDotted = unitSpec.isDotted, tuplet = lastTuplet))
-                            used += unitScaled
+        if (completeIncompleteTuplet) {
+            val lastTuplet = base.items.lastOrNull()?.tuplet
+            if (lastTuplet != null) {
+                val runStart = (base.items.lastIndex downTo 0)
+                    .takeWhile { base.items[it].tuplet?.groupId == lastTuplet.groupId }
+                    .last()
+                val runItems = base.items.subList(runStart, base.items.size)
+                val unscaledSum = runItems.sumOf { it.totalTicks }
+                if (lastTuplet.baseTicks > 0) {
+                    val targetUnscaled = lastTuplet.actualCount * lastTuplet.baseTicks
+                    val missingUnscaled = targetUnscaled - unscaledSum
+                    if (missingUnscaled > 0) {
+                        val missingScaled = RationalTicks.simplified(
+                            missingUnscaled.toLong() * lastTuplet.normalCount.toLong(),
+                            lastTuplet.actualCount.toLong(),
+                        )
+                        if (used + missingScaled <= capacity) {
+                            var remUnscaled = missingUnscaled
+                            while (remUnscaled > 0) {
+                                val spec = (if (remUnscaled >= lastTuplet.baseTicks) durationForTicks(lastTuplet.baseTicks) else null)
+                                    ?: largestRestSpecAtMost(remUnscaled)
+                                    ?: break
+                                appended.add(ScoreItem.Rest(spec.duration, isDotted = spec.isDotted, tuplet = lastTuplet))
+                                remUnscaled -= spec.ticks
+                            }
+                            used += missingScaled
                         }
                     }
+                } else if (runItems.size < lastTuplet.actualCount) {
+                    val unitTicks = runItems.last().totalTicks
+                    val unitSpec = durationForTicks(unitTicks) ?: largestRestSpecAtMost(unitTicks)
+                    if (unitSpec != null) {
+                        val unitScaled = RationalTicks.simplified(
+                            unitSpec.ticks.toLong() * lastTuplet.normalCount.toLong(),
+                            lastTuplet.actualCount.toLong(),
+                        )
+                        repeat(lastTuplet.actualCount - runItems.size) {
+                            if (used + unitScaled <= capacity) {
+                                appended.add(ScoreItem.Rest(unitSpec.duration, isDotted = unitSpec.isDotted, tuplet = lastTuplet))
+                                used += unitScaled
+                            }
+                        }
+                    }
                 }
+            }
+        } else {
+            val reserved = incompleteTupletMissingTicks(base)
+            if (reserved > RationalTicks.ZERO) {
+                used += reserved
+                if (used >= capacity) return base
             }
         }
 

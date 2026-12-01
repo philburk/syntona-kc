@@ -22,6 +22,7 @@ import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -7038,5 +7039,311 @@ class ScoreModuleTest {
         assertTrue(restoredGraph.connections.any {
             it.output === sourceScore.output && it.input === sinkScore.input
         })
+    }
+
+    @Test
+    fun testTripletEntryWithAutoFillRestsKeepsIncompleteBarAndJoinsFollowingNotes() {
+        val module = ScoreModule()
+        assertTrue(module.autoFillRests)
+        assertEquals(listOf(ScoreItem.Rest(NoteDuration.WHOLE)), module.scoreData.measures[0].items)
+        module.stepRecordDuration = NoteDuration.EIGHTH
+        module.stepRecordTupletRatio = 3 to 2
+
+        val colors = ScoreRenderColors.forTheme(darkMode = false)
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val d4 = SpelledPitch(NoteLetter.D, 0, 4)
+        val e4 = SpelledPitch(NoteLetter.E, 0, 4)
+        val f4 = SpelledPitch(NoteLetter.F, 0, 4)
+        val staffId = ScoreStaffId(0, 0)
+
+        // 0. Hovering over the initial whole rest shows "3" on the ghost cursor preview
+        val initialLayout = ScoreRenderer.render(
+            score = module.scoreData,
+            target = RecordingDrawTarget(),
+            staffSpacePx = 10f,
+            minWidthPx = 800f,
+            colors = colors,
+            activeTupletRatio = module.stepRecordTupletRatio,
+        )
+        val initialStaff = initialLayout.staffForId(staffId)!!
+        val wholeRestPlaced = initialStaff.placedMeasures[0].items[0]
+        assertEquals(
+            "3",
+            resolveGhostTupletText(
+                layout = initialLayout,
+                hoverStaff = initialStaff,
+                pos = Offset(wholeRestPlaced.x + 2f, wholeRestPlaced.centerY),
+                entryIsRest = false,
+                activeTupletRatio = module.stepRecordTupletRatio,
+                defaultTimeSignature = module.scoreData.timeSignature,
+            ),
+        )
+
+        // 1. Clicking on the whole rest replaces it with Note1 in a new 3:2 triplet t1, keeping t1 open
+        val loc0 = ScoreItemLocation(0, 0, staff = staffId)
+        val t1 = resolveTupletForItemReplacement(
+            module = module,
+            measures = module.scoreData.measures,
+            location = loc0,
+            existingItem = module.scoreData.measures[0].items[0],
+            baseTicks = NoteDuration.EIGHTH.ticks,
+        )
+        assertNotNull(t1)
+        assertEquals(3, t1.actualCount)
+        assertEquals(2, t1.normalCount)
+        assertEquals(NoteDuration.EIGHTH.ticks, t1.baseTicks)
+
+        val note1 = ScoreItem.Note(c4, NoteDuration.EIGHTH, tuplet = t1)
+        val afterNote1 = ScoreEditing.replaceItemWithAutoFillRests(
+            measures = module.scoreData.measures,
+            loc = loc0,
+            item = note1,
+            initialTimeSignature = module.scoreData.timeSignature,
+        )
+        assertEquals(
+            listOf(
+                note1,
+                ScoreItem.Rest(NoteDuration.QUARTER),
+                ScoreItem.Rest(NoteDuration.HALF),
+            ),
+            afterNote1[0].items,
+        )
+        module.scoreData.replaceMeasures(afterNote1)
+
+        val target1 = RecordingDrawTarget()
+        val layout1 = ScoreRenderer.render(
+            score = module.scoreData,
+            target = target1,
+            staffSpacePx = 10f,
+            minWidthPx = 800f,
+            colors = colors,
+            activeTupletRatio = module.stepRecordTupletRatio,
+        )
+        val staff1 = layout1.staffForId(staffId)!!
+        val pm1 = staff1.placedMeasures[0]
+        val tg1 = pm1.tupletGroups.single()
+        assertFalse(tg1.isFull, "1st triplet note should leave triplet bar open/incomplete")
+        assertTrue(tg1.drawBracket)
+        assertTrue(
+            tg1.endX > pm1.items[0].boxRight + 10f,
+            "Open triplet bar should span entry gap before trailing quarter rest",
+        )
+        assertTrue(
+            target1.glyphs.any { it.glyph == SmuflGlyphs.tupletNumber("3") && it.color == colors.incompleteTuplet },
+            "Incomplete triplet bar should render in orange",
+        )
+
+        // Hovering in the open entry gap under the orange bar must NOT draw a moving ghost '3'
+        val gapPos = Offset((pm1.items[0].boxRight + pm1.items[1].boxLeft) * 0.5f, staff1.yForStep(4))
+        assertNull(
+            resolveGhostTupletText(
+                layout = layout1,
+                hoverStaff = staff1,
+                pos = gapPos,
+                entryIsRest = false,
+                activeTupletRatio = module.stepRecordTupletRatio,
+                defaultTimeSignature = module.scoreData.timeSignature,
+            ),
+        )
+        // Hovering past the quarter rest (after the incomplete triplet) starts a fresh preview '3'
+        val afterQRestPos = Offset(pm1.items[1].boxRight + 8f, staff1.yForStep(4))
+        assertEquals(
+            "3",
+            resolveGhostTupletText(
+                layout = layout1,
+                hoverStaff = staff1,
+                pos = afterQRestPos,
+                entryIsRest = false,
+                activeTupletRatio = module.stepRecordTupletRatio,
+                defaultTimeSignature = module.scoreData.timeSignature,
+            ),
+        )
+
+        // 2. Entering note 2 in the gap joins t1 and keeps it open
+        val gapTarget = layout1.insertionTargetAt(gapPos.x, gapPos.y)!!
+        assertEquals(1, gapTarget.itemIdx)
+        val resolvedT2 = module.resolveTupletForInsertion(
+            measures = module.scoreData.measures,
+            measureIdx = gapTarget.measureIdx,
+            insertIdx = gapTarget.itemIdx,
+            baseTicks = NoteDuration.EIGHTH.ticks,
+        )
+        assertEquals(t1, resolvedT2)
+        val note2 = ScoreItem.Note(d4, NoteDuration.EIGHTH, tuplet = resolvedT2)
+        val (afterNote2, _) = ScoreEditing.insertItemWithAutoFillRests(
+            measures = module.scoreData.measures,
+            measureIdx = gapTarget.measureIdx,
+            itemIdx = gapTarget.itemIdx,
+            item = note2,
+            initialTimeSignature = module.scoreData.timeSignature,
+        )
+        assertEquals(
+            listOf(
+                note1,
+                note2,
+                ScoreItem.Rest(NoteDuration.QUARTER),
+                ScoreItem.Rest(NoteDuration.HALF),
+            ),
+            afterNote2[0].items,
+        )
+        module.scoreData.replaceMeasures(afterNote2)
+
+        val layout2 = ScoreRenderer.render(
+            score = module.scoreData,
+            target = RecordingDrawTarget(),
+            staffSpacePx = 10f,
+            minWidthPx = 800f,
+            colors = colors,
+            activeTupletRatio = module.stepRecordTupletRatio,
+        )
+        val staff2 = layout2.staffForId(staffId)!!
+        val pm2 = staff2.placedMeasures[0]
+        assertFalse(pm2.tupletGroups.single().isFull)
+
+        // 3. Entering note 3 in the remaining gap completes t1 and balances the measure to 960 ticks
+        val gapPos2 = Offset((pm2.items[1].boxRight + pm2.items[2].boxLeft) * 0.5f, staff2.yForStep(4))
+        val gapTarget2 = layout2.insertionTargetAt(gapPos2.x, gapPos2.y)!!
+        assertEquals(2, gapTarget2.itemIdx)
+        val resolvedT3 = module.resolveTupletForInsertion(
+            measures = module.scoreData.measures,
+            measureIdx = gapTarget2.measureIdx,
+            insertIdx = gapTarget2.itemIdx,
+            baseTicks = NoteDuration.EIGHTH.ticks,
+        )
+        assertEquals(t1, resolvedT3)
+        val note3 = ScoreItem.Note(e4, NoteDuration.EIGHTH, tuplet = resolvedT3)
+        val (afterNote3, _) = ScoreEditing.insertItemWithAutoFillRests(
+            measures = module.scoreData.measures,
+            measureIdx = gapTarget2.measureIdx,
+            itemIdx = gapTarget2.itemIdx,
+            item = note3,
+            initialTimeSignature = module.scoreData.timeSignature,
+        )
+        assertEquals(
+            listOf(
+                note1,
+                note2,
+                note3,
+                ScoreItem.Rest(NoteDuration.QUARTER),
+                ScoreItem.Rest(NoteDuration.HALF),
+            ),
+            afterNote3[0].items,
+        )
+        assertEquals(RationalTicks.of(960), ScoreEditing.measureExactTicks(afterNote3[0]))
+        module.scoreData.replaceMeasures(afterNote3)
+
+        val layout3 = ScoreRenderer.render(
+            score = module.scoreData,
+            target = RecordingDrawTarget(),
+            staffSpacePx = 10f,
+            minWidthPx = 800f,
+            colors = colors,
+            activeTupletRatio = module.stepRecordTupletRatio,
+        )
+        val staff3 = layout3.staffForId(staffId)!!
+        val pm3 = staff3.placedMeasures[0]
+        assertTrue(pm3.tupletGroups.single().isFull)
+
+        // Hovering over the beat-2 quarter rest now shows '3' for a brand-new triplet
+        val qRestPlaced = pm3.items[3]
+        assertEquals(
+            "3",
+            resolveGhostTupletText(
+                layout = layout3,
+                hoverStaff = staff3,
+                pos = Offset(qRestPlaced.x + 2f, qRestPlaced.centerY),
+                entryIsRest = false,
+                activeTupletRatio = module.stepRecordTupletRatio,
+                defaultTimeSignature = module.scoreData.timeSignature,
+            ),
+        )
+
+        // 4. Replacing beat-2 quarter rest starts a distinct t2
+        val t2 = resolveTupletForItemReplacement(
+            module = module,
+            measures = module.scoreData.measures,
+            location = ScoreItemLocation(0, 3, staff = staffId),
+            existingItem = module.scoreData.measures[0].items[3],
+            baseTicks = NoteDuration.EIGHTH.ticks,
+        )
+        assertNotNull(t2)
+        assertNotEquals(t1.groupId, t2.groupId)
+        val note4 = ScoreItem.Note(f4, NoteDuration.EIGHTH, tuplet = t2)
+        val afterNote4 = ScoreEditing.replaceItemWithAutoFillRests(
+            measures = module.scoreData.measures,
+            loc = ScoreItemLocation(0, 3, staff = staffId),
+            item = note4,
+            initialTimeSignature = module.scoreData.timeSignature,
+        )
+        assertEquals(
+            listOf(note1, note2, note3, note4, ScoreItem.Rest(NoteDuration.HALF)),
+            afterNote4[0].items,
+        )
+
+        // 5. Explicit fillMeasureWithRests still completes an incomplete trailing tuplet with tuplet rests
+        val explicitFilled = ScoreEditing.fillMeasureWithRests(
+            ScoreMeasure(1, listOf(note1)),
+            TimeSignature.COMMON_TIME,
+        )
+        assertEquals(
+            listOf(
+                note1,
+                ScoreItem.Rest(NoteDuration.EIGHTH, tuplet = t1),
+                ScoreItem.Rest(NoteDuration.EIGHTH, tuplet = t1),
+                ScoreItem.Rest(NoteDuration.QUARTER),
+                ScoreItem.Rest(NoteDuration.HALF),
+            ),
+            explicitFilled.items,
+        )
+
+        // 6. Mid-measure incomplete tuplet followed by a note does not append spurious trailing rests
+        val midIncomplete = listOf(
+            ScoreMeasure(
+                1,
+                listOf(
+                    ScoreItem.Note(c4, NoteDuration.QUARTER),
+                    ScoreItem.Rest(NoteDuration.EIGHTH, tuplet = t1),
+                    ScoreItem.Note(d4, NoteDuration.HALF),
+                ),
+            )
+        )
+        val afterMidReplace = ScoreEditing.replaceItemWithAutoFillRests(
+            measures = midIncomplete,
+            loc = ScoreItemLocation(0, 1, staff = staffId),
+            item = note1,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+        )
+        assertEquals(
+            listOf(
+                ScoreItem.Note(c4, NoteDuration.QUARTER),
+                note1,
+                ScoreItem.Note(d4, NoteDuration.HALF),
+            ),
+            afterMidReplace[0].items,
+        )
+
+        // 7. Replacing an existing tuplet note with a rest preserves its tuplet even when ratio is null/different
+        module.stepRecordTupletRatio = null
+        assertEquals(
+            t1,
+            resolveTupletForItemReplacement(
+                module = module,
+                measures = afterNote3,
+                location = ScoreItemLocation(0, 1, staff = staffId),
+                existingItem = note2,
+                baseTicks = NoteDuration.EIGHTH.ticks,
+            ),
+        )
+        module.stepRecordTupletRatio = 5 to 4
+        assertEquals(
+            t1,
+            resolveTupletForItemReplacement(
+                module = module,
+                measures = afterNote3,
+                location = ScoreItemLocation(0, 1, staff = staffId),
+                existingItem = note2,
+                baseTicks = NoteDuration.EIGHTH.ticks,
+            ),
+        )
     }
 }

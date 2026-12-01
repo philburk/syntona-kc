@@ -216,6 +216,60 @@ internal fun resolveAltTupletShortcut(key: Key, utf16CodePoint: Int): ScoreAltTu
     }
 }
 
+internal fun resolveTupletForItemReplacement(
+    module: ScoreModule,
+    measures: List<ScoreMeasure>,
+    location: ScoreItemLocation,
+    existingItem: ScoreItem,
+    baseTicks: Int,
+): ScoreTuplet? = when {
+    existingItem.tuplet != null -> existingItem.tuplet
+    existingItem is ScoreItem.Rest && module.stepRecordTupletRatio != null ->
+        module.resolveTupletForInsertion(
+            measures = measures,
+            measureIdx = location.measureIdx,
+            insertIdx = location.itemIdx,
+            baseTicks = baseTicks,
+        )
+    else -> null
+}
+
+internal fun resolveGhostTupletText(
+    layout: ScoreLayout,
+    hoverStaff: ScorePlacedStaff,
+    pos: Offset,
+    entryIsRest: Boolean,
+    activeTupletRatio: Pair<Int, Int>?,
+    defaultTimeSignature: TimeSignature,
+): String? {
+    val ratio = activeTupletRatio ?: return null
+    if (!entryIsRest && layout.itemColumnAt(pos.x, pos.y) != null) return null
+    val hoverHit = layout.itemAt(pos.x, pos.y)
+    if (hoverHit != null && (hoverHit.item.tuplet != null || hoverHit.item !is ScoreItem.Rest)) {
+        return null
+    }
+    val target = layout.insertionTargetAt(pos.x, pos.y)
+    val measureIdx = if (hoverHit != null && hoverHit.item is ScoreItem.Rest) {
+        hoverHit.location.measureIdx
+    } else {
+        target?.measureIdx
+    }
+    val targetPm = measureIdx?.let { hoverStaff.placedMeasures.getOrNull(it) }
+    val prevIdx = if (hoverHit != null && hoverHit.item is ScoreItem.Rest) {
+        hoverHit.location.itemIdx - 1
+    } else {
+        (target?.itemIdx ?: 0) - 1
+    }
+    val joinsIncomplete = targetPm?.tupletGroups?.any { grp ->
+        !grp.isFull && prevIdx in grp.itemIndices &&
+            grp.tuplet.actualCount == ratio.first && grp.tuplet.normalCount == ratio.second
+    } == true
+    if (joinsIncomplete) return null
+    return ScoreTuplet("preview", ratio.first, ratio.second).displayText(
+        targetPm?.activeTimeSignature ?: defaultTimeSignature
+    )
+}
+
 private sealed interface ScoreDragState {
     class PitchDrag(
         var location: ScoreItemLocation,
@@ -2588,19 +2642,14 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 } else {
                     pos.x - layout.staffSpacePx * 0.65f
                 }
-                val tupletText = activeTupletRatio?.let { ratio ->
-                    val target = layout.insertionTargetAt(pos.x, pos.y)
-                    val targetPm = target?.let { hoverStaff.placedMeasures.getOrNull(it.measureIdx) }
-                    val prevIdx = (target?.itemIdx ?: 0) - 1
-                    val joinsIncomplete = targetPm?.tupletGroups?.any { grp ->
-                        !grp.isFull && prevIdx in grp.itemIndices &&
-                            grp.tuplet.actualCount == ratio.first && grp.tuplet.normalCount == ratio.second
-                    } == true
-                    if (joinsIncomplete) null
-                    else ScoreTuplet("preview", ratio.first, ratio.second).displayText(
-                        targetPm?.activeTimeSignature ?: score.timeSignature
-                    )
-                }
+                val tupletText = resolveGhostTupletText(
+                    layout = layout,
+                    hoverStaff = hoverStaff,
+                    pos = pos,
+                    entryIsRest = entryIsRest,
+                    activeTupletRatio = activeTupletRatio,
+                    defaultTimeSignature = score.timeSignature,
+                )
                 ScoreGhostPreview(
                     x = snappedX,
                     staffStep = step,
@@ -3092,18 +3141,26 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                         val hitStaff = hit.staff
                                         activeStaff = hitStaff
                                         val beforeMeasures = score.staffMeasures(hitStaff).toList()
+                                        val targetTuplet = resolveTupletForItemReplacement(
+                                            module = module,
+                                            measures = beforeMeasures,
+                                            location = hit.location,
+                                            existingItem = hit.item,
+                                            baseTicks = entryDuration.totalTicks(entryIsDotted),
+                                        )
                                         val isDifferentKindOrDuration =
                                             (entryIsRest && hit.item !is ScoreItem.Rest) ||
                                                 (!entryIsRest && hit.item is ScoreItem.Rest) ||
                                                 (hit.item.duration != entryDuration) ||
-                                                (hit.item.isDotted != entryIsDotted)
+                                                (hit.item.isDotted != entryIsDotted) ||
+                                                (hit.item.tuplet != targetTuplet)
 
                                         if (isDifferentKindOrDuration) {
                                             if (entryIsRest) {
                                                 val newRest = ScoreItem.Rest(
                                                     entryDuration,
                                                     isDotted = entryIsDotted,
-                                                    tuplet = hit.item.tuplet,
+                                                    tuplet = targetTuplet,
                                                 )
                                                 val after = replaceEntryItem(beforeMeasures, hit.location, newRest)
                                                 selectedLocations = setOf(hit.location)
@@ -3133,7 +3190,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                                     duration = entryDuration,
                                                     isDotted = entryIsDotted,
                                                     isStaccato = pendingArticulation == Articulation.STACCATO,
-                                                    tuplet = hit.item.tuplet,
+                                                    tuplet = targetTuplet,
                                                     articulation = pendingArticulation,
                                                 )
                                                 pendingAccidental = null
