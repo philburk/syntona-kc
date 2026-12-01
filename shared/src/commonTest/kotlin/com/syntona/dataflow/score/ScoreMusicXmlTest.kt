@@ -1,10 +1,13 @@
 package com.syntona.dataflow.score
 
 import com.softsynth.ksyn.voices.Articulation
+import com.syntona.dataflow.editor.GraphSerializer
+import com.syntona.dataflow.modules.PatchModule
 import com.syntona.util.musicxml.MusicXmlAccidental
 import com.syntona.util.musicxml.MusicXmlBeamType
 import com.syntona.util.musicxml.MusicXmlDynamic
 import com.syntona.util.musicxml.MusicXmlMeasureElement
+import com.syntona.util.musicxml.MusicXmlMetadata
 import com.syntona.util.musicxml.MusicXmlNoteType
 import com.syntona.util.musicxml.MusicXmlPlacement
 import com.syntona.util.musicxml.MusicXmlTieType
@@ -766,5 +769,72 @@ class ScoreMusicXmlTest {
         assertEquals(ScoreTempoMarking(NoteDuration.QUARTER, true, 96.0), imported.tempoMarking)
         assertEquals(144.0, imported.tempoBpm)
         assertEquals(ScoreTempoMarking(NoteDuration.HALF, false, 60.0), imported.instruments[0].measures[1].tempo)
+    }
+
+    @Test
+    fun testPhase28PatchMetadataExportAndImportHelpers() {
+        val patch = PatchModule().apply {
+            title = "  Nocturne No. 1: Op. 9  "
+            composer = "Clara Schumann"
+            date = "2026-12-01"
+        }
+        val meta = ScoreMusicXml.metadataForPatch(patch)
+        assertEquals("Nocturne No. 1: Op. 9", meta.title)
+        assertEquals("Clara Schumann", meta.composer)
+        assertEquals("2026-12-01", meta.date)
+        assertEquals("Nocturne No. 1_ Op. 9.musicxml", ScoreMusicXml.defaultExportFileName(patch))
+
+        val module = ScoreModule()
+        val xml = ScoreMusicXml.exportModuleToString(module, meta)
+        assertContains(xml, "<work-title>Nocturne No. 1: Op. 9</work-title>")
+        assertContains(xml, """<creator type="composer">Clara Schumann</creator>""")
+        assertContains(xml, "<encoding-date>2026-12-01</encoding-date>")
+
+        // Blank patch receives non-default imported fields.
+        val blankPatch = PatchModule()
+        val copied = ScoreMusicXml.applyImportedMetadataIfBlank(
+            blankPatch,
+            MusicXmlMetadata(title = "Etude", composer = "J.S. Bach", date = "1722-01-01"),
+        )
+        assertTrue(copied.titleCopied)
+        assertTrue(copied.composerCopied)
+        assertTrue(copied.dateCopied)
+        assertEquals("Etude", blankPatch.title)
+        assertEquals("J.S. Bach", blankPatch.composer)
+        assertEquals("1722-01-01", blankPatch.date)
+
+        // Existing values are preserved and placeholder defaults are ignored.
+        val partialPatch = PatchModule().apply {
+            composer = "Existing Composer"
+        }
+        val partialCopied = ScoreMusicXml.applyImportedMetadataIfBlank(
+            partialPatch,
+            MusicXmlMetadata(title = "Untitled", composer = "Other Author", date = "2025-05-05"),
+        )
+        assertFalse(partialCopied.titleCopied)
+        assertFalse(partialCopied.composerCopied)
+        assertTrue(partialCopied.dateCopied)
+        assertEquals("", partialPatch.title)
+        assertEquals("Existing Composer", partialPatch.composer)
+        assertEquals("2025-05-05", partialPatch.date)
+    }
+
+    @Test
+    fun testPhase28PatchMetadataJsonRoundTrip() {
+        val original = PatchModule().apply {
+            title = "Morning Prelude"
+            composer = "A. Composer"
+            date = "2026-12-01"
+        }
+        val json = GraphSerializer.serializePatch(original)
+        assertContains(json, "\"title\"")
+        assertContains(json, "\"composer\"")
+        assertContains(json, "\"date\"")
+
+        val restored = PatchModule()
+        GraphSerializer.deserialize(restored.graphState, json)
+        assertEquals("Morning Prelude", restored.title)
+        assertEquals("A. Composer", restored.composer)
+        assertEquals("2026-12-01", restored.date)
     }
 }

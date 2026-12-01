@@ -2,6 +2,7 @@ package com.syntona.dataflow.score
 
 import com.softsynth.ksyn.voices.Articulation
 import com.syntona.currentIsoDate
+import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PianoRollTiming
 import com.syntona.util.musicxml.MusicXmlAccidental
 import com.syntona.util.musicxml.MusicXmlArticulation
@@ -47,6 +48,64 @@ object ScoreMusicXml {
         date = date,
         software = SOFTWARE_NAME,
     )
+
+    /** Builds MusicXML metadata from [patch], falling back to defaults for blank fields. */
+    fun metadataForPatch(patch: PatchModule?): MusicXmlMetadata = defaultMetadata(
+        title = patch?.title?.trim()?.ifEmpty { null } ?: DEFAULT_TITLE,
+        composer = patch?.composer?.trim()?.ifEmpty { null } ?: DEFAULT_COMPOSER,
+        date = patch?.date?.trim()?.ifEmpty { null } ?: currentIsoDate(),
+    )
+
+    /** Returns a sanitized default `.musicxml` filename derived from [patch]'s title. */
+    fun defaultExportFileName(patch: PatchModule?): String {
+        val rawTitle = patch?.title?.trim()?.ifEmpty { null } ?: DEFAULT_TITLE
+        val safeTitle = rawTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { DEFAULT_TITLE }
+        return "$safeTitle.musicxml"
+    }
+
+    /** Summary of which blank fields on a top-level patch were populated from imported MusicXML metadata. */
+    data class ImportedMetadataResult(
+        val titleCopied: Boolean,
+        val composerCopied: Boolean,
+        val dateCopied: Boolean,
+    ) {
+        val anyCopied: Boolean get() = titleCopied || composerCopied || dateCopied
+    }
+
+    /**
+     * Copies [metadata] fields into blank properties of [patch] without overwriting existing values.
+     * Ignores placeholder defaults (`Untitled`, `Anonymous`).
+     */
+    fun applyImportedMetadataIfBlank(
+        patch: PatchModule?,
+        metadata: MusicXmlMetadata,
+    ): ImportedMetadataResult {
+        if (patch == null) return ImportedMetadataResult(false, false, false)
+        var titleCopied = false
+        var composerCopied = false
+        var dateCopied = false
+
+        val importedTitle = metadata.title.trim()
+        if (patch.title.isBlank() && importedTitle.isNotEmpty() && importedTitle != DEFAULT_TITLE) {
+            patch.title = importedTitle
+            titleCopied = true
+        }
+        val importedComposer = metadata.composer.trim()
+        if (patch.composer.isBlank() && importedComposer.isNotEmpty() && importedComposer != DEFAULT_COMPOSER) {
+            patch.composer = importedComposer
+            composerCopied = true
+        }
+        val importedDate = metadata.date?.trim().orEmpty()
+        if (patch.date.isBlank() && importedDate.isNotEmpty()) {
+            patch.date = importedDate
+            dateCopied = true
+        }
+        return ImportedMetadataResult(
+            titleCopied = titleCopied,
+            composerCopied = composerCopied,
+            dateCopied = dateCopied,
+        )
+    }
 
     /** Exports [module]'s score and current tempo setting to a MusicXML 3.1 string. */
     fun exportModuleToString(

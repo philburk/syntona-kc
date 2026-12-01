@@ -40,6 +40,11 @@ open class PatchModule(name: String = "patch", type: String = "patch") : Module(
     var resourcePath by mutableStateOf<String?>(null)
     var isModified by mutableStateOf(false)
 
+    // Piece-level metadata saved with the top patch and reused by MusicXML export.
+    var title by mutableStateOf("")
+    var composer by mutableStateOf("")
+    var date by mutableStateOf("")
+
     val isRoot: Boolean
         get() = parentPatch == null
 

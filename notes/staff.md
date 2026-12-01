@@ -391,15 +391,16 @@ sends the tempo when playback starts or when the tempo changes.
 Add a "speed" input jack that defaults to a value of 1.0.
 When playing back, scale the playback rate by the input "speed" value.
 
+### Phase 28 - Document Name, Composer, Date and other fields
+
+I want to be able to enter the score name, composer and a date in text format so
+that it can be exported in the MusicXML file.
+Maybe add a "Enter Metadata" to the Edit menu.
+Or is there a better UI for this? A palette?
+
 ### Phase ? - Measure Lines
 Add support for typical measure lines.
 Put the select buttons for measure lines into a palette called "Measure Lines".
-
-### Phase ? - Document Name, Composer, Date and other fields
-
-Allow the user to enter the score name, composer and a date in text format.
-Maybe add a "Enter Metadata" to the Edit menu.
-Or is there a better UI for this?
 
 ### Phase ?
 Add score modifications for selected notes. Include transpose, retrograde,

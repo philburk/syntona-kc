@@ -21,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -47,8 +48,10 @@ import com.softsynth.audiobridge.AudioDeviceInfo
 import com.softsynth.audiobridge.AudioDeviceManager
 import com.softsynth.audiobridge.AudioInputBridge
 import com.syntona.core.audio.AudioSettings
+import com.syntona.currentIsoDate
 import com.syntona.dataflow.editor.ColorTheme
 import com.syntona.dataflow.editor.CompactDropdownMenuItem
+import com.syntona.dataflow.editor.FileState
 import com.syntona.dataflow.editor.GraphViewSettings
 import com.syntona.dataflow.editor.LocalGraphColors
 import com.syntona.core.audio.LatencyMeasurement
@@ -144,6 +147,75 @@ private fun GeneralSettingsTab() {
                                 GraphViewSettings.setColorTheme(theme)
                             }
                         )
+                    }
+                }
+            }
+        }
+
+        val activeDoc = FileState.activeDocument
+        if (activeDoc != null) {
+            val rootPatch = activeDoc.rootPatch
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Piece Metadata (${activeDoc.displayName})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedTextField(
+                    value = rootPatch.title,
+                    onValueChange = { value ->
+                        if (rootPatch.title != value) {
+                            rootPatch.title = value
+                            activeDoc.markDirty()
+                        }
+                    },
+                    label = { Text("Title", fontSize = 12.sp) },
+                    placeholder = { Text("Untitled", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = rootPatch.composer,
+                    onValueChange = { value ->
+                        if (rootPatch.composer != value) {
+                            rootPatch.composer = value
+                            activeDoc.markDirty()
+                        }
+                    },
+                    label = { Text("Composer", fontSize = 12.sp) },
+                    placeholder = { Text("Anonymous", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = rootPatch.date,
+                        onValueChange = { value ->
+                            if (rootPatch.date != value) {
+                                rootPatch.date = value
+                                activeDoc.markDirty()
+                            }
+                        },
+                        label = { Text("Date", fontSize = 12.sp) },
+                        placeholder = { Text(currentIsoDate(), fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            val today = currentIsoDate()
+                            if (rootPatch.date != today) {
+                                rootPatch.date = today
+                                activeDoc.markDirty()
+                            }
+                        }
+                    ) {
+                        Text("Today")
                     }
                 }
             }

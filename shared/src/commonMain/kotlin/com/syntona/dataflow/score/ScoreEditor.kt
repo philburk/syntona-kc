@@ -334,6 +334,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     val tempoFocusRequester = remember { FocusRequester() }
     var instrumentDialog by remember { mutableStateOf<InstrumentDialogState?>(null) }
     var importErrorMessage by remember { mutableStateOf<String?>(null) }
+    var importMetadataWarning by remember { mutableStateOf<String?>(null) }
 
     val score = module.scoreData
 
@@ -390,6 +391,18 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             e.post(cmd)
         } else {
             cmd.execute()
+        }
+        val rootPatch = FileState.documentFor(state)?.rootPatch ?: FileState.activeDocument?.rootPatch
+        val metaResult = ScoreMusicXml.applyImportedMetadataIfBlank(rootPatch, imported.metadata)
+        if (metaResult.anyCopied) {
+            FileState.documentFor(state)?.markDirty() ?: FileState.markDirty()
+        }
+        if (metaResult.composerCopied) {
+            val composerName = imported.metadata.composer.trim()
+            importMetadataWarning =
+                "The imported score's composer (\"$composerName\") was applied to this piece, " +
+                "so your entire piece now appears to be composed by $composerName.\n\n" +
+                "You can edit Title, Composer, and Date in File → Settings... → General."
         }
         coroutineScope.launch { scrollState.animateScrollTo(0) }
     }
@@ -1835,12 +1848,14 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     }
                 },
                 onExportMusicXml = {
+                    val rootPatch = FileState.documentFor(state)?.rootPatch ?: FileState.activeDocument?.rootPatch
                     showExportSourceFileDialog(
-                        defaultName = "${ScoreMusicXml.DEFAULT_TITLE}.musicxml",
+                        defaultName = ScoreMusicXml.defaultExportFileName(rootPatch),
                         extension = "musicxml",
                         dialogTitle = "Export MusicXML",
                     ) { chosenPath ->
-                        val xml = ScoreMusicXml.exportModuleToString(module)
+                        val metadata = ScoreMusicXml.metadataForPatch(rootPatch)
+                        val xml = ScoreMusicXml.exportModuleToString(module, metadata)
                         saveFileDirect(chosenPath, xml)
                         focusRequester.requestFocus()
                     }
@@ -3802,6 +3817,28 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     TextButton(
                         onClick = {
                             importErrorMessage = null
+                            focusRequester.requestFocus()
+                        }
+                    ) {
+                        Text("OK")
+                    }
+                },
+            )
+        }
+
+        val metadataWarning = importMetadataWarning
+        if (metadataWarning != null) {
+            AlertDialog(
+                onDismissRequest = {
+                    importMetadataWarning = null
+                    focusRequester.requestFocus()
+                },
+                title = { Text("Piece Metadata Updated") },
+                text = { Text(metadataWarning) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            importMetadataWarning = null
                             focusRequester.requestFocus()
                         }
                     ) {

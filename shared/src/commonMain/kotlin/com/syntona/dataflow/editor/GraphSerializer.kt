@@ -249,6 +249,9 @@ object GraphSerializer {
                 merged["isStereo"] = JsonValue.Bool(true)
             }
         }
+        if (patch.title.isNotBlank()) merged["title"] = JsonValue.Str(patch.title)
+        if (patch.composer.isNotBlank()) merged["composer"] = JsonValue.Str(patch.composer)
+        if (patch.date.isNotBlank()) merged["date"] = JsonValue.Str(patch.date)
         patch.windowX?.let { merged["windowX"] = JsonValue.Num(it.toDouble()) }
         patch.windowY?.let { merged["windowY"] = JsonValue.Num(it.toDouble()) }
         patch.windowWidth?.let { merged["windowWidth"] = JsonValue.Num(it.toDouble()) }
@@ -1106,6 +1109,9 @@ object GraphSerializer {
         val finalType = type?.substringAfterLast('.')
         val patch = graphState.parentPatch
         if (patch != null) {
+            (rootVal.map["title"] as? JsonValue.Str)?.value?.let { patch.title = it }
+            (rootVal.map["composer"] as? JsonValue.Str)?.value?.let { patch.composer = it }
+            (rootVal.map["date"] as? JsonValue.Str)?.value?.let { patch.date = it }
             (rootVal.map["windowX"] as? JsonValue.Num)?.value?.let { patch.windowX = it.toFloat() }
             (rootVal.map["windowY"] as? JsonValue.Num)?.value?.let { patch.windowY = it.toFloat() }
             (rootVal.map["windowWidth"] as? JsonValue.Num)?.value?.let { patch.windowWidth = it.toFloat() }
