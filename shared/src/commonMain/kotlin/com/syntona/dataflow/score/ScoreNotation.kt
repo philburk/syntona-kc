@@ -745,14 +745,16 @@ enum class InstrumentPreset(
     val instrumentType: InstrumentType,
     val minMidiPitch: Int,
     val maxMidiPitch: Int,
+    val musicXmlSound: String,
+    val midiProgram: Int,
 ) {
-    SYNTH("Synth", InstrumentType.ELECTRONIC, 50, 91),
-    VIOLIN("Violin", InstrumentType.BOWED_STRINGS, 55, 105),
-    VIOLA("Viola", InstrumentType.BOWED_STRINGS, 48, 88),
-    CELLO("Cello", InstrumentType.BOWED_STRINGS, 36, 81),
-    GUITAR("Guitar", InstrumentType.PLUCKED_STRINGS, 40, 83),
-    PIANO("Piano", InstrumentType.KEYBOARDS, 21, 108),
-    TRUMPET("Trumpet", InstrumentType.BRASS, 52, 86),
+    SYNTH("Synth", InstrumentType.ELECTRONIC, 50, 91, "synth.tone.sawtooth", 82),
+    VIOLIN("Violin", InstrumentType.BOWED_STRINGS, 55, 105, "strings.violin", 41),
+    VIOLA("Viola", InstrumentType.BOWED_STRINGS, 48, 88, "strings.viola", 42),
+    CELLO("Cello", InstrumentType.BOWED_STRINGS, 36, 81, "strings.cello", 43),
+    GUITAR("Guitar", InstrumentType.PLUCKED_STRINGS, 40, 83, "pluck.guitar.nylon-string", 25),
+    PIANO("Piano", InstrumentType.KEYBOARDS, 21, 108, "keyboard.piano", 1),
+    TRUMPET("Trumpet", InstrumentType.BRASS, 52, 86, "brass.trumpet.bflat", 57),
 }
 
 /** Clef and staff count recommendation derived automatically from an instrument's playable pitch range. */
@@ -781,6 +783,8 @@ data class ScoreInstrumentPart(
     val isMuted: Boolean = false,
     val isSoloed: Boolean = false,
     val isInputMonitored: Boolean = false,
+    val musicXmlSound: String? = null,
+    val midiProgram: Int? = null,
 ) {
     fun measuresForStaff(staffIdx: Int): List<ScoreMeasure> =
         if (staffIdx == 1) lowerMeasures else measures

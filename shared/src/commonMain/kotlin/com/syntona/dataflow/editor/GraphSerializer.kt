@@ -632,6 +632,8 @@ object GraphSerializer {
                         inst.isMuted ||
                         inst.isSoloed ||
                         inst.isInputMonitored ||
+                        inst.musicXmlSound != null ||
+                        inst.midiProgram != null ||
                         inst.id != "inst-1"
                 }
                 if (hasMultiOrCustomInstrument) {
@@ -650,6 +652,12 @@ object GraphSerializer {
                         if (inst.isMuted) append(",\"muted\":true")
                         if (inst.isSoloed) append(",\"soloed\":true")
                         if (inst.isInputMonitored) append(",\"monitored\":true")
+                        inst.musicXmlSound?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                            append(",\"musicXmlSound\":\"${it.jsonEscape}\"")
+                        }
+                        inst.midiProgram?.takeIf { it in 1..128 }?.let {
+                            append(",\"midiProgram\":$it")
+                        }
                         append(",\"measures\":")
                         appendScoreMeasuresJson(inst.measures)
                         if (inst.staffCount >= 2) {
@@ -2032,6 +2040,10 @@ object GraphSerializer {
                         val isMuted = (instObj.map["muted"] as? JsonValue.Bool)?.value ?: false
                         val isSoloed = (instObj.map["soloed"] as? JsonValue.Bool)?.value ?: false
                         val isInputMonitored = (instObj.map["monitored"] as? JsonValue.Bool)?.value ?: false
+                        val musicXmlSound = (instObj.map["musicXmlSound"] as? JsonValue.Str)?.value
+                            ?.trim()?.takeIf { it.isNotEmpty() }
+                        val midiProgram = (instObj.map["midiProgram"] as? JsonValue.Num)?.value
+                            ?.toInt()?.takeIf { it in 1..128 }
                         loadedInstruments.add(
                             ScoreInstrumentPart(
                                 id = id,
@@ -2048,6 +2060,8 @@ object GraphSerializer {
                                 isMuted = isMuted,
                                 isSoloed = isSoloed,
                                 isInputMonitored = isInputMonitored,
+                                musicXmlSound = musicXmlSound,
+                                midiProgram = midiProgram,
                             )
                         )
                     }

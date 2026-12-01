@@ -21,6 +21,10 @@ data class MusicXmlPart(
     val midiChannel: Int? = null,
     val staves: Int = 1,
     val measures: List<MusicXmlMeasure>,
+    val instrumentName: String? = null,
+    val instrumentSound: String? = null,
+    val isSolo: Boolean? = null,
+    val midiProgram: Int? = null,
 )
 
 /** One `<measure>` inside a [MusicXmlPart]. */

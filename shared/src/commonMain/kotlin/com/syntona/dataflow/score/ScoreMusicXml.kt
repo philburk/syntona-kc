@@ -269,12 +269,37 @@ object ScoreMusicXml {
             )
         }
 
+        val explicitSound = instrument.musicXmlSound?.trim()?.takeIf { it.isNotEmpty() }
+        val explicitProgram = instrument.midiProgram?.takeIf { it in 1..128 }
+        val explicitEntry = MusicXmlInstrumentCatalog.findBySoundAndProgram(explicitSound, explicitProgram)
+        val inferred = if (explicitSound == null || explicitProgram == null) {
+            MusicXmlInstrumentCatalog.inferFromInstrument(
+                name = instrument.name,
+                instrumentType = instrument.instrumentType,
+                clef = instrument.clef,
+                staffCount = staffCount,
+            )
+        } else {
+            null
+        }
+        val resolvedSound = explicitSound ?: inferred?.soundId
+        val resolvedProgram = explicitProgram ?: explicitEntry?.midiProgram ?: inferred?.midiProgram
+        val resolvedEntry = MusicXmlInstrumentCatalog.findBySoundAndProgram(resolvedSound, resolvedProgram)
+            ?: explicitEntry
+            ?: inferred
+        val resolvedInstName = resolvedEntry?.displayName ?: instrument.name
+        val resolvedSolo = resolvedEntry?.isSolo
+
         return MusicXmlPart(
             id = partId,
             name = instrument.name,
             midiChannel = midiChannel,
             staves = staffCount,
             measures = xmlMeasures,
+            instrumentName = resolvedInstName,
+            instrumentSound = resolvedSound,
+            isSolo = resolvedSolo,
+            midiProgram = resolvedProgram,
         )
     }
 
@@ -1094,7 +1119,11 @@ object ScoreMusicXml {
         }
 
         val resolvedName = part.name.trim().ifEmpty { "Instrument ${instIdx + 1}" }
-        val profile = resolveInstrumentProfile(resolvedName, staffCount)
+        val catalogEntry = MusicXmlInstrumentCatalog.findBySoundId(part.instrumentSound)
+            ?: MusicXmlInstrumentCatalog.findByMidiProgram(part.midiProgram)
+            ?: part.instrumentName?.let { MusicXmlInstrumentCatalog.inferFromName(it) }
+            ?: MusicXmlInstrumentCatalog.inferFromName(resolvedName)
+        val profile = resolveInstrumentProfile(resolvedName, staffCount, catalogEntry)
         val jackName = ScoreInstrumentPart.uniqueJackName(resolvedName, usedJackNames)
         usedJackNames.add(jackName)
 
@@ -1110,6 +1139,8 @@ object ScoreMusicXml {
             jackName = jackName,
             measures = ScoreEditing.renumber(cleanedUpper),
             lowerMeasures = if (staffCount >= 2) ScoreEditing.renumber(cleanedLower) else listOf(ScoreMeasure(1, emptyList())),
+            musicXmlSound = part.instrumentSound,
+            midiProgram = part.midiProgram,
         )
     }
 
@@ -1509,12 +1540,25 @@ object ScoreMusicXml {
         val maxMidi: Int,
     )
 
-    private fun resolveInstrumentProfile(name: String, staffCount: Int): InstrumentProfile {
-        val preset = InstrumentPreset.entries.firstOrNull {
+    private fun resolveInstrumentProfile(
+        name: String,
+        staffCount: Int,
+        catalogEntry: MusicXmlInstrumentEntry? = null,
+    ): InstrumentProfile {
+        val preset = (catalogEntry?.let { entry ->
+            InstrumentPreset.entries.firstOrNull { it.musicXmlSound == entry.soundId }
+        }) ?: InstrumentPreset.entries.firstOrNull {
             name.contains(it.displayName, ignoreCase = true)
         }
         if (preset != null) {
             return InstrumentProfile(preset.instrumentType, preset.minMidiPitch, preset.maxMidiPitch)
+        }
+        if (catalogEntry != null) {
+            return InstrumentProfile(
+                catalogEntry.instrumentType,
+                ScoreInstrumentPart.DEFAULT_MIN_MIDI,
+                ScoreInstrumentPart.DEFAULT_MAX_MIDI,
+            )
         }
         val inferredType = when {
             staffCount >= 2 -> InstrumentType.KEYBOARDS

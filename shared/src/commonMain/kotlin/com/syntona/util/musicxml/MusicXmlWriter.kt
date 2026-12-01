@@ -45,11 +45,26 @@ object MusicXmlWriter {
             appendLine("""		<score-part id="$safeId">""")
             appendLine("\t\t\t<part-name>${escapeText(part.name)}</part-name>")
             appendLine("""			<score-instrument id="$safeId-I1">""")
-            appendLine("\t\t\t\t<instrument-name>${escapeText(part.name)}</instrument-name>")
+            val instName = part.instrumentName?.takeIf { it.isNotBlank() } ?: part.name
+            appendLine("\t\t\t\t<instrument-name>${escapeText(instName)}</instrument-name>")
+            part.instrumentSound?.trim()?.takeIf { it.isNotEmpty() }?.let { sound ->
+                appendLine("\t\t\t\t<instrument-sound>${escapeText(sound)}</instrument-sound>")
+            }
+            when (part.isSolo) {
+                true -> appendLine("\t\t\t\t<solo/>")
+                false -> appendLine("\t\t\t\t<ensemble/>")
+                null -> {}
+            }
             appendLine("\t\t\t</score-instrument>")
-            part.midiChannel?.let { channel ->
+            val validProgram = part.midiProgram?.takeIf { it in 1..128 }
+            if (part.midiChannel != null || validProgram != null) {
                 appendLine("""			<midi-instrument id="$safeId-I1">""")
-                appendLine("\t\t\t\t<midi-channel>$channel</midi-channel>")
+                part.midiChannel?.let { channel ->
+                    appendLine("\t\t\t\t<midi-channel>$channel</midi-channel>")
+                }
+                validProgram?.let { program ->
+                    appendLine("\t\t\t\t<midi-program>$program</midi-program>")
+                }
                 appendLine("\t\t\t</midi-instrument>")
             }
             appendLine("\t\t</score-part>")

@@ -3,8 +3,6 @@
 
 MAKE SOME MUSIC!
 
-
-
 Bug: default staff is "Synth" but its output jack is "out".
 
 Score Editor window

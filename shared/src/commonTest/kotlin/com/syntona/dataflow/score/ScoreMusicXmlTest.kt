@@ -1,5 +1,6 @@
 package com.syntona.dataflow.score
 
+import androidx.compose.ui.geometry.Offset
 import com.softsynth.ksyn.voices.Articulation
 import com.syntona.dataflow.editor.GraphSerializer
 import com.syntona.dataflow.modules.PatchModule
@@ -836,5 +837,113 @@ class ScoreMusicXmlTest {
         assertEquals("Morning Prelude", restored.title)
         assertEquals("A. Composer", restored.composer)
         assertEquals("2026-12-01", restored.date)
+    }
+
+    @Test
+    fun testExplicitMusicXmlSoundAndMidiProgramExportAndRoundTrip() {
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val module = ScoreModule()
+        module.scoreData.instruments.clear()
+        module.scoreData.instruments.add(
+            ScoreInstrumentPart(
+                id = "inst-1",
+                name = "Vln1",
+                instrumentType = InstrumentType.BOWED_STRINGS,
+                minMidiPitch = InstrumentPreset.VIOLIN.minMidiPitch,
+                maxMidiPitch = InstrumentPreset.VIOLIN.maxMidiPitch,
+                clef = Clef.TREBLE,
+                measures = listOf(ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE)))),
+                musicXmlSound = "strings.violin",
+                midiProgram = 41,
+            )
+        )
+
+        val xml = ScoreMusicXml.exportModuleToString(module)
+        assertContains(xml, "<part-name>Vln1</part-name>")
+        assertContains(xml, "<instrument-name>Solo Violin</instrument-name>")
+        assertContains(xml, "<instrument-sound>strings.violin</instrument-sound>")
+        assertContains(xml, "<solo/>")
+        assertContains(xml, "<midi-program>41</midi-program>")
+
+        val imported = ScoreMusicXml.importFromString(xml)
+        assertEquals(1, imported.instruments.size)
+        val importedInst = imported.instruments[0]
+        assertEquals("Vln1", importedInst.name)
+        assertEquals("strings.violin", importedInst.musicXmlSound)
+        assertEquals(41, importedInst.midiProgram)
+        assertEquals(InstrumentType.BOWED_STRINGS, importedInst.instrumentType)
+        assertEquals(InstrumentPreset.VIOLIN.minMidiPitch, importedInst.minMidiPitch)
+        assertEquals(InstrumentPreset.VIOLIN.maxMidiPitch, importedInst.maxMidiPitch)
+
+        // Section violin uses (strings.violin, 49) -> <instrument-name>Violin Section</instrument-name> + <ensemble/>.
+        module.scoreData.instruments[0] = module.scoreData.instruments[0].copy(
+            name = "Violin2",
+            midiProgram = 49,
+        )
+        val sectionXml = ScoreMusicXml.exportModuleToString(module)
+        assertContains(sectionXml, "<part-name>Violin2</part-name>")
+        assertContains(sectionXml, "<instrument-name>Violin Section</instrument-name>")
+        assertContains(sectionXml, "<instrument-sound>strings.violin</instrument-sound>")
+        assertContains(sectionXml, "<ensemble/>")
+        assertContains(sectionXml, "<midi-program>49</midi-program>")
+    }
+
+    @Test
+    fun testLegacyFallbackInstrumentSoundInference() {
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val singleNote = listOf(ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE))))
+        val module = ScoreModule()
+        module.scoreData.instruments.clear()
+        module.scoreData.instruments.addAll(
+            listOf(
+                ScoreInstrumentPart(id = "inst-1", name = "Violin1", instrumentType = InstrumentType.BOWED_STRINGS, clef = Clef.TREBLE, measures = singleNote),
+                ScoreInstrumentPart(id = "inst-2", name = "Violin2", instrumentType = InstrumentType.BOWED_STRINGS, clef = Clef.TREBLE, measures = singleNote),
+                ScoreInstrumentPart(id = "inst-3", name = "Vln1", instrumentType = InstrumentType.BOWED_STRINGS, clef = Clef.TREBLE, measures = singleNote),
+                ScoreInstrumentPart(id = "inst-4", name = "Viola", instrumentType = InstrumentType.BOWED_STRINGS, clef = Clef.ALTO, measures = singleNote),
+                ScoreInstrumentPart(id = "inst-5", name = "Cello", instrumentType = InstrumentType.BOWED_STRINGS, clef = Clef.BASS, measures = singleNote),
+            )
+        )
+
+        val xml = ScoreMusicXml.exportModuleToString(module)
+        assertContains(xml, "<part-name>Violin1</part-name>")
+        assertContains(xml, "<part-name>Violin2</part-name>")
+        assertContains(xml, "<part-name>Vln1</part-name>")
+        assertContains(xml, "<instrument-sound>strings.violin</instrument-sound>")
+        assertContains(xml, "<midi-program>41</midi-program>")
+        assertContains(xml, "<instrument-sound>strings.viola</instrument-sound>")
+        assertContains(xml, "<midi-program>42</midi-program>")
+        assertContains(xml, "<instrument-sound>strings.cello</instrument-sound>")
+        assertContains(xml, "<midi-program>43</midi-program>")
+    }
+
+    @Test
+    fun testInstrumentMusicXmlSoundAndMidiProgramJsonRoundTrip() {
+        val patch = PatchModule()
+        val scoreModule = ScoreModule()
+        scoreModule.scoreData.instruments.clear()
+        scoreModule.scoreData.instruments.add(
+            ScoreInstrumentPart(
+                id = "inst-1",
+                name = "Vln1",
+                instrumentType = InstrumentType.BOWED_STRINGS,
+                minMidiPitch = 55,
+                maxMidiPitch = 105,
+                musicXmlSound = "strings.violin",
+                midiProgram = 41,
+            )
+        )
+        patch.graphState.addModule(scoreModule, Offset.Zero)
+
+        val json = GraphSerializer.serializePatch(patch)
+        assertContains(json, "\"musicXmlSound\": \"strings.violin\"")
+        assertContains(json, "\"midiProgram\": 41")
+
+        val restoredPatch = PatchModule()
+        GraphSerializer.deserialize(restoredPatch.graphState, json)
+        val restoredScore = restoredPatch.graphState.modules.filterIsInstance<ScoreModule>().single()
+        val restoredInst = restoredScore.scoreData.instruments.single()
+        assertEquals("Vln1", restoredInst.name)
+        assertEquals("strings.violin", restoredInst.musicXmlSound)
+        assertEquals(41, restoredInst.midiProgram)
     }
 }

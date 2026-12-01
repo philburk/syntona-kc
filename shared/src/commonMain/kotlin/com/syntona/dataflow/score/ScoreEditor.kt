@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -266,7 +267,26 @@ private data class InstrumentDialogState(
     val lowPitchText: String,
     val highPitchText: String,
     val selectedPreset: InstrumentPreset? = null,
+    val musicXmlSound: String = "",
+    val midiProgramText: String = "",
 )
+
+private fun buildEditInstrumentDialogState(index: Int, part: ScoreInstrumentPart): InstrumentDialogState =
+    InstrumentDialogState(
+        editingIndex = index,
+        name = part.name,
+        instrumentType = part.instrumentType,
+        lowPitchText = ScoreInstrumentPart.formatMidiPitch(part.minMidiPitch),
+        highPitchText = ScoreInstrumentPart.formatMidiPitch(part.maxMidiPitch),
+        selectedPreset = InstrumentPreset.entries.firstOrNull { preset ->
+            preset.displayName == part.name &&
+                preset.instrumentType == part.instrumentType &&
+                preset.minMidiPitch == part.minMidiPitch &&
+                preset.maxMidiPitch == part.maxMidiPitch
+        },
+        musicXmlSound = part.musicXmlSound.orEmpty(),
+        midiProgramText = part.midiProgram?.toString().orEmpty(),
+    )
 
 @Composable
 fun ScoreEditor(module: ScoreModule, state: GraphState) {
@@ -2199,6 +2219,8 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         lowPitchText = ScoreInstrumentPart.formatMidiPitch(ScoreInstrumentPart.DEFAULT_MIN_MIDI),
                         highPitchText = ScoreInstrumentPart.formatMidiPitch(ScoreInstrumentPart.DEFAULT_MAX_MIDI),
                         selectedPreset = InstrumentPreset.SYNTH,
+                        musicXmlSound = InstrumentPreset.SYNTH.musicXmlSound,
+                        midiProgramText = InstrumentPreset.SYNTH.midiProgram.toString(),
                     )
                 },
             ) { kind, buttonWidthPx ->
@@ -2664,19 +2686,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     },
                     onEditInstrument = { idx, part ->
                         activeStaff = ScoreStaffId(idx, 0)
-                        instrumentDialog = InstrumentDialogState(
-                            editingIndex = idx,
-                            name = part.name,
-                            instrumentType = part.instrumentType,
-                            lowPitchText = ScoreInstrumentPart.formatMidiPitch(part.minMidiPitch),
-                            highPitchText = ScoreInstrumentPart.formatMidiPitch(part.maxMidiPitch),
-                            selectedPreset = InstrumentPreset.entries.firstOrNull { preset ->
-                                preset.displayName == part.name &&
-                                    preset.instrumentType == part.instrumentType &&
-                                    preset.minMidiPitch == part.minMidiPitch &&
-                                    preset.maxMidiPitch == part.maxMidiPitch
-                            },
-                        )
+                        instrumentDialog = buildEditInstrumentDialogState(idx, part)
                     },
                     onToggleRecordArm = { idx ->
                         module.toggleRecordArm(idx)
@@ -2808,20 +2818,10 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
 
                                 val hitInstrument = lyt.instrumentGroupAt(downPos.x, downPos.y)
                                 if (hitInstrument != null && !isShift) {
-                                    val part = hitInstrument.instrument
                                     activeStaff = ScoreStaffId(hitInstrument.instrumentIdx, 0)
-                                    instrumentDialog = InstrumentDialogState(
-                                        editingIndex = hitInstrument.instrumentIdx,
-                                        name = part.name,
-                                        instrumentType = part.instrumentType,
-                                        lowPitchText = ScoreInstrumentPart.formatMidiPitch(part.minMidiPitch),
-                                        highPitchText = ScoreInstrumentPart.formatMidiPitch(part.maxMidiPitch),
-                                        selectedPreset = InstrumentPreset.entries.firstOrNull { preset ->
-                                            preset.displayName == part.name &&
-                                                preset.instrumentType == part.instrumentType &&
-                                                preset.minMidiPitch == part.minMidiPitch &&
-                                                preset.maxMidiPitch == part.maxMidiPitch
-                                        },
+                                    instrumentDialog = buildEditInstrumentDialogState(
+                                        hitInstrument.instrumentIdx,
+                                        hitInstrument.instrument,
                                     )
                                     return@awaitEachGesture
                                 }
@@ -3872,6 +3872,11 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     val cleanName = stateSnapshot.name.trim().ifEmpty {
                         "Instrument ${(stateSnapshot.editingIndex ?: score.instruments.size) + 1}"
                     }
+                    val cleanSound = stateSnapshot.musicXmlSound.trim().ifEmpty { null }
+                    val parsedMidiProgram = stateSnapshot.midiProgramText.trim()
+                        .takeIf { it.isNotEmpty() }
+                        ?.toIntOrNull()
+                        ?.takeIf { it in 1..128 }
                     val beforeInst = score.instruments.toList()
                     val measureCount = score.maxMeasureCount()
                     val afterInst = if (stateSnapshot.editingIndex == null) {
@@ -3895,6 +3900,8 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                             jackName = jackName,
                             measures = emptyUpper,
                             lowerMeasures = emptyLower,
+                            musicXmlSound = cleanSound,
+                            midiProgram = parsedMidiProgram,
                         )
                     } else {
                         val editIdx = stateSnapshot.editingIndex
@@ -3929,6 +3936,8 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                     lowerClef = if (clefChangedToRec) rec.lowerClef else existing.lowerClef,
                                     jackName = nextJack,
                                     lowerMeasures = nextLowerMeasures,
+                                    musicXmlSound = cleanSound,
+                                    midiProgram = parsedMidiProgram,
                                 )
                             }
                         }
@@ -4080,6 +4089,11 @@ private fun InstrumentEditorDialog(
     val effectiveHigh = if (parsedLow != null && parsedHigh != null) maxOf(parsedLow, parsedHigh) else ScoreInstrumentPart.DEFAULT_MAX_MIDI
     val recommendation = ScoreInstrumentPart.recommendStaffSetup(effectiveLow, effectiveHigh)
 
+    val trimmedProgram = state.midiProgramText.trim()
+    val parsedMidiProgram = if (trimmedProgram.isEmpty()) null else trimmedProgram.toIntOrNull()
+    val midiProgramValid = trimmedProgram.isEmpty() || (parsedMidiProgram != null && parsedMidiProgram in 1..128)
+    var exportMenuExpanded by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -4117,6 +4131,8 @@ private fun InstrumentEditorDialog(
                                             instrumentType = preset.instrumentType,
                                             lowPitchText = ScoreInstrumentPart.formatMidiPitch(preset.minMidiPitch),
                                             highPitchText = ScoreInstrumentPart.formatMidiPitch(preset.maxMidiPitch),
+                                            musicXmlSound = preset.musicXmlSound,
+                                            midiProgramText = preset.midiProgram.toString(),
                                         )
                                     )
                                 }
@@ -4245,6 +4261,176 @@ private fun InstrumentEditorDialog(
                     fontSize = 10.sp,
                     color = mutedText,
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text("MusicXML / MIDI Export", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = mutedText)
+
+                val matchedExportEntry = MusicXmlInstrumentCatalog.findBySoundAndProgram(
+                    state.musicXmlSound,
+                    parsedMidiProgram,
+                )
+                val exportDropdownLabel = when {
+                    state.musicXmlSound.isBlank() && trimmedProgram.isEmpty() -> "Auto (infer from name/type)"
+                    matchedExportEntry != null &&
+                        (parsedMidiProgram == null || matchedExportEntry.midiProgram == parsedMidiProgram) ->
+                        "${matchedExportEntry.displayName} (${matchedExportEntry.soundId} • GM ${matchedExportEntry.midiProgram})"
+                    else -> "Custom (${state.musicXmlSound.trim().ifEmpty { "Auto" }} • GM ${parsedMidiProgram ?: "Auto"})"
+                }
+
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = fieldBg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, borderMuted, RoundedCornerShape(6.dp))
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { exportMenuExpanded = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = exportDropdownLabel,
+                                fontSize = 12.sp,
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("▾", fontSize = 12.sp, color = mutedText)
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = exportMenuExpanded,
+                        onDismissRequest = { exportMenuExpanded = false },
+                        modifier = Modifier.width(380.dp).heightIn(max = 320.dp),
+                    ) {
+                        CompactDropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Auto (infer from name/type)",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            onClick = {
+                                exportMenuExpanded = false
+                                onStateChange(
+                                    state.copy(
+                                        musicXmlSound = "",
+                                        midiProgramText = "",
+                                    )
+                                )
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                        MusicXmlInstrumentCatalog.entries.forEach { entry ->
+                            CompactDropdownMenuItem(
+                                text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = entry.displayName,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${entry.soundId} · GM ${entry.midiProgram}",
+                                            fontSize = 10.sp,
+                                            color = mutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(start = 12.dp),
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    exportMenuExpanded = false
+                                    onStateChange(
+                                        state.copy(
+                                            musicXmlSound = entry.soundId,
+                                            midiProgramText = entry.midiProgram.toString(),
+                                        )
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(modifier = Modifier.weight(1.4f)) {
+                        Text("MusicXML Sound", fontSize = 10.sp, color = mutedText)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(fieldBg, RoundedCornerShape(6.dp))
+                                .border(1.dp, borderMuted, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            if (state.musicXmlSound.isEmpty()) {
+                                Text("Auto", fontSize = 12.sp, color = mutedText.copy(alpha = 0.6f))
+                            }
+                            BasicTextField(
+                                value = state.musicXmlSound,
+                                onValueChange = { onStateChange(state.copy(musicXmlSound = it)) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = textColor, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                                cursorBrush = SolidColor(accentColor),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("GM Program (1–128)", fontSize = 10.sp, color = mutedText)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(fieldBg, RoundedCornerShape(6.dp))
+                                .border(1.dp, if (midiProgramValid) borderMuted else Color(0xFFEF4444), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            if (state.midiProgramText.isEmpty()) {
+                                Text("Auto", fontSize = 12.sp, color = mutedText.copy(alpha = 0.6f))
+                            }
+                            BasicTextField(
+                                value = state.midiProgramText,
+                                onValueChange = { onStateChange(state.copy(midiProgramText = it)) },
+                                singleLine = true,
+                                textStyle = TextStyle(color = textColor, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                                cursorBrush = SolidColor(accentColor),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                val gmName = if (midiProgramValid) {
+                    MusicXmlInstrumentCatalog.gmProgramName(parsedMidiProgram)
+                } else {
+                    null
+                }
+                Text(
+                    text = when {
+                        !midiProgramValid -> "GM Program must be an integer between 1 and 128 (or blank for Auto)"
+                        gmName != null -> "GM $parsedMidiProgram: $gmName"
+                        else -> "Leave Sound / GM blank to infer automatically on MusicXML export"
+                    },
+                    fontSize = 10.sp,
+                    color = if (midiProgramValid) mutedText else Color(0xFFEF4444),
+                )
             }
         },
         confirmButton = {
@@ -4262,7 +4448,7 @@ private fun InstrumentEditorDialog(
                 }
                 Button(
                     onClick = { onConfirm(state) },
-                    enabled = rangeValid,
+                    enabled = rangeValid && midiProgramValid,
                 ) {
                     Text(if (state.editingIndex == null) "Add" else "Save")
                 }

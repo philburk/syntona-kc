@@ -56,6 +56,10 @@ object MusicXmlReader {
                     midiChannel = desc?.midiChannel,
                     staves = inferredStaves.coerceAtLeast(1),
                     measures = parsedMeasures,
+                    instrumentName = desc?.instrumentName,
+                    instrumentSound = desc?.instrumentSound,
+                    isSolo = desc?.isSolo,
+                    midiProgram = desc?.midiProgram,
                 )
             )
         }
@@ -67,6 +71,10 @@ object MusicXmlReader {
         val id: String,
         val name: String,
         val midiChannel: Int?,
+        val instrumentName: String?,
+        val instrumentSound: String?,
+        val isSolo: Boolean?,
+        val midiProgram: Int?,
     )
 
     private fun parseMetadata(root: XmlElement): MusicXmlMetadata {
@@ -97,12 +105,30 @@ object MusicXmlReader {
         if (partListEl == null) return emptyList()
         return partListEl.childrenNamed("score-part").mapIndexed { idx, sp ->
             val id = sp.attributes["id"]?.takeIf { it.isNotBlank() } ?: "P${idx + 1}"
+            val scoreInst = sp.child("score-instrument")
+            val instrumentName = scoreInst?.childText("instrument-name")?.trim()?.takeIf { it.isNotEmpty() }
+            val instrumentSound = scoreInst?.childText("instrument-sound")?.trim()?.takeIf { it.isNotEmpty() }
+            val isSolo = when {
+                scoreInst?.child("solo") != null -> true
+                scoreInst?.child("ensemble") != null -> false
+                else -> null
+            }
             val name = sp.childText("part-name")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: sp.child("score-instrument")?.childText("instrument-name")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: instrumentName
                 ?: sp.childText("part-abbreviation")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: id
-            val midiChannel = sp.child("midi-instrument")?.childText("midi-channel")?.trim()?.toIntOrNull()
-            PartDescriptor(id = id, name = name, midiChannel = midiChannel)
+            val midiInst = sp.child("midi-instrument")
+            val midiChannel = midiInst?.childText("midi-channel")?.trim()?.toIntOrNull()
+            val midiProgram = midiInst?.childText("midi-program")?.trim()?.toIntOrNull()?.takeIf { it in 1..128 }
+            PartDescriptor(
+                id = id,
+                name = name,
+                midiChannel = midiChannel,
+                instrumentName = instrumentName,
+                instrumentSound = instrumentSound,
+                isSolo = isSolo,
+                midiProgram = midiProgram,
+            )
         }
     }
 
