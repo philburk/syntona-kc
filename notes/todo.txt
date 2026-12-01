@@ -5,6 +5,8 @@ MAKE SOME MUSIC!
 
 Bug: default staff is "Synth" but its output jack is "out".
 
+Bug: occasional audio output glitches can be heard. They do not show up in the Captured WAV file.
+
 Score Editor window
 ## Staff Notation tutorial
 Overview and Preview Score

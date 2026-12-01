@@ -35,7 +35,7 @@ class ScoreModule : Module("score"), EngineAware {
         it.setValue(DEFAULT_SPEED)
     }
     val input = addVoiceInput("in")
-    private val primaryOutput = addVoiceOutput("out")
+    private val primaryOutput = addVoiceOutput(ScoreInstrumentPart.DEFAULT_JACK_NAME)
     val output: VoiceOutputJack get() = outputForInstrument(0)
     val tempo = addOutput("tempo")
 

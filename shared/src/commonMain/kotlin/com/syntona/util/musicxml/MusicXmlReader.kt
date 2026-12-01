@@ -124,7 +124,7 @@ object MusicXmlReader {
                 id = id,
                 name = name,
                 midiChannel = midiChannel,
-                instrumentName = instrumentName,
+                instrumentName = instrumentName?.takeIf { it != name },
                 instrumentSound = instrumentSound,
                 isSolo = isSolo,
                 midiProgram = midiProgram,

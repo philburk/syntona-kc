@@ -2481,6 +2481,9 @@ internal fun resolveLegacyOutputJack(module: Module, serializedName: String): co
     if (module is SequenceModule && serializedName == "all") {
         return module.mainOutput
     }
+    if (module is ScoreModule && serializedName.equals("out", ignoreCase = true)) {
+        return module.output
+    }
 
     return null
 }

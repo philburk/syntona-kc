@@ -809,7 +809,7 @@ data class ScoreInstrumentPart(
         const val DEFAULT_MAX_MIDI = 91 // G6
         const val DEFAULT_NAME = "Synth"
         val DEFAULT_TYPE = InstrumentType.ELECTRONIC
-        const val DEFAULT_JACK_NAME = "out"
+        const val DEFAULT_JACK_NAME = "synth"
 
         /**
          * Parses a note name (e.g. `"A0"`, `"G3"`, `"C#4"`, `"Eb5"`) or raw MIDI note number (`0..127`).

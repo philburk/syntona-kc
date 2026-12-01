@@ -3440,7 +3440,7 @@ class ScoreModuleTest {
             afterInstruments = listOf(leadInst, pianoInst, celloInst),
         )
         cmd.execute()
-        assertEquals(listOf("out", "Piano", "Cello", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "Piano", "Cello", "tempo"), module.outputs.map { it.name })
 
         val recvLead = VoiceReceiver()
         val recvPiano = VoiceReceiver()
@@ -3490,10 +3490,10 @@ class ScoreModuleTest {
 
         // Undo restores single instrument and disconnects/removes extra outputs
         cmd.undo()
-        assertEquals(listOf("out", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "tempo"), module.outputs.map { it.name })
         assertFalse(outPiano in graph.connections.map { it.output })
         cmd.execute()
-        assertEquals(listOf("out", "Piano", "Cello", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "Piano", "Cello", "tempo"), module.outputs.map { it.name })
     }
 
     @Test
@@ -3715,7 +3715,7 @@ class ScoreModuleTest {
         graph.addModule(sink0, Offset(240f, 0f))
         graph.addModule(sink1, Offset(240f, 160f))
 
-        // Start with Instrument 0 ("Instrument 1" / jack "out") and Instrument 1 ("Piano" / jack "Piano")
+        // Start with Instrument 0 ("Synth" / jack "synth") and Instrument 1 ("Piano" / jack "Piano")
         val inst0 = module.scoreData.instruments.first()
         val inst1 = ScoreInstrumentPart(
             id = "inst-2",
@@ -3728,7 +3728,7 @@ class ScoreModuleTest {
             beforeInstruments = listOf(inst0),
             afterInstruments = listOf(inst0, inst1),
         ).execute()
-        assertEquals(listOf("out", "Piano", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "Piano", "tempo"), module.outputs.map { it.name })
 
         graph.connect(module.outputForInstrument(0), sink0.input)
         graph.connect(module.outputForInstrument(1), sink1.input)
@@ -3740,19 +3740,19 @@ class ScoreModuleTest {
             afterInstruments = listOf(inst0, inst1.copy(name = "Frog", jackName = "Frog")),
         )
         renameSecondCmd.execute()
-        assertEquals(listOf("out", "Frog", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "Frog", "tempo"), module.outputs.map { it.name })
         assertEquals(2, graph.connections.size)
 
         // Undo restores "Piano" jack name while keeping wire intact
         renameSecondCmd.undo()
-        assertEquals(listOf("out", "Piano", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "Piano", "tempo"), module.outputs.map { it.name })
         assertEquals(2, graph.connections.size)
 
         // Redo re-applies "Frog"
         renameSecondCmd.execute()
-        assertEquals(listOf("out", "Frog", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "Frog", "tempo"), module.outputs.map { it.name })
 
-        // Rename Instrument 0 ("Instrument 1") -> "Toad"
+        // Rename Instrument 0 ("Synth") -> "Toad"
         val afterSecond = module.scoreData.instruments.toList()
         val renameFirstCmd = ReplaceScoreInstrumentsCommand(
             module = module,
@@ -3773,9 +3773,9 @@ class ScoreModuleTest {
         assertTrue(restoredGraph.connections.any { it.output.module === restoredScore && it.output.name == "Toad" })
         assertTrue(restoredGraph.connections.any { it.output.module === restoredScore && it.output.name == "Frog" })
 
-        // Undo restores Instrument 0 jack back to "out"
+        // Undo restores Instrument 0 jack back to "synth"
         renameFirstCmd.undo()
-        assertEquals(listOf("out", "Frog", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "Frog", "tempo"), module.outputs.map { it.name })
     }
 
     @Test
@@ -6748,7 +6748,7 @@ class ScoreModuleTest {
     fun testPhase27JacksAndTempoMarkingMath() {
         val module = ScoreModule()
         assertEquals(listOf("start", "stop", "speed", "in"), module.inputs.map { it.name })
-        assertEquals(listOf("out", "tempo"), module.outputs.map { it.name })
+        assertEquals(listOf("synth", "tempo"), module.outputs.map { it.name })
         assertEquals(1.0, module.speed.getValue(), 1e-6)
         assertEquals(120.0, module.scoreData.tempo.quarterBpm, 1e-6)
 
@@ -6987,5 +6987,56 @@ class ScoreModuleTest {
         assertFalse(restored.scoreData.instruments[1].isMuted)
         assertTrue(restored.scoreData.instruments[1].isSoloed)
         assertTrue(restored.scoreData.instruments[1].isInputMonitored)
+    }
+
+    @Test
+    fun testDefaultSynthOutputJackAndLegacyOutConnectionCompatibility() {
+        val fresh = ScoreModule()
+        assertEquals("Synth", fresh.scoreData.instruments.first().name)
+        assertEquals("synth", fresh.output.name)
+        assertEquals(listOf("synth", "tempo"), fresh.outputs.map { it.name })
+
+        val legacyPatchJson = """
+            {
+              "modules": [
+                {
+                  "id": 0,
+                  "type": "music.compose.score",
+                  "name": "score",
+                  "x": 0,
+                  "y": 0,
+                  "measures": [{"num": 1, "items": []}]
+                },
+                {
+                  "id": 1,
+                  "type": "music.compose.score",
+                  "name": "sink",
+                  "x": 200,
+                  "y": 0,
+                  "measures": [{"num": 1, "items": []}]
+                }
+              ],
+              "connections": [
+                {
+                  "from": 0,
+                  "fromJack": "out",
+                  "to": 1,
+                  "toJack": "in"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val problems = mutableListOf<String>()
+        val restoredGraph = GraphState()
+        val restoredModules = GraphSerializer.deserialize(restoredGraph, legacyPatchJson, problems = problems)
+        assertTrue(problems.isEmpty(), "Expected no loading problems, got: $problems")
+        val sourceScore = restoredModules[0] as ScoreModule
+        val sinkScore = restoredModules[1] as ScoreModule
+        assertEquals("synth", sourceScore.output.name)
+        assertEquals(1, restoredGraph.connections.size)
+        assertTrue(restoredGraph.connections.any {
+            it.output === sourceScore.output && it.input === sinkScore.input
+        })
     }
 }
