@@ -1,0 +1,1413 @@
+{
+  "version": "0.8.5 beta",
+  "versionCode": 524293,
+  "modules": [
+    {
+      "id": 0,
+      "type": "ksyn.lineOut",
+      "name": "lineOut",
+      "x": 889.4,
+      "y": 595,
+      "jacks": {
+        "in0": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "in1": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        }
+      }
+    },
+    {
+      "id": 1,
+      "type": "music.midi.midiIn",
+      "name": "midiIn",
+      "x": 43.9,
+      "y": 394,
+      "device": "MIDI, Arturia",
+      "channelFilter": -1
+    },
+    {
+      "id": 2,
+      "type": "music.compose.score",
+      "name": "score",
+      "x": 184.9,
+      "y": 413,
+      "jacks": {
+        "speed": {
+          "v": 1,
+          "min": 0.1,
+          "max": 4,
+          "kickable": false,
+          "exponential": true
+        },
+        "in": {
+          "min": 0,
+          "max": 100,
+          "kickable": false
+        }
+      },
+      "clef": "TREBLE",
+      "key": "C_MAJOR",
+      "timeNum": 4,
+      "timeDen": 4,
+      "loopStartMeasure": 9,
+      "loopEndMeasure": 10,
+      "recordLatencyMs": 11.5,
+      "windowX": 0,
+      "windowY": 55.96338,
+      "windowWidth": 1571.875,
+      "windowHeight": 832,
+      "measures": [
+        {
+          "num": 1,
+          "items": [
+            ["R", "WHOLE", 0]
+          ]
+        },
+        {
+          "num": 2,
+          "techniques": [
+            [0, "PIZZICATO", "ABOVE"]
+          ],
+          "items": [
+            ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["R", "QUARTER", 0],
+            ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["R", "QUARTER", 0]
+          ]
+        },
+        {
+          "num": 3,
+          "items": [
+            ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["R", "QUARTER", 0],
+            ["N", "E", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["R", "QUARTER", 0]
+          ]
+        },
+        {
+          "num": 4,
+          "techniques": [
+            [0, "ARCO", "ABOVE"]
+          ],
+          "tuplets": [
+            [0, "t1", 3, 2, 120],
+            [1, "t1", 3, 2, 120],
+            [2, "t1", 3, 2, 120],
+            [3, "t2", 3, 2, 120],
+            [4, "t2", 3, 2, 120],
+            [5, "t2", 3, 2, 120],
+            [6, "t3", 3, 2, 120],
+            [7, "t3", 3, 2, 120],
+            [8, "t3", 3, 2, 120],
+            [9, "t4", 3, 2, 120],
+            [10, "t4", 3, 2, 120],
+            [11, "t4", 3, 2, 120]
+          ],
+          "items": [
+            ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "B", 0, 4, "EIGHTH", 0, 0.25, 0],
+            ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 0],
+            ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 0],
+            ["N", "G", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "G", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0]
+          ]
+        },
+        {
+          "num": 5,
+          "articulations": [
+            [1, "STACCATISSIMO"],
+            [2, "STACCATISSIMO"],
+            [3, "STACCATISSIMO"]
+          ],
+          "tuplets": [
+            [1, "t6", 3, 2, 120],
+            [2, "t6", 3, 2, 120],
+            [3, "t6", 3, 2, 120]
+          ],
+          "items": [
+            ["R", "HALF", 0],
+            ["N", "F", 0, 4, "EIGHTH", 0, 0.25, 0],
+            ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 0],
+            ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["R", "QUARTER", 0]
+          ]
+        },
+        {
+          "num": 6,
+          "articulations": [
+            [1, "STACCATISSIMO"],
+            [2, "STACCATISSIMO"],
+            [3, "STACCATISSIMO"]
+          ],
+          "tuplets": [
+            [1, "t7", 3, 2, 120],
+            [2, "t7", 3, 2, 120],
+            [3, "t7", 3, 2, 120]
+          ],
+          "items": [
+            ["R", "HALF", 0],
+            ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 0],
+            ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+            ["R", "QUARTER", 0]
+          ]
+        },
+        {
+          "num": 7,
+          "tuplets": [
+            [4, "t8", 3, 2, 0],
+            [5, "t8", 3, 2, 0],
+            [6, "t8", 3, 2, 0]
+          ],
+          "items": [
+            ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+            ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+            ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+            ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+            ["N", "B", 0, 4, "QUARTER", 0, 0.25, 1],
+            ["N", "B", 0, 4, "QUARTER", 0, 0.25, 1],
+            ["N", "B", 0, 4, "QUARTER", 0, 0.25, 1]
+          ]
+        },
+        {
+          "num": 8,
+          "tuplets": [
+            [0, "t5", 5, 4, 240],
+            [1, "t5", 5, 4, 240],
+            [2, "t5", 5, 4, 240],
+            [3, "t5", 5, 4, 240],
+            [4, "t5", 5, 4, 240]
+          ],
+          "items": [
+            ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["N", "D", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["N", "A", 0, 4, "QUARTER", 0, 0.25, 0],
+            ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["N", "E", 0, 5, "QUARTER", 0, 0.25, 0]
+          ]
+        },
+        {
+          "num": 9,
+          "items": [
+            ["R", "HALF", 0],
+            ["N", "C", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+            ["N", "E", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+            ["N", "F", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+            ["N", "A", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+            ["R", "QUARTER", 0]
+          ]
+        },
+        {
+          "num": 10,
+          "tuplets": [
+            [0, "t10", 3, 2, 0],
+            [1, "t10", 3, 2, 0],
+            [2, "t10", 3, 2, 0],
+            [3, "t11", 3, 2, 0],
+            [4, "t11", 3, 2, 0],
+            [5, "t11", 3, 2, 0]
+          ],
+          "items": [
+            ["N", "D", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["N", "B", 0, 4, "QUARTER", 0, 0.25, 0],
+            ["N", "G", 0, 4, "QUARTER", 0, 0.25, 0],
+            ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+            ["N", "A", 0, 4, "QUARTER", 0, 0.25, 0],
+            ["N", "F", 0, 4, "QUARTER", 0, 0.25, 0]
+          ]
+        },
+        {
+          "num": 11,
+          "items": [
+            ["N", "C", 0, 4, "WHOLE", 0, 0.25, 0]
+          ]
+        },
+        {
+          "num": 12,
+          "items": [
+            ["R", "WHOLE", 0]
+          ]
+        },
+        {
+          "num": 13,
+          "items": [
+            ["R", "WHOLE", 0]
+          ]
+        },
+        {
+          "num": 14,
+          "items": [
+            ["R", "WHOLE", 0]
+          ]
+        }
+      ],
+      "instruments": [
+        {
+          "id": "inst-1",
+          "name": "Violin1",
+          "jackName": "Violin1",
+          "type": "BOWED_STRINGS",
+          "minMidi": 55,
+          "maxMidi": 105,
+          "staffCount": 1,
+          "clef": "TREBLE",
+          "lowerClef": "BASS",
+          "monitored": true,
+          "musicXmlSound": "strings.violin",
+          "midiProgram": 41,
+          "measures": [
+            {
+              "num": 1,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 2,
+              "techniques": [
+                [0, "PIZZICATO", "ABOVE"]
+              ],
+              "items": [
+                ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["R", "QUARTER", 0],
+                ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 3,
+              "items": [
+                ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["R", "QUARTER", 0],
+                ["N", "E", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 4,
+              "techniques": [
+                [0, "ARCO", "ABOVE"]
+              ],
+              "tuplets": [
+                [0, "t1", 3, 2, 120],
+                [1, "t1", 3, 2, 120],
+                [2, "t1", 3, 2, 120],
+                [3, "t2", 3, 2, 120],
+                [4, "t2", 3, 2, 120],
+                [5, "t2", 3, 2, 120],
+                [6, "t3", 3, 2, 120],
+                [7, "t3", 3, 2, 120],
+                [8, "t3", 3, 2, 120],
+                [9, "t4", 3, 2, 120],
+                [10, "t4", 3, 2, 120],
+                [11, "t4", 3, 2, 120]
+              ],
+              "items": [
+                ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "B", 0, 4, "EIGHTH", 0, 0.25, 0],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 0],
+                ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 0],
+                ["N", "G", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "G", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 5,
+              "articulations": [
+                [1, "STACCATISSIMO"],
+                [2, "STACCATISSIMO"],
+                [3, "STACCATISSIMO"]
+              ],
+              "tuplets": [
+                [1, "t6", 3, 2, 120],
+                [2, "t6", 3, 2, 120],
+                [3, "t6", 3, 2, 120]
+              ],
+              "items": [
+                ["R", "HALF", 0],
+                ["N", "F", 0, 4, "EIGHTH", 0, 0.25, 0],
+                ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 0],
+                ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 6,
+              "articulations": [
+                [1, "STACCATISSIMO"],
+                [2, "STACCATISSIMO"],
+                [3, "STACCATISSIMO"]
+              ],
+              "tuplets": [
+                [1, "t7", 3, 2, 120],
+                [2, "t7", 3, 2, 120],
+                [3, "t7", 3, 2, 120]
+              ],
+              "items": [
+                ["R", "HALF", 0],
+                ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 0],
+                ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["N", "E", 0, 5, "EIGHTH", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 7,
+              "tuplets": [
+                [4, "t8", 3, 2, 0],
+                [5, "t8", 3, 2, 0],
+                [6, "t8", 3, 2, 0]
+              ],
+              "items": [
+                ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+                ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+                ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+                ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+                ["N", "B", 0, 4, "QUARTER", 0, 0.25, 1],
+                ["N", "B", 0, 4, "QUARTER", 0, 0.25, 1],
+                ["N", "B", 0, 4, "QUARTER", 0, 0.25, 1]
+              ]
+            },
+            {
+              "num": 8,
+              "tuplets": [
+                [0, "t5", 5, 4, 240],
+                [1, "t5", 5, 4, 240],
+                [2, "t5", 5, 4, 240],
+                [3, "t5", 5, 4, 240],
+                [4, "t5", 5, 4, 240]
+              ],
+              "items": [
+                ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "D", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "E", 0, 5, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 9,
+              "items": [
+                ["R", "HALF", 0],
+                ["N", "C", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "E", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "F", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "A", 0, 5, "SIXTEENTH", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 10,
+              "tuplets": [
+                [0, "t10", 3, 2, 0],
+                [1, "t10", 3, 2, 0],
+                [2, "t10", 3, 2, 0],
+                [3, "t11", 3, 2, 0],
+                [4, "t11", 3, 2, 0],
+                [5, "t11", 3, 2, 0]
+              ],
+              "items": [
+                ["N", "D", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "B", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "G", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "F", 0, 4, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 11,
+              "items": [
+                ["N", "C", 0, 4, "WHOLE", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 12,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 13,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 14,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "inst-3",
+          "name": "Violin2",
+          "jackName": "Violin2",
+          "type": "BOWED_STRINGS",
+          "minMidi": 55,
+          "maxMidi": 105,
+          "staffCount": 1,
+          "clef": "TREBLE",
+          "lowerClef": "BASS",
+          "musicXmlSound": "strings.violin",
+          "midiProgram": 41,
+          "measures": [
+            {
+              "num": 1,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 2,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 3,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 4,
+              "techniques": [
+                [0, "PIZZICATO", "ABOVE"]
+              ],
+              "items": [
+                ["N", "G", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["R", "QUARTER", 0],
+                ["N", "G", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 5,
+              "items": [
+                ["R", "HALF", 0],
+                ["R", "QUARTER", 0],
+                ["N", "E", 0, 5, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 6,
+              "items": [
+                ["R", "HALF", 0],
+                ["R", "QUARTER", 0],
+                ["N", "G", 0, 5, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 7,
+              "techniques": [
+                [0, "ARCO", "ABOVE"]
+              ],
+              "items": [
+                ["N", "A", 0, 4, "WHOLE", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 8,
+              "items": [
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 1],
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 1],
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 1],
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 1]
+              ]
+            },
+            {
+              "num": 9,
+              "items": [
+                ["N", "A", 0, 5, "HALF", 0, 0.25, 0],
+                ["R", "HALF", 0]
+              ]
+            },
+            {
+              "num": 10,
+              "tuplets": [
+                [0, "t3", 3, 2, 0],
+                [1, "t3", 3, 2, 0],
+                [2, "t3", 3, 2, 0],
+                [3, "t4", 3, 2, 0],
+                [4, "t4", 3, 2, 0],
+                [5, "t4", 3, 2, 0]
+              ],
+              "items": [
+                ["N", "F", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "D", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "B", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "E", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "C", 0, 5, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 11,
+              "items": [
+                ["N", "E", 0, 5, "WHOLE", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 12,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 13,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 14,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "inst-4",
+          "name": "Viola",
+          "jackName": "Viola",
+          "type": "BOWED_STRINGS",
+          "minMidi": 48,
+          "maxMidi": 88,
+          "staffCount": 1,
+          "clef": "ALTO",
+          "lowerClef": "BASS",
+          "measures": [
+            {
+              "num": 1,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 2,
+              "items": [
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "G", 0, 4, "EIGHTH", 0, 0.25, 1]
+              ]
+            },
+            {
+              "num": 3,
+              "items": [
+                ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "A", 0, 4, "EIGHTH", 0, 0.25, 1],
+                ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 1],
+                ["N", "C", 0, 5, "EIGHTH", 0, 0.25, 1],
+                ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1],
+                ["N", "D", 0, 5, "EIGHTH", 0, 0.25, 1]
+              ]
+            },
+            {
+              "num": 4,
+              "items": [
+                ["N", "E", 0, 5, "HALF", 0, 0.25, 0],
+                ["N", "E", 0, 5, "HALF", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 5,
+              "items": [
+                ["N", "E", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "C", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["R", "HALF", 0]
+              ]
+            },
+            {
+              "num": 6,
+              "items": [
+                ["N", "D", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "B", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["R", "HALF", 0]
+              ]
+            },
+            {
+              "num": 7,
+              "items": [
+                ["N", "D", 0, 4, "HALF", 0, 0.25, 0],
+                ["R", "HALF", 0]
+              ]
+            },
+            {
+              "num": 8,
+              "techniques": [
+                [0, "PIZZICATO", "ABOVE"]
+              ],
+              "items": [
+                ["N", "A", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 3, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 9,
+              "techniques": [
+                [0, "ARCO", "ABOVE"]
+              ],
+              "items": [
+                ["R", "HALF", 0],
+                ["N", "D", 0, 4, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "F", 0, 4, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "G", 0, 4, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "B", 0, 4, "SIXTEENTH", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 10,
+              "tuplets": [
+                [0, "t4", 3, 2, 0],
+                [1, "t4", 3, 2, 0],
+                [2, "t4", 3, 2, 0],
+                [3, "t5", 3, 2, 0],
+                [4, "t5", 3, 2, 0],
+                [5, "t5", 3, 2, 0]
+              ],
+              "items": [
+                ["N", "B", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "G", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "E", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "F", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "D", 0, 4, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 11,
+              "items": [
+                ["N", "C", 0, 4, "WHOLE", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 12,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 13,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 14,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "inst-5",
+          "name": "Cello",
+          "jackName": "Cello",
+          "type": "BOWED_STRINGS",
+          "minMidi": 36,
+          "maxMidi": 81,
+          "staffCount": 1,
+          "clef": "BASS",
+          "lowerClef": "BASS",
+          "measures": [
+            {
+              "num": 1,
+              "items": [
+                ["N", "G", 0, 3, "HALF", 0, 0.25, 0],
+                ["N", "D", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "C", 0, 4, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 2,
+              "items": [
+                ["N", "E", 0, 3, "HALF", 0, 0.25, 0],
+                ["N", "E", 0, 3, "HALF", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 3,
+              "items": [
+                ["N", "G", 0, 3, "HALF", 0, 0.25, 0],
+                ["N", "C", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "D", 0, 4, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 4,
+              "items": [
+                ["N", "E", 0, 4, "HALF", 0, 0.25, 0],
+                ["N", "E", 0, 4, "HALF", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 5,
+              "items": [
+                ["N", "A", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "E", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["R", "HALF", 0]
+              ]
+            },
+            {
+              "num": 6,
+              "items": [
+                ["N", "B", 0, 2, "QUARTER", 0, 0.25, 0],
+                ["N", "G", 0, 2, "QUARTER", 0, 0.25, 0],
+                ["R", "HALF", 0]
+              ]
+            },
+            {
+              "num": 7,
+              "items": [
+                ["N", "A", 0, 2, "HALF", 0, 0.25, 0],
+                ["R", "HALF", 0]
+              ]
+            },
+            {
+              "num": 8,
+              "techniques": [
+                [0, "PIZZICATO", "ABOVE"]
+              ],
+              "items": [
+                ["N", "G", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "G", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "G", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "G", 0, 3, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 9,
+              "techniques": [
+                [0, "ARCO", "ABOVE"]
+              ],
+              "items": [
+                ["R", "HALF", 0],
+                ["N", "F", 0, 3, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "A", 0, 3, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "B", 0, 3, "SIXTEENTH", 0, 0.25, 0],
+                ["N", "D", 0, 4, "SIXTEENTH", 0, 0.25, 0],
+                ["R", "QUARTER", 0]
+              ]
+            },
+            {
+              "num": 10,
+              "tuplets": [
+                [0, "t2", 3, 2, 0],
+                [1, "t2", 3, 2, 0],
+                [2, "t2", 3, 2, 0],
+                [3, "t3", 3, 2, 0],
+                [4, "t3", 3, 2, 0],
+                [5, "t3", 3, 2, 0]
+              ],
+              "items": [
+                ["N", "D", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "B", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "G", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "C", 0, 4, "QUARTER", 0, 0.25, 0],
+                ["N", "A", 0, 3, "QUARTER", 0, 0.25, 0],
+                ["N", "F", 0, 3, "QUARTER", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 11,
+              "items": [
+                ["N", "G", 0, 2, "WHOLE", 0, 0.25, 0]
+              ]
+            },
+            {
+              "num": 12,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 13,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            },
+            {
+              "num": 14,
+              "items": [
+                ["R", "WHOLE", 0]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "ksyn.view.vu2",
+      "name": "vu2",
+      "x": 876.9,
+      "y": 383,
+      "jacks": {
+        "in0": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "in1": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "core.input.knob",
+      "name": "amplitude",
+      "x": 142.9,
+      "y": 619,
+      "jacks": {
+        "kick": {
+          "min": 0,
+          "max": 100,
+          "kickable": true
+        },
+        "in": {
+          "v": 2.2192749977111816,
+          "min": 0,
+          "max": 8,
+          "kickable": false,
+          "exponential": true
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "music.instruments.bowedString",
+      "name": "bowedString",
+      "x": 337.9,
+      "y": 272.1,
+      "jacks": {
+        "input": {
+          "min": 0,
+          "max": 100,
+          "kickable": true
+        },
+        "pitchOffset": {
+          "v": 0,
+          "min": -12,
+          "max": 12,
+          "kickable": false,
+          "add": true
+        },
+        "amplitude": {
+          "v": 0.6515207886695862,
+          "min": 9.999999747378752E-5,
+          "max": 2,
+          "kickable": false,
+          "exponential": true,
+          "add": false
+        },
+        "bowPosition": {
+          "v": 0.14000000059604645,
+          "min": 0.03999999910593033,
+          "max": 0.5,
+          "kickable": false,
+          "add": true
+        },
+        "decay": {
+          "v": 3,
+          "min": 0.009999999776482582,
+          "max": 30,
+          "kickable": false,
+          "exponential": true,
+          "add": true
+        },
+        "brightness": {
+          "v": 0.7597472071647644,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        },
+        "bodySize": {
+          "v": 1,
+          "min": 0.4000000059604645,
+          "max": 6,
+          "kickable": false,
+          "add": true
+        },
+        "resonance": {
+          "v": 1,
+          "min": 0.20000000298023224,
+          "max": 3,
+          "kickable": false,
+          "add": true
+        },
+        "bodyMix": {
+          "v": 0.75,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        }
+      },
+      "preset": "Violin"
+    },
+    {
+      "id": 6,
+      "type": "music.instruments.bowedString",
+      "name": "bowedString",
+      "x": 473.9,
+      "y": 335,
+      "jacks": {
+        "input": {
+          "min": 0,
+          "max": 100,
+          "kickable": true
+        },
+        "pitchOffset": {
+          "v": 0,
+          "min": -12,
+          "max": 12,
+          "kickable": false,
+          "add": true
+        },
+        "amplitude": {
+          "v": 0.6026943922042847,
+          "min": 9.999999747378752E-5,
+          "max": 2,
+          "kickable": false,
+          "exponential": true,
+          "add": false
+        },
+        "bowPosition": {
+          "v": 0.14000000059604645,
+          "min": 0.03999999910593033,
+          "max": 0.5,
+          "kickable": false,
+          "add": true
+        },
+        "decay": {
+          "v": 3,
+          "min": 0.009999999776482582,
+          "max": 30,
+          "kickable": false,
+          "exponential": true,
+          "add": true
+        },
+        "brightness": {
+          "v": 0.6000000238418579,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        },
+        "bodySize": {
+          "v": 1,
+          "min": 0.4000000059604645,
+          "max": 6,
+          "kickable": false,
+          "add": true
+        },
+        "resonance": {
+          "v": 1,
+          "min": 0.20000000298023224,
+          "max": 3,
+          "kickable": false,
+          "add": true
+        },
+        "bodyMix": {
+          "v": 0.75,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        }
+      },
+      "preset": "Violin"
+    },
+    {
+      "id": 7,
+      "type": "music.instruments.bowedString",
+      "name": "bowedString",
+      "x": 340.9,
+      "y": 493,
+      "jacks": {
+        "input": {
+          "min": 0,
+          "max": 100,
+          "kickable": true
+        },
+        "pitchOffset": {
+          "v": 0,
+          "min": -12,
+          "max": 12,
+          "kickable": false,
+          "add": true
+        },
+        "amplitude": {
+          "v": 0.7246392369270325,
+          "min": 9.999999747378752E-5,
+          "max": 2,
+          "kickable": false,
+          "exponential": true,
+          "add": false
+        },
+        "bowPosition": {
+          "v": 0.14000000059604645,
+          "min": 0.03999999910593033,
+          "max": 0.5,
+          "kickable": false,
+          "add": true
+        },
+        "decay": {
+          "v": 3.200000047683716,
+          "min": 0.009999999776482582,
+          "max": 30,
+          "kickable": false,
+          "exponential": true,
+          "add": true
+        },
+        "brightness": {
+          "v": 0.550000011920929,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        },
+        "bodySize": {
+          "v": 1.25,
+          "min": 0.4000000059604645,
+          "max": 6,
+          "kickable": false,
+          "add": true
+        },
+        "resonance": {
+          "v": 1,
+          "min": 0.20000000298023224,
+          "max": 3,
+          "kickable": false,
+          "add": true
+        },
+        "bodyMix": {
+          "v": 0.75,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        }
+      },
+      "preset": "Viola"
+    },
+    {
+      "id": 8,
+      "type": "music.instruments.bowedString",
+      "name": "bowedString",
+      "x": 459.9,
+      "y": 568.9,
+      "jacks": {
+        "input": {
+          "min": 0,
+          "max": 100,
+          "kickable": true
+        },
+        "pitchOffset": {
+          "v": 0,
+          "min": -12,
+          "max": 12,
+          "kickable": false,
+          "add": true
+        },
+        "amplitude": {
+          "v": 0.7222470045089722,
+          "min": 9.999999747378752E-5,
+          "max": 2,
+          "kickable": false,
+          "exponential": true,
+          "add": false
+        },
+        "bowPosition": {
+          "v": 0.12999999523162842,
+          "min": 0.03999999910593033,
+          "max": 0.5,
+          "kickable": false,
+          "add": true
+        },
+        "decay": {
+          "v": 4,
+          "min": 0.009999999776482582,
+          "max": 30,
+          "kickable": false,
+          "exponential": true,
+          "add": true
+        },
+        "brightness": {
+          "v": 0.5799999833106995,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        },
+        "bodySize": {
+          "v": 2.5,
+          "min": 0.4000000059604645,
+          "max": 6,
+          "kickable": false,
+          "add": true
+        },
+        "resonance": {
+          "v": 1.0499999523162842,
+          "min": 0.20000000298023224,
+          "max": 3,
+          "kickable": false,
+          "add": true
+        },
+        "bodyMix": {
+          "v": 0.75,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": true
+        }
+      },
+      "preset": "Cello"
+    },
+    {
+      "id": 9,
+      "type": "core.input.comment",
+      "name": "comment",
+      "x": 59.9,
+      "y": 27,
+      "text": "You can use this as a template for composing a string quartet.\n\nTo Do\nDouble click the score module header to open the staff notation editor.\nPress the Rewind and Play buttons to hear the piece.\nUse the Mute (M) and Solo (S) buttons to turn on and off the staves.\nSave the example in your own work area.\nModify the score to compose your own string quartet.\nIf you have another score editor, use the Score editor File menu to export the Music XML file then import it into another program, for example MuseScore.",
+      "w": 618.875,
+      "h": 187.125
+    },
+    {
+      "id": 10,
+      "type": "ksyn.math.mixer4x2",
+      "name": "mixer4x2",
+      "x": 658.9,
+      "y": 418,
+      "jacks": {
+        "in0": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "in1": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "in2": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "in3": {
+          "v": 0,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "gain0": {
+          "v": 0.47423142653793826,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "gain1": {
+          "v": 0.49199525033842095,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "gain2": {
+          "v": 0.49357241285127784,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "gain3": {
+          "v": 0.4786890006937036,
+          "min": 0,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "amplitude": {
+          "v": 2.2192749977111816,
+          "min": 0,
+          "max": 8,
+          "kickable": false,
+          "exponential": true,
+          "add": false
+        },
+        "pan0": {
+          "v": -0.7703525424003601,
+          "min": -1,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "pan1": {
+          "v": -0.30913618206977844,
+          "min": -1,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "pan2": {
+          "v": 0.3802039623260498,
+          "min": -1,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        },
+        "pan3": {
+          "v": 0.8469155430793762,
+          "min": -1,
+          "max": 1,
+          "kickable": false,
+          "add": false
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from": 1,
+      "fromJack": "out",
+      "to": 2,
+      "toJack": "in"
+    },
+    {
+      "from": 2,
+      "fromJack": "Violin1",
+      "to": 5,
+      "toJack": "input"
+    },
+    {
+      "from": 2,
+      "fromJack": "Violin2",
+      "to": 6,
+      "toJack": "input"
+    },
+    {
+      "from": 2,
+      "fromJack": "Viola",
+      "to": 7,
+      "toJack": "input"
+    },
+    {
+      "from": 2,
+      "fromJack": "Cello",
+      "to": 8,
+      "toJack": "input"
+    },
+    {
+      "from": 5,
+      "fromJack": "output",
+      "to": 10,
+      "toJack": "in0"
+    },
+    {
+      "from": 6,
+      "fromJack": "output",
+      "to": 10,
+      "toJack": "in1"
+    },
+    {
+      "from": 7,
+      "fromJack": "output",
+      "to": 10,
+      "toJack": "in2"
+    },
+    {
+      "from": 8,
+      "fromJack": "output",
+      "to": 10,
+      "toJack": "in3"
+    },
+    {
+      "from": 10,
+      "fromJack": "out0",
+      "to": 3,
+      "toJack": "in0"
+    },
+    {
+      "from": 10,
+      "fromJack": "out0",
+      "to": 0,
+      "toJack": "in0"
+    },
+    {
+      "from": 10,
+      "fromJack": "out1",
+      "to": 3,
+      "toJack": "in1"
+    },
+    {
+      "from": 10,
+      "fromJack": "out1",
+      "to": 0,
+      "toJack": "in1"
+    },
+    {
+      "from": 4,
+      "fromJack": "out",
+      "to": 10,
+      "toJack": "amplitude"
+    }
+  ],
+  "windowX": 3.7001919746398926,
+  "windowY": 8.14428997039795,
+  "windowWidth": 1043.961669921875,
+  "windowHeight": 815.8810424804688
+}
