@@ -372,7 +372,7 @@ the first two bars, 11 and 12, will be locked.
 Let's add support for more articulations to the Syntona staff notation system
 in the "score" module.
 The KSyn class com.softsynth.ksyn.voices.Articulation has enums for common string articulations.
-These are used in the BowedStringVoice and could be used in the Syntona bowedString module.
+These are used in the BowedStringVoice and could be used in the Syntona soloString module.
 Add an Articulation field to the com.syntona.dataflow.model.VoiceMessage.
 Then add support to the staff notation editor to enter and edit these articulations.
 Add an Articulation palette to the Score toolbar. and move the Staccato articulation

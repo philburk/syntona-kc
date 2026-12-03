@@ -1,6 +1,6 @@
 {
-  "version": "0.8.3 beta",
-  "versionCode": 524291,
+  "version": "0.8.5 beta",
+  "versionCode": 524293,
   "modules": [
     {
       "id": 0,
@@ -28,9 +28,9 @@
     {
       "id": 1,
       "type": "core.polyPatch",
-      "name": "bowedString",
-      "x": 487.9,
-      "y": 117,
+      "name": "drivenString",
+      "x": 517.9,
+      "y": 157,
       "jacks": {
         "input": {
           "min": 0,
@@ -38,13 +38,13 @@
           "kickable": true
         },
         "bowDetune": {
-          "v": 1.1461392036448848,
+          "v": 0.7608539423056718,
           "min": 0,
           "max": 2,
           "kickable": false
         },
         "decay": {
-          "v": 0.3055719916046054,
+          "v": 0.43184501589415464,
           "min": 0,
           "max": 10,
           "kickable": false,
@@ -56,7 +56,7 @@
       "windowY": 389.91162,
       "windowWidth": 1118.875,
       "windowHeight": 732,
-      "windowOpen": true,
+      "windowOpen": false,
       "patch": {
         "modules": [
           {
@@ -170,7 +170,7 @@
                 "add": false
               },
               "decay": {
-                "v": 0.3055720031261444,
+                "v": 0.4318450093269348,
                 "min": 0.009999999776482582,
                 "max": 30,
                 "kickable": false,
@@ -215,7 +215,7 @@
                 "kickable": true
               },
               "in": {
-                "v": 0.3055719916046054,
+                "v": 0.43184501589415464,
                 "min": 0,
                 "max": 100,
                 "kickable": false
@@ -250,7 +250,7 @@
             "y": 429,
             "jacks": {
               "bowDetune": {
-                "v": 1.1461392036448848,
+                "v": 0.7608539423056718,
                 "min": 0,
                 "max": 2,
                 "kickable": false
@@ -265,7 +265,7 @@
             "y": 486.1,
             "jacks": {
               "decay": {
-                "v": 0.3055719916046054,
+                "v": 0.43184501589415464,
                 "min": 0,
                 "max": 10,
                 "kickable": false,
@@ -313,7 +313,7 @@
                 "add": false
               },
               "inB": {
-                "v": 1.146139144897461,
+                "v": 0.7608539462089539,
                 "min": 0,
                 "max": 1,
                 "kickable": false,
@@ -697,11 +697,11 @@
       "id": 5,
       "type": "music.midi.packNote",
       "name": "packNote",
-      "x": 371.9,
-      "y": 145,
+      "x": 416.9,
+      "y": 243,
       "jacks": {
         "pitch": {
-          "v": 60,
+          "v": 40,
           "min": 0,
           "max": 100,
           "kickable": true
@@ -721,7 +721,7 @@
           "exponential": true
         },
         "durationMs": {
-          "v": 326.1169738769531,
+          "v": 330.76654052734375,
           "min": 20,
           "max": 1000,
           "kickable": false,
@@ -733,11 +733,11 @@
       "id": 6,
       "type": "music.compose.beatClock",
       "name": "beatClock",
-      "x": 38.9,
-      "y": 137,
+      "x": 103.9,
+      "y": 232,
       "jacks": {
         "tempo": {
-          "v": 126.51279275437246,
+          "v": 109.33867571106025,
           "min": 20,
           "max": 300,
           "kickable": false
@@ -749,8 +749,8 @@
       "id": 7,
       "type": "core.view.showMany",
       "name": "showMany",
-      "x": 497.9,
-      "y": 277,
+      "x": 532.9,
+      "y": 300,
       "jacks": {
         "in": {
           "min": 0,
@@ -763,8 +763,8 @@
       "id": 8,
       "type": "core.input.knob",
       "name": "durationMs",
-      "x": 224,
-      "y": 197.9,
+      "x": 292,
+      "y": 284.9,
       "jacks": {
         "kick": {
           "v": 443,
@@ -773,7 +773,7 @@
           "kickable": true
         },
         "in": {
-          "v": 326.1169738769531,
+          "v": 330.76654052734375,
           "min": 20,
           "max": 1000,
           "kickable": false,
@@ -785,17 +785,17 @@
       "id": 9,
       "type": "core.math.f(x)",
       "name": "f(x)",
-      "x": 155,
-      "y": 100.1,
+      "x": 227,
+      "y": 178.1,
       "jacks": {
         "x": {
-          "v": 2389,
+          "v": 247,
           "min": 0,
           "max": 100,
           "kickable": true
         }
       },
-      "equation": "choose(1) + 60",
+      "equation": "choose(40) + 36",
       "w": 180,
       "h": 40
     },
@@ -803,11 +803,11 @@
       "id": 10,
       "type": "core.view.flash",
       "name": "flash",
-      "x": 297.9,
-      "y": 436,
+      "x": 264.9,
+      "y": 437,
       "jacks": {
         "flash": {
-          "v": 2389,
+          "v": 247,
           "min": 0,
           "max": 100,
           "kickable": true
@@ -818,8 +818,18 @@
       "id": 11,
       "type": "core.input.onLoad",
       "name": "onLoad",
-      "x": 17.9,
-      "y": 49
+      "x": 13.9,
+      "y": 185
+    },
+    {
+      "id": 12,
+      "type": "core.input.comment",
+      "name": "comment",
+      "x": 55,
+      "y": 13.1,
+      "text": "Instrument based on driving a string resonator with a sawtooth oscillator.\nSee also the \"soloString\" instrument for a physical model based on bow friction.\n",
+      "w": 576.875,
+      "h": 102
     }
   ],
   "connections": [

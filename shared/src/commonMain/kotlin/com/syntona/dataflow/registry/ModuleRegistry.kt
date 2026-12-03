@@ -179,7 +179,7 @@ object ModuleRegistry {
         // ==========================================
         // Music -> Instruments
         // ==========================================
-        "bowedString" to "physical-modeling bowed string instrument (violin, viola, cello, double bass)",
+        "soloString" to "physical-modeling bowed string instrument (violin, viola, cello, double bass)",
 
         // ==========================================
         // KSyn (Top-level)
@@ -443,7 +443,7 @@ object ModuleRegistry {
         addKSynInstrument(
             bundle = instruments,
             voiceDescription = BowedStringVoice.getVoiceDescription(),
-            name = "bowedString",
+            name = "soloString",
             numVoices = 4
         )
         val sounds = getOrCreateBundle(music, "sounds")
@@ -687,6 +687,7 @@ object ModuleRegistry {
             rawTypeName == "ksyn.data.envSeg" || rawTypeName == "ksyn.data.segEnv" -> "ksyn.control.envSeg"
             rawTypeName.startsWith("ksyn.data.") -> rawTypeName.replace("ksyn.data.", "ksyn.sampling.")
             rawTypeName == "ksyn.filters.waveFolder" -> "ksyn.effects.waveFolder"
+            rawTypeName == "music.instruments.bowedString" -> "music.instruments.soloString"
             else -> rawTypeName
         }
 

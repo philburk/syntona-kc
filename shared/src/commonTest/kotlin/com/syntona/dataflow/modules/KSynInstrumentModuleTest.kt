@@ -42,26 +42,36 @@ class KSynInstrumentModuleTest {
     }
 
     @Test
-    fun testBowedStringRegisteredInMusicInstruments() = runBlocking {
-        val creator = ModuleRegistry.findCreator("music.instruments.bowedString")
-            ?: ModuleRegistry.findCreator("bowedString")
-        assertNotNull(creator, "bowedString should be registered in ModuleRegistry")
+    fun testSoloStringRegisteredInMusicInstruments() = runBlocking {
+        val creator = ModuleRegistry.findCreator("music.instruments.soloString")
+            ?: ModuleRegistry.findCreator("soloString")
+        assertNotNull(creator, "soloString should be registered in ModuleRegistry")
 
         val module = assertIs<KSynInstrumentModule>(creator())
         try {
-            assertEquals("bowedString", module.name)
+            assertEquals("soloString", module.name)
             assertFalse(module.isAllowedInPolyPatch)
             assertEquals(listOf("Violin", "Viola", "Cello", "DoubleBass"), module.presetNames)
             assertEquals("Violin", module.presetName)
             assertEquals(0, module.presetIndex)
 
-            // Also verify loadInstrumentsIndex() preserves bowedString in music.instruments
+            // Legacy full-path type name should still resolve to soloString
+            val legacyCreator = ModuleRegistry.findCreator("music.instruments.bowedString")
+            assertNotNull(legacyCreator, "legacy music.instruments.bowedString should resolve to soloString")
+            val legacyModule = assertIs<KSynInstrumentModule>(legacyCreator())
+            try {
+                assertEquals("soloString", legacyModule.name)
+            } finally {
+                legacyModule.teardown()
+            }
+
+            // Also verify loadInstrumentsIndex() preserves soloString in music.instruments
             InstrumentRegistry.loadInstrumentsIndex()
             val music = ModuleRegistry.root.subBundles.find { it.name == "music" }!!
             val instruments = music.subBundles.find { it.name == "instruments" }!!
             assertTrue(
-                instruments.modules.any { it.name == "bowedString" },
-                "bowedString should remain in music.instruments after loadInstrumentsIndex()"
+                instruments.modules.any { it.name == "soloString" },
+                "soloString should remain in music.instruments after loadInstrumentsIndex()"
             )
         } finally {
             module.teardown()
@@ -69,8 +79,8 @@ class KSynInstrumentModuleTest {
     }
 
     @Test
-    fun testBowedStringJacksAndPresets() {
-        val module = KSynInstrumentModule("bowedString", BowedStringVoice.getVoiceDescription())
+    fun testSoloStringJacksAndPresets() {
+        val module = KSynInstrumentModule("soloString", BowedStringVoice.getVoiceDescription())
         try {
             val firstInput = module.inputs.first()
             assertIs<VoiceInputJack>(firstInput)
@@ -127,7 +137,7 @@ class KSynInstrumentModuleTest {
     @Test
     fun testPresetAndCustomJackValueSurviveSaveAndLoad() {
         val state = GraphState()
-        val module = KSynInstrumentModule("bowedString", BowedStringVoice.getVoiceDescription())
+        val module = KSynInstrumentModule("soloString", BowedStringVoice.getVoiceDescription())
         module.presetName = "Viola"
         val decayJack = module.inputs.first { it.name == "decay" }
         // Override Viola's default decay (3.2) to 5.5
@@ -155,20 +165,20 @@ class KSynInstrumentModuleTest {
     @Test
     fun testNoteOnProducesAudioOutput() = runBlocking {
         val rootGraph = GraphState()
-        val bowedString = KSynInstrumentModule("bowedString", BowedStringVoice.getVoiceDescription())
+        val soloString = KSynInstrumentModule("soloString", BowedStringVoice.getVoiceDescription())
         val lineOut = UnitGeneratorModule("lineOut", LineOut())
         try {
-            rootGraph.addModule(bowedString, Offset.Zero)
+            rootGraph.addModule(soloString, Offset.Zero)
             rootGraph.addModule(lineOut, Offset(200f, 0f))
 
-            val outJack = bowedString.outputs.first { it.name == "output" } as AudioOutputJack
+            val outJack = soloString.outputs.first { it.name == "output" } as AudioOutputJack
             val inJack = lineOut.inputs.first { it.name == "in0" } as AudioInputJack
             rootGraph.connect(outJack, inJack)
 
             engine.generateNextBuffer()
-            assertEquals(0.0f, bowedString.instrument.getOutputPort().get(0), 1e-4f)
+            assertEquals(0.0f, soloString.instrument.getOutputPort().get(0), 1e-4f)
 
-            bowedString.voiceInputJack.receive(
+            soloString.voiceInputJack.receive(
                 Message.VoiceMessage(
                     ScoreTime.Zero,
                     Message.VoiceOpcode.NOTE_ON,
@@ -181,32 +191,32 @@ class KSynInstrumentModuleTest {
             var maxSample = 0.0f
             repeat(20) {
                 engine.generateNextBuffer()
-                val sample = abs(bowedString.instrument.getOutputPort().get(0))
+                val sample = abs(soloString.instrument.getOutputPort().get(0))
                 if (sample > maxSample) maxSample = sample
             }
-            assertTrue(maxSample > 1e-3f, "bowedString should generate audio after NOTE_ON (maxSample=$maxSample)")
+            assertTrue(maxSample > 1e-3f, "soloString should generate audio after NOTE_ON (maxSample=$maxSample)")
         } finally {
             rootGraph.clearAllModules()
         }
     }
 
     @Test
-    fun testNoteOnAndNoteForwardArticulationToBowedString() = runBlocking {
+    fun testNoteOnAndNoteForwardArticulationToSoloString() = runBlocking {
         val rootGraph = GraphState()
-        val bowedString = KSynInstrumentModule("bowedString", BowedStringVoice.getVoiceDescription())
+        val soloString = KSynInstrumentModule("soloString", BowedStringVoice.getVoiceDescription())
         val lineOut = UnitGeneratorModule("lineOut", LineOut())
         try {
-            rootGraph.addModule(bowedString, Offset.Zero)
+            rootGraph.addModule(soloString, Offset.Zero)
             rootGraph.addModule(lineOut, Offset(200f, 0f))
 
-            val outJack = bowedString.outputs.first { it.name == "output" } as AudioOutputJack
+            val outJack = soloString.outputs.first { it.name == "output" } as AudioOutputJack
             val inJack = lineOut.inputs.first { it.name == "in0" } as AudioInputJack
             rootGraph.connect(outJack, inJack)
 
             engine.generateNextBuffer()
 
             // Verify PIZZICATO via NOTE_ON produces audio without error
-            bowedString.voiceInputJack.receive(
+            soloString.voiceInputJack.receive(
                 Message.VoiceMessage(
                     time = ScoreTime.Zero,
                     opcode = Message.VoiceOpcode.NOTE_ON,
@@ -220,12 +230,12 @@ class KSynInstrumentModuleTest {
             var maxPizzSample = 0.0f
             repeat(20) {
                 engine.generateNextBuffer()
-                val sample = abs(bowedString.instrument.getOutputPort().get(0))
+                val sample = abs(soloString.instrument.getOutputPort().get(0))
                 if (sample > maxPizzSample) maxPizzSample = sample
             }
-            assertTrue(maxPizzSample > 1e-3f, "bowedString should generate audio for PIZZICATO NOTE_ON (max=$maxPizzSample)")
+            assertTrue(maxPizzSample > 1e-3f, "soloString should generate audio for PIZZICATO NOTE_ON (max=$maxPizzSample)")
 
-            bowedString.voiceInputJack.receive(
+            soloString.voiceInputJack.receive(
                 Message.VoiceMessage(
                     time = ScoreTime.Zero,
                     opcode = Message.VoiceOpcode.NOTE_OFF,
@@ -236,7 +246,7 @@ class KSynInstrumentModuleTest {
             )
 
             // Verify MARCATO via NOTE opcode also forwards articulation
-            bowedString.voiceInputJack.receive(
+            soloString.voiceInputJack.receive(
                 Message.VoiceMessage(
                     time = ScoreTime.Zero,
                     opcode = Message.VoiceOpcode.NOTE,
@@ -250,10 +260,10 @@ class KSynInstrumentModuleTest {
             var maxMarcatoSample = 0.0f
             repeat(20) {
                 engine.generateNextBuffer()
-                val sample = abs(bowedString.instrument.getOutputPort().get(0))
+                val sample = abs(soloString.instrument.getOutputPort().get(0))
                 if (sample > maxMarcatoSample) maxMarcatoSample = sample
             }
-            assertTrue(maxMarcatoSample > 1e-3f, "bowedString should generate audio for MARCATO NOTE (max=$maxMarcatoSample)")
+            assertTrue(maxMarcatoSample > 1e-3f, "soloString should generate audio for MARCATO NOTE (max=$maxMarcatoSample)")
         } finally {
             rootGraph.clearAllModules()
         }
