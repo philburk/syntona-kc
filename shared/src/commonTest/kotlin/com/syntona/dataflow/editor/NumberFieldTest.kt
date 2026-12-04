@@ -2,6 +2,7 @@ package com.syntona.dataflow.editor
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class NumberFieldTest {
 
@@ -47,5 +48,15 @@ class NumberFieldTest {
         assertEquals("NaN", formatNumber(Double.NaN))
         assertEquals("Infinity", formatNumber(Double.POSITIVE_INFINITY))
         assertEquals("-Infinity", formatNumber(Double.NEGATIVE_INFINITY))
+    }
+
+    @Test
+    fun testParseFiniteNumberRejectsNonFinite() {
+        assertEquals(440.0, parseFiniteNumber("440"))
+        assertEquals(-3.5, parseFiniteNumber(" -3.5 "))
+        assertNull(parseFiniteNumber("NaN"))
+        assertNull(parseFiniteNumber("Infinity"))
+        assertNull(parseFiniteNumber("-Infinity"))
+        assertNull(parseFiniteNumber("abc"))
     }
 }

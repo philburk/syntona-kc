@@ -166,10 +166,10 @@ object GraphSerializer {
         merged["version"] = JsonValue.Str(SyntonaVersion.toString())
         merged["versionCode"] = JsonValue.Num(SyntonaVersion.code.toDouble())
         merged.putAll(parsedRoot.map)
-        rootWindowX?.let { merged["windowX"] = JsonValue.Num(it.toDouble()) }
-        rootWindowY?.let { merged["windowY"] = JsonValue.Num(it.toDouble()) }
-        rootWindowWidth?.let { merged["windowWidth"] = JsonValue.Num(it.toDouble()) }
-        rootWindowHeight?.let { merged["windowHeight"] = JsonValue.Num(it.toDouble()) }
+        rootWindowX?.takeIf { it.isFinite() }?.let { merged["windowX"] = JsonValue.Num(it.toDouble()) }
+        rootWindowY?.takeIf { it.isFinite() }?.let { merged["windowY"] = JsonValue.Num(it.toDouble()) }
+        rootWindowWidth?.takeIf { it.isFinite() }?.let { merged["windowWidth"] = JsonValue.Num(it.toDouble()) }
+        rootWindowHeight?.takeIf { it.isFinite() }?.let { merged["windowHeight"] = JsonValue.Num(it.toDouble()) }
         return JsonValue.Obj(merged).stringify(0)
     }
 
@@ -252,10 +252,10 @@ object GraphSerializer {
         if (patch.title.isNotBlank()) merged["title"] = JsonValue.Str(patch.title)
         if (patch.composer.isNotBlank()) merged["composer"] = JsonValue.Str(patch.composer)
         if (patch.date.isNotBlank()) merged["date"] = JsonValue.Str(patch.date)
-        patch.windowX?.let { merged["windowX"] = JsonValue.Num(it.toDouble()) }
-        patch.windowY?.let { merged["windowY"] = JsonValue.Num(it.toDouble()) }
-        patch.windowWidth?.let { merged["windowWidth"] = JsonValue.Num(it.toDouble()) }
-        patch.windowHeight?.let { merged["windowHeight"] = JsonValue.Num(it.toDouble()) }
+        patch.windowX?.takeIf { it.isFinite() }?.let { merged["windowX"] = JsonValue.Num(it.toDouble()) }
+        patch.windowY?.takeIf { it.isFinite() }?.let { merged["windowY"] = JsonValue.Num(it.toDouble()) }
+        patch.windowWidth?.takeIf { it.isFinite() }?.let { merged["windowWidth"] = JsonValue.Num(it.toDouble()) }
+        patch.windowHeight?.takeIf { it.isFinite() }?.let { merged["windowHeight"] = JsonValue.Num(it.toDouble()) }
         merged["patch"] = parsed
         return JsonValue.Obj(merged).stringify(0)
     }
@@ -281,10 +281,8 @@ object GraphSerializer {
         modules.forEachIndexed { i, module ->
             if (i > 0) append(",")
             val pos = graphState.modulePositions[module] ?: Offset.Zero
-            val xDp = pos.x
-            val yDp = pos.y
-            val xDpStr = if (xDp % 1f == 0f) xDp.toInt().toString() else (kotlin.math.round(xDp * 10f) / 10f).toString()
-            val yDpStr = if (yDp % 1f == 0f) yDp.toInt().toString() else (kotlin.math.round(yDp * 10f) / 10f).toString()
+            val xDpStr = formatDpCoordinate(pos.x)
+            val yDpStr = formatDpCoordinate(pos.y)
             val resolvedType = ModuleRegistry.getBundlePath(module.type) ?: module.type
             append("{\"id\":$i,\"type\":\"${resolvedType.jsonEscape}\",\"name\":\"${module.name.jsonEscape}\"")
             append(",\"x\":$xDpStr,\"y\":$yDpStr")
@@ -304,10 +302,10 @@ object GraphSerializer {
                 val holdsValue = module.hasValue || (module.patchJack != null && module.patchJack?.lastMessage is Message.FloatValue)
                 if (holdsValue) {
                     val v = module.patchJack?.getValue() ?: module.defaultValue
-                    fields.add("\"v\":$v")
+                    fields.add("\"v\":${formatJsonNumber(v)}")
                 }
-                fields.add("\"min\":$min")
-                fields.add("\"max\":$max")
+                fields.add("\"min\":${formatJsonNumber(min)}")
+                fields.add("\"max\":${formatJsonNumber(max)}")
                 fields.add("\"kickable\":$kickable")
                 if (integer) fields.add("\"integer\":true")
                 if (exponential) {
@@ -330,10 +328,10 @@ object GraphSerializer {
                 val holdsValue = module.hasValue || (module.patchJack != null && module.patchJack?.lastMessage is Message.FloatValue)
                 if (holdsValue) {
                     val v = module.patchJack?.getValue() ?: module.defaultValue
-                    fields.add("\"v\":$v")
+                    fields.add("\"v\":${formatJsonNumber(v)}")
                 }
-                fields.add("\"min\":$min")
-                fields.add("\"max\":$max")
+                fields.add("\"min\":${formatJsonNumber(min)}")
+                fields.add("\"max\":${formatJsonNumber(max)}")
                 fields.add("\"kickable\":$kickable")
                 fields.add("\"add\":$add")
                 if (integer) fields.add("\"integer\":true")
@@ -372,9 +370,9 @@ object GraphSerializer {
                         } else {
                             jack.getValue()
                         }
-                        if (holdsValue) fields.add("\"v\":$v")
-                        fields.add("\"min\":${jack.min}")
-                        fields.add("\"max\":${jack.max}")
+                        if (holdsValue) fields.add("\"v\":${formatJsonNumber(v)}")
+                        fields.add("\"min\":${formatJsonNumber(jack.min)}")
+                        fields.add("\"max\":${formatJsonNumber(jack.max)}")
                         fields.add("\"kickable\":${jack.isKickable}")
                         if (jack.isInteger) fields.add("\"integer\":true")
                         if (jack.isExponential) {
@@ -391,23 +389,23 @@ object GraphSerializer {
             }
             if (module is CommentModule) {
                 append(",\"text\":\"${module.text.jsonEscape}\"")
-                append(",\"w\":${module.width},\"h\":${module.height}")
+                append(",\"w\":${formatJsonNumber(module.width)},\"h\":${formatJsonNumber(module.height)}")
             }
             if (module is XyPadModule) {
-                append(",\"w\":${module.width},\"h\":${module.height}")
+                append(",\"w\":${formatJsonNumber(module.width)},\"h\":${formatJsonNumber(module.height)}")
             }
             if (module is EquationModule) {
                 append(",\"equation\":\"${module.equation.jsonEscape}\"")
-                append(",\"w\":${module.width},\"h\":${module.height}")
+                append(",\"w\":${formatJsonNumber(module.width)},\"h\":${formatJsonNumber(module.height)}")
             }
             if (module is ScaleModule) {
                 append(",\"scale\":\"${module.scaleString.jsonEscape}\"")
             }
             if (module is KeyboardModule) {
-                append(",\"w\":${module.width},\"h\":${module.height}")
+                append(",\"w\":${formatJsonNumber(module.width)},\"h\":${formatJsonNumber(module.height)}")
             }
             if (module is ScopeModule) {
-                append(",\"w\":${module.width},\"h\":${module.height}")
+                append(",\"w\":${formatJsonNumber(module.width)},\"h\":${formatJsonNumber(module.height)}")
             }
             if (module is LinkModule) {
                 append(",\"filePath\":\"${relativizePath(module.filePath, effectiveBasePath).jsonEscape}\"")
@@ -444,17 +442,17 @@ object GraphSerializer {
                 }
             }
             if (module is TimelineModule) {
-                append(",\"width\":${module.width}")
-                append(",\"maxTime\":${module.maxTime}")
-                append(",\"loopStart\":${module.loopStart}")
-                append(",\"loopEnd\":${module.loopEnd}")
+                append(",\"width\":${formatJsonNumber(module.width)}")
+                append(",\"maxTime\":${formatJsonNumber(module.maxTime)}")
+                append(",\"loopStart\":${formatJsonNumber(module.loopStart)}")
+                append(",\"loopEnd\":${formatJsonNumber(module.loopEnd)}")
                 append(",\"loopMode\":${module.loopMode}")
-                append(",\"zoom\":${module.zoom}")
-                append(",\"seekTime\":${module.seekTime}")
+                append(",\"zoom\":${formatJsonNumber(module.zoom)}")
+                append(",\"seekTime\":${formatJsonNumber(module.seekTime)}")
                 append(",\"triggers\":[")
                 module.triggers.forEachIndexed { i, trig ->
                     if (i > 0) append(",")
-                    append("{\"id\":${trig.id},\"time\":${trig.time},\"jack\":\"${trig.outputJack.name.jsonEscape}\"}")
+                    append("{\"id\":${trig.id},\"time\":${formatJsonNumber(trig.time)},\"jack\":\"${trig.outputJack.name.jsonEscape}\"}")
                 }
                 append("]")
                 append(",\"tracks\":[")
@@ -488,14 +486,14 @@ object GraphSerializer {
                     append(",\"sections\":[")
                     track.sections.forEachIndexed { si, sec ->
                         if (si > 0) append(",")
-                        append("{\"id\":${sec.id},\"start\":${sec.start},\"duration\":${sec.duration},\"repeats\":${sec.repeats},\"name\":\"${sec.name.jsonEscape}\"")
+                        append("{\"id\":${sec.id},\"start\":${formatJsonNumber(sec.start)},\"duration\":${formatJsonNumber(sec.duration)},\"repeats\":${sec.repeats},\"name\":\"${sec.name.jsonEscape}\"")
                         val msgData = sec.data as? MessageSectionData
                         if (msgData != null) {
-                            append(",\"min\":${msgData.min},\"max\":${msgData.max}")
+                            append(",\"min\":${formatJsonNumber(msgData.min)},\"max\":${formatJsonNumber(msgData.max)}")
                             append(",\"events\":[")
                             msgData.events.forEachIndexed { ei, ev ->
                                 if (ei > 0) append(",")
-                                append("{\"time\":${ev.time},\"value\":${ev.value}}")
+                                append("{\"time\":${formatJsonNumber(ev.time)},\"value\":${formatJsonNumber(ev.value)}}")
                             }
                             append("]")
                         }
@@ -504,14 +502,14 @@ object GraphSerializer {
                             append(",\"notes\":[")
                             midiData.pianoRoll.notes.forEachIndexed { ni, n ->
                                 if (ni > 0) append(",")
-                                append("[${n.id},${n.startTicks},${n.durationTicks},${n.parentId},${n.ratio.n},${n.ratio.d},${n.rootPitch},${n.amplitude}]")
+                                append("[${n.id},${n.startTicks},${n.durationTicks},${n.parentId},${n.ratio.n},${n.ratio.d},${formatJsonNumber(n.rootPitch)},${formatJsonNumber(n.amplitude)}]")
                             }
                             append("]")
                             if (midiData.voiceEvents.isNotEmpty()) {
                                 append(",\"voiceEvents\":[")
                                 midiData.voiceEvents.forEachIndexed { vi, ve ->
                                     if (vi > 0) append(",")
-                                    append("[${ve.time},\"${ve.opcode.name}\",${ve.tag},${ve.value},${ve.extra}]")
+                                    append("[${formatJsonNumber(ve.time)},\"${ve.opcode.name}\",${ve.tag},${formatJsonNumber(ve.value)},${formatJsonNumber(ve.extra)}]")
                                 }
                                 append("]")
                             }
@@ -562,14 +560,14 @@ object GraphSerializer {
             if (module is PianoRollModule) {
                 append(",\"noteMode\":\"${module.noteOutputMode.name}\"")
                 append(",\"playStart\":${module.playStartTicks}")
-                module.windowX?.let { append(",\"windowX\":$it") }
-                module.windowY?.let { append(",\"windowY\":$it") }
-                module.windowWidth?.let { append(",\"windowWidth\":$it") }
-                module.windowHeight?.let { append(",\"windowHeight\":$it") }
+                module.windowX?.takeIf { it.isFinite() }?.let { append(",\"windowX\":${formatJsonNumber(it)}") }
+                module.windowY?.takeIf { it.isFinite() }?.let { append(",\"windowY\":${formatJsonNumber(it)}") }
+                module.windowWidth?.takeIf { it.isFinite() }?.let { append(",\"windowWidth\":${formatJsonNumber(it)}") }
+                module.windowHeight?.takeIf { it.isFinite() }?.let { append(",\"windowHeight\":${formatJsonNumber(it)}") }
                 append(",\"notes\":[")
                 module.notes.forEachIndexed { j, n ->
                     if (j > 0) append(",")
-                    append("[${n.id},${n.startTicks},${n.durationTicks},${n.parentId},${n.ratio.n},${n.ratio.d},${n.rootPitch},${n.amplitude}]")
+                    append("[${n.id},${n.startTicks},${n.durationTicks},${n.parentId},${n.ratio.n},${n.ratio.d},${formatJsonNumber(n.rootPitch)},${formatJsonNumber(n.amplitude)}]")
                 }
                 append("]")
             }
@@ -580,7 +578,7 @@ object GraphSerializer {
                 append(",\"timeDen\":${module.scoreData.timeSignature.denominator}")
                 val openingTempo = module.scoreData.tempo
                 if (openingTempo != ScoreTempoMarking.DEFAULT) {
-                    append(",\"tempoBpm\":${openingTempo.bpm}")
+                    append(",\"tempoBpm\":${formatJsonNumber(openingTempo.bpm)}")
                     if (openingTempo.beatUnit != NoteDuration.QUARTER) {
                         append(",\"tempoBeatUnit\":\"${openingTempo.beatUnit.name}\"")
                     }
@@ -607,7 +605,7 @@ object GraphSerializer {
                     append(",\"recordMode\":\"${module.recordMode.name}\"")
                 }
                 if (module.recordLatencyMs != 0.0) {
-                    append(",\"recordLatencyMs\":${module.recordLatencyMs}")
+                    append(",\"recordLatencyMs\":${formatJsonNumber(module.recordLatencyMs)}")
                 }
                 if (module.recordQuantizeGrid != ScoreQuantizeGrid.SIXTEENTH) {
                     append(",\"recordQuantizeGrid\":\"${module.recordQuantizeGrid.name}\"")
@@ -615,10 +613,10 @@ object GraphSerializer {
                 if (!module.recordDetectTriplets) {
                     append(",\"recordDetectTriplets\":false")
                 }
-                module.windowX?.let { append(",\"windowX\":$it") }
-                module.windowY?.let { append(",\"windowY\":$it") }
-                module.windowWidth?.let { append(",\"windowWidth\":$it") }
-                module.windowHeight?.let { append(",\"windowHeight\":$it") }
+                module.windowX?.takeIf { it.isFinite() }?.let { append(",\"windowX\":${formatJsonNumber(it)}") }
+                module.windowY?.takeIf { it.isFinite() }?.let { append(",\"windowY\":${formatJsonNumber(it)}") }
+                module.windowWidth?.takeIf { it.isFinite() }?.let { append(",\"windowWidth\":${formatJsonNumber(it)}") }
+                module.windowHeight?.takeIf { it.isFinite() }?.let { append(",\"windowHeight\":${formatJsonNumber(it)}") }
                 append(",\"measures\":")
                 appendScoreMeasuresJson(module.scoreData.measures)
                 val instruments = module.scoreData.instruments
@@ -673,7 +671,7 @@ object GraphSerializer {
                 val env = module.envelope
                 val data = DoubleArray(env.numFrames * 2)
                 env.read(data)
-                val dataJson = data.joinToString(prefix = "[", postfix = "]") { it.toString() }
+                val dataJson = data.joinToString(prefix = "[", postfix = "]") { formatJsonNumber(it) }
                 append(",\"envData\":$dataJson")
                 append(",\"sustainBegin\":${env.sustainBegin}")
                 append(",\"sustainEnd\":${env.sustainEnd}")
@@ -708,10 +706,10 @@ object GraphSerializer {
             }
             // Recursively embed patch contents so jacks are restored on paste/load
             if (module is PatchModule) {
-                module.windowX?.let { append(",\"windowX\":$it") }
-                module.windowY?.let { append(",\"windowY\":$it") }
-                module.windowWidth?.let { append(",\"windowWidth\":$it") }
-                module.windowHeight?.let { append(",\"windowHeight\":$it") }
+                module.windowX?.takeIf { it.isFinite() }?.let { append(",\"windowX\":${formatJsonNumber(it)}") }
+                module.windowY?.takeIf { it.isFinite() }?.let { append(",\"windowY\":${formatJsonNumber(it)}") }
+                module.windowWidth?.takeIf { it.isFinite() }?.let { append(",\"windowWidth\":${formatJsonNumber(it)}") }
+                module.windowHeight?.takeIf { it.isFinite() }?.let { append(",\"windowHeight\":${formatJsonNumber(it)}") }
                 append(",\"windowOpen\":${module.isWindowOpen}")
                 val rPath = module.resourcePath
                 val fPath = module.filePath
@@ -757,7 +755,7 @@ object GraphSerializer {
             }
             measure.tempo?.let { t ->
                 val dottedFlag = if (t.isDotted) 1 else 0
-                append(",\"tempo\":[${t.bpm},\"${t.beatUnit.name}\",$dottedFlag]")
+                append(",\"tempo\":[${formatJsonNumber(t.bpm)},\"${t.beatUnit.name}\",$dottedFlag]")
             }
             if (measure.clefChanges.isNotEmpty()) {
                 append(",\"clefs\":[")
@@ -823,7 +821,7 @@ object GraphSerializer {
                         val dotted = if (item.isDotted) 1 else 0
                         val staccato = if (item.isStaccato) 1 else 0
                         val tiedSuffix = if (item.isTiedToNext) ",1" else ""
-                        append("[\"N\",\"${item.pitch.letter.name}\",${item.pitch.alter},${item.pitch.octave},\"${item.duration.name}\",$dotted,${item.amplitude},$staccato$tiedSuffix]")
+                        append("[\"N\",\"${item.pitch.letter.name}\",${item.pitch.alter},${item.pitch.octave},\"${item.duration.name}\",$dotted,${formatJsonNumber(item.amplitude)},$staccato$tiedSuffix]")
                     }
                     is ScoreItem.Chord -> {
                         val dotted = if (item.isDotted) 1 else 0
@@ -838,7 +836,7 @@ object GraphSerializer {
                             if (pIdx > 0) append(",")
                             append("[\"${p.letter.name}\",${p.alter},${p.octave}]")
                         }
-                        append("],\"${item.duration.name}\",$dotted,${item.amplitude},$staccato$tiedSuffix]")
+                        append("],\"${item.duration.name}\",$dotted,${formatJsonNumber(item.amplitude)},$staccato$tiedSuffix]")
                     }
                     is ScoreItem.Rest -> {
                         val dotted = if (item.isDotted) 1 else 0
@@ -2177,12 +2175,53 @@ object GraphSerializer {
     }
 }
 
+private const val MAX_EXACT_JSON_INT = 9_007_199_254_740_992.0
+private const val MAX_EXACT_FLOAT_INT = 16_777_216f
+
+internal fun formatJsonNumber(value: Double): String {
+    if (!value.isFinite() || value == 0.0) return "0"
+    return if (value % 1.0 == 0.0 && value >= -MAX_EXACT_JSON_INT && value <= MAX_EXACT_JSON_INT) {
+        value.toLong().toString()
+    } else {
+        value.toString()
+    }
+}
+
+internal fun formatJsonNumber(value: Float): String {
+    if (!value.isFinite() || value == 0f) return "0"
+    return if (value % 1f == 0f && value >= -MAX_EXACT_FLOAT_INT && value <= MAX_EXACT_FLOAT_INT) {
+        value.toLong().toString()
+    } else {
+        value.toString()
+    }
+}
+
+private fun formatDpCoordinate(dp: Float): String {
+    if (!dp.isFinite()) return "0"
+    if (kotlin.math.abs(dp) >= MAX_EXACT_FLOAT_INT) return formatJsonNumber(dp)
+    return if (dp % 1f == 0f) dp.toInt().toString() else formatJsonNumber(kotlin.math.round(dp * 10f) / 10f)
+}
+
 internal val String.jsonEscape: String
-    get() = replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
+    get() = buildString(length) {
+        for (ch in this@jsonEscape) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) {
+                    append("\\u")
+                    append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+    }
 
 sealed class JsonValue {
     abstract fun stringify(indentLevel: Int): String
@@ -2194,13 +2233,7 @@ sealed class JsonValue {
         override fun stringify(indentLevel: Int): String = value.toString()
     }
     data class Num(val value: Double) : JsonValue() {
-        override fun stringify(indentLevel: Int): String {
-            return if (value % 1.0 == 0.0) {
-                value.toLong().toString()
-            } else {
-                value.toString()
-            }
-        }
+        override fun stringify(indentLevel: Int): String = formatJsonNumber(value)
     }
     data class Str(val value: String) : JsonValue() {
         override fun stringify(indentLevel: Int): String = "\"${value.jsonEscape}\""
@@ -2308,13 +2341,28 @@ class JsonParser(private val input: String) {
         while (pos < input.length && input[pos] != '"') {
             if (input[pos] == '\\') {
                 pos++
-                when (input.getOrNull(pos)) {
+                val esc = input.getOrNull(pos)
+                    ?: throw IllegalArgumentException("Unterminated escape in string at pos $pos")
+                when (esc) {
                     '"' -> sb.append('"')
                     '\\' -> sb.append('\\')
+                    '/' -> sb.append('/')
+                    'b' -> sb.append('\b')
+                    'f' -> sb.append('\u000C')
                     'n' -> sb.append('\n')
                     'r' -> sb.append('\r')
                     't' -> sb.append('\t')
-                    else -> input.getOrNull(pos)?.let { sb.append(it) }
+                    'u' -> {
+                        if (pos + 4 >= input.length) {
+                            throw IllegalArgumentException("Invalid \\u escape at pos $pos")
+                        }
+                        val hex = input.substring(pos + 1, pos + 5)
+                        val code = hex.toIntOrNull(16)
+                            ?: throw IllegalArgumentException("Invalid \\u escape '\\u$hex' at pos $pos")
+                        sb.append(code.toChar())
+                        pos += 4
+                    }
+                    else -> sb.append(esc)
                 }
             } else {
                 sb.append(input[pos])
@@ -2326,15 +2374,25 @@ class JsonParser(private val input: String) {
     }
 
     private fun parseBool(): JsonValue.Bool {
-        return if (input.startsWith("true", pos)) {
-            pos += 4; JsonValue.Bool(true)
-        } else {
-            pos += 5; JsonValue.Bool(false)
+        return when {
+            input.startsWith("true", pos) -> {
+                pos += 4
+                JsonValue.Bool(true)
+            }
+            input.startsWith("false", pos) -> {
+                pos += 5
+                JsonValue.Bool(false)
+            }
+            else -> throw IllegalArgumentException("Expected boolean at pos $pos")
         }
     }
 
     private fun parseNull(): JsonValue.Null {
-        pos += 4; return JsonValue.Null
+        if (!input.startsWith("null", pos)) {
+            throw IllegalArgumentException("Expected 'null' at pos $pos")
+        }
+        pos += 4
+        return JsonValue.Null
     }
 
     private fun parseNumber(): JsonValue.Num {

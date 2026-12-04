@@ -43,7 +43,7 @@ fun NumberField(
     }
 
     fun commit() {
-        text.toDoubleOrNull()?.let { parsed ->
+        parseFiniteNumber(text)?.let { parsed ->
             onCommit(parsed)
             isDirty = false
             text = formatNumber(parsed)
@@ -73,6 +73,9 @@ fun NumberField(
             .onKeyEvent { true }
     )
 }
+
+internal fun parseFiniteNumber(text: String): Double? =
+    text.toDoubleOrNull()?.takeIf { it.isFinite() }
 
 fun formatNumber(value: Double): String {
     if (!value.isFinite()) return value.toString()
