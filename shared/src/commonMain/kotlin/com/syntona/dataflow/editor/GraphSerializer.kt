@@ -13,13 +13,17 @@ import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.model.isDefaultExponentialName
 import com.syntona.dataflow.modules.CommentModule
+import com.syntona.dataflow.modules.CommandModule
 import com.syntona.dataflow.modules.KeyboardModule
 import com.syntona.dataflow.modules.ScopeModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PolyPatchModule
 import com.syntona.dataflow.modules.InputModule
+import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
 import com.syntona.dataflow.modules.AudioInputModule
+import com.syntona.dataflow.modules.AudioOutputModule
+import com.syntona.dataflow.modules.AudioOutput2Module
 import com.syntona.dataflow.modules.LinkModule
 import com.syntona.dataflow.modules.KeyMatchModule
 import com.syntona.dataflow.modules.KeyNotesModule
@@ -1239,7 +1243,18 @@ object GraphSerializer {
                 }
             }
             (obj?.map?.get("name") as? JsonValue.Str)?.value?.let { rawName ->
-                module.name = ModuleRegistry.resolveLegacyModuleName(rawName)
+                val rawShortType = rawTypeName?.substringAfterLast('.')
+                val isPatchPortModule = module is InputModule ||
+                    module is AudioInputModule ||
+                    module is OutputModule ||
+                    module is AudioOutputModule ||
+                    module is AudioOutput2Module ||
+                    module is CommandModule
+                module.name = if (!isPatchPortModule && rawName == rawShortType) {
+                    ModuleRegistry.resolveLegacyModuleName(rawName)
+                } else {
+                    rawName
+                }
             }
             if (module is CommentModule) {
                 (obj?.map?.get("text") as? JsonValue.Str)?.value?.let { module.text = it }
@@ -1629,127 +1644,8 @@ object GraphSerializer {
 
             // x/y are stored as dp; store directly in GraphState
             graphState.addModule(module, Offset(x + offset.x, y + offset.y))
-            jacks?.map?.forEach { (jackName, jackValue) ->
-                if (module is InputModule) {
-                    when (jackValue) {
-                        is JsonValue.Num -> {
-                            module.defaultValue = jackValue.value
-                            module.hasValue = true
-                            module.patchJack?.setValue(jackValue.value)
-                        }
-                        is JsonValue.Obj -> {
-                            (jackValue.map["min"] as? JsonValue.Num)?.value?.let {
-                                module.defaultMin = it
-                                module.patchJack?.min = it
-                            }
-                            (jackValue.map["max"] as? JsonValue.Num)?.value?.let {
-                                module.defaultMax = it
-                                module.patchJack?.max = it
-                            }
-                            (jackValue.map["v"] as? JsonValue.Num)?.value?.let {
-                                module.defaultValue = it
-                                module.hasValue = true
-                                module.patchJack?.setValue(it)
-                            }
-                            (jackValue.map["kickable"] as? JsonValue.Bool)?.value?.let {
-                                module.defaultIsKickable = it
-                                module.patchJack?.isKickable = it
-                            }
-                            (jackValue.map["integer"] as? JsonValue.Bool)?.value?.let {
-                                module.defaultIsInteger = it
-                                module.patchJack?.isInteger = it
-                            }
-                            (jackValue.map["exponential"] as? JsonValue.Bool)?.value?.let {
-                                module.defaultIsExponential = it
-                                module.patchJack?.isExponential = it
-                            }
-                        }
-                        else -> {}
-                    }
-                    return@forEach
-                }
-                if (module is AudioInputModule) {
-                    when (jackValue) {
-                        is JsonValue.Num -> {
-                            module.defaultValue = jackValue.value
-                            module.hasValue = true
-                            module.patchJack?.setValue(jackValue.value)
-                        }
-                        is JsonValue.Obj -> {
-                            (jackValue.map["min"] as? JsonValue.Num)?.value?.let {
-                                module.defaultMin = it
-                                module.patchJack?.min = it
-                            }
-                            (jackValue.map["max"] as? JsonValue.Num)?.value?.let {
-                                module.defaultMax = it
-                                module.patchJack?.max = it
-                            }
-                            (jackValue.map["v"] as? JsonValue.Num)?.value?.let {
-                                module.defaultValue = it
-                                module.hasValue = true
-                                module.patchJack?.setValue(it)
-                            }
-                            (jackValue.map["kickable"] as? JsonValue.Bool)?.value?.let {
-                                module.defaultIsKickable = it
-                                module.patchJack?.isKickable = it
-                            }
-                            (jackValue.map["add"] as? JsonValue.Bool)?.value?.let {
-                                module.defaultAdd = it
-                                module.patchJack?.isValueAdded = it
-                            }
-                            (jackValue.map["integer"] as? JsonValue.Bool)?.value?.let {
-                                module.defaultIsInteger = it
-                                module.patchJack?.isInteger = it
-                            }
-                            (jackValue.map["exponential"] as? JsonValue.Bool)?.value?.let {
-                                module.defaultIsExponential = it
-                                module.patchJack?.isExponential = it
-                            }
-                        }
-                        else -> {}
-                    }
-                    return@forEach
-                }
-                val inputJack = resolveLegacyInputJack(module, jackName) ?: return@forEach
-                if (module is RecorderModule && (jackName == "latencyMs" || jackName == "latency")) {
-                    val measuredFrames = AudioSettings.measuredLatencyForActiveDevices()
-                    if (measuredFrames >= 0) {
-                        // Measured latency is available for current devices; keep measured latency instead of file value
-                        return@forEach
-                    }
-                }
-                if (module is StepValueModule && jackName.startsWith("in") && jackName.substring(2).toIntOrNull() != null) {
-                    val hasStepValues = obj.map.containsKey("stepValues")
-                    if (hasStepValues) {
-                        // stepValues is authoritative; do not run inputJack.setValue on step inputs
-                        return@forEach
-                    }
-                    val idx = jackName.substring(2).toIntOrNull()
-                    if (idx != null && idx in 0 until module.numOutputs) {
-                        when (jackValue) {
-                            is JsonValue.Num -> module.values[idx] = jackValue.value.toString()
-                            is JsonValue.Obj -> {
-                                (jackValue.map["v"] as? JsonValue.Num)?.value?.let { module.values[idx] = it.toString() }
-                            }
-                            else -> {}
-                        }
-                    }
-                }
-                when (jackValue) {
-                    is JsonValue.Num -> inputJack.setValue(jackValue.value)
-                    is JsonValue.Obj -> {
-                        (jackValue.map["min"] as? JsonValue.Num)?.value?.let { inputJack.min = it }
-                        (jackValue.map["max"] as? JsonValue.Num)?.value?.let { inputJack.max = it }
-                        (jackValue.map["v"] as? JsonValue.Num)?.value?.let { inputJack.setValue(it) }
-                        (jackValue.map["kickable"] as? JsonValue.Bool)?.value?.let { inputJack.isKickable = it }
-                        (jackValue.map["integer"] as? JsonValue.Bool)?.value?.let { inputJack.isInteger = it }
-                        (jackValue.map["exponential"] as? JsonValue.Bool)?.value?.let { inputJack.isExponential = it }
-                        if (inputJack is AudioInputJack) {
-                            (jackValue.map["add"] as? JsonValue.Bool)?.value?.let { inputJack.isValueAdded = it }
-                        }
-                    }
-                    else -> {}
-                }
+            if (module !is PatchModule) {
+                applyModuleJacks(module, obj, jacks)
             }
             // Restore patch internals before parent connections so jacks (in1, out1, …) exist
             if (module is PatchModule) {
@@ -1816,7 +1712,6 @@ object GraphSerializer {
                             }
                         }
                     }
-                    module.isModified = false
                 } else if (resolvedFilePath != null) {
                     module.filePath = resolvedFilePath
                     module.resourcePath = null
@@ -1871,7 +1766,6 @@ object GraphSerializer {
                             module.detachFile()
                         }
                     }
-                    module.isModified = false
                 } else {
                     val patchObj = obj?.map?.get("patch") as? JsonValue.Obj
                     if (patchObj != null) {
@@ -1889,8 +1783,9 @@ object GraphSerializer {
                             module.graphState.isDeserializing = false
                         }
                     }
-                    module.isModified = false
                 }
+                applyModuleJacks(module, obj, jacks)
+                module.isModified = false
             }
             if (module is PianoRollModule) {
                 (obj?.map?.get("bpm") as? JsonValue.Num)?.value?.let { legacyBpm ->
@@ -2171,6 +2066,131 @@ object GraphSerializer {
         return succeeded
         } finally {
             graphState.isDeserializing = false
+        }
+    }
+
+    private fun applyModuleJacks(module: Module, obj: JsonValue.Obj?, jacks: JsonValue.Obj?) {
+        jacks?.map?.forEach { (jackName, jackValue) ->
+            if (module is InputModule) {
+                when (jackValue) {
+                    is JsonValue.Num -> {
+                        module.defaultValue = jackValue.value
+                        module.hasValue = true
+                        module.patchJack?.setValue(jackValue.value)
+                    }
+                    is JsonValue.Obj -> {
+                        (jackValue.map["min"] as? JsonValue.Num)?.value?.let {
+                            module.defaultMin = it
+                            module.patchJack?.min = it
+                        }
+                        (jackValue.map["max"] as? JsonValue.Num)?.value?.let {
+                            module.defaultMax = it
+                            module.patchJack?.max = it
+                        }
+                        (jackValue.map["v"] as? JsonValue.Num)?.value?.let {
+                            module.defaultValue = it
+                            module.hasValue = true
+                            module.patchJack?.setValue(it)
+                        }
+                        (jackValue.map["kickable"] as? JsonValue.Bool)?.value?.let {
+                            module.defaultIsKickable = it
+                            module.patchJack?.isKickable = it
+                        }
+                        (jackValue.map["integer"] as? JsonValue.Bool)?.value?.let {
+                            module.defaultIsInteger = it
+                            module.patchJack?.isInteger = it
+                        }
+                        (jackValue.map["exponential"] as? JsonValue.Bool)?.value?.let {
+                            module.defaultIsExponential = it
+                            module.patchJack?.isExponential = it
+                        }
+                    }
+                    else -> {}
+                }
+                return@forEach
+            }
+            if (module is AudioInputModule) {
+                when (jackValue) {
+                    is JsonValue.Num -> {
+                        module.defaultValue = jackValue.value
+                        module.hasValue = true
+                        module.patchJack?.setValue(jackValue.value)
+                    }
+                    is JsonValue.Obj -> {
+                        (jackValue.map["min"] as? JsonValue.Num)?.value?.let {
+                            module.defaultMin = it
+                            module.patchJack?.min = it
+                        }
+                        (jackValue.map["max"] as? JsonValue.Num)?.value?.let {
+                            module.defaultMax = it
+                            module.patchJack?.max = it
+                        }
+                        (jackValue.map["v"] as? JsonValue.Num)?.value?.let {
+                            module.defaultValue = it
+                            module.hasValue = true
+                            module.patchJack?.setValue(it)
+                        }
+                        (jackValue.map["kickable"] as? JsonValue.Bool)?.value?.let {
+                            module.defaultIsKickable = it
+                            module.patchJack?.isKickable = it
+                        }
+                        (jackValue.map["add"] as? JsonValue.Bool)?.value?.let {
+                            module.defaultAdd = it
+                            module.patchJack?.isValueAdded = it
+                        }
+                        (jackValue.map["integer"] as? JsonValue.Bool)?.value?.let {
+                            module.defaultIsInteger = it
+                            module.patchJack?.isInteger = it
+                        }
+                        (jackValue.map["exponential"] as? JsonValue.Bool)?.value?.let {
+                            module.defaultIsExponential = it
+                            module.patchJack?.isExponential = it
+                        }
+                    }
+                    else -> {}
+                }
+                return@forEach
+            }
+            val inputJack = resolveLegacyInputJack(module, jackName) ?: return@forEach
+            if (module is RecorderModule && (jackName == "latencyMs" || jackName == "latency")) {
+                val measuredFrames = AudioSettings.measuredLatencyForActiveDevices()
+                if (measuredFrames >= 0) {
+                    // Measured latency is available for current devices; keep measured latency instead of file value
+                    return@forEach
+                }
+            }
+            if (module is StepValueModule && jackName.startsWith("in") && jackName.substring(2).toIntOrNull() != null) {
+                val hasStepValues = obj?.map?.containsKey("stepValues") == true
+                if (hasStepValues) {
+                    // stepValues is authoritative; do not run inputJack.setValue on step inputs
+                    return@forEach
+                }
+                val idx = jackName.substring(2).toIntOrNull()
+                if (idx != null && idx in 0 until module.numOutputs) {
+                    when (jackValue) {
+                        is JsonValue.Num -> module.values[idx] = jackValue.value.toString()
+                        is JsonValue.Obj -> {
+                            (jackValue.map["v"] as? JsonValue.Num)?.value?.let { module.values[idx] = it.toString() }
+                        }
+                        else -> {}
+                    }
+                }
+            }
+            when (jackValue) {
+                is JsonValue.Num -> inputJack.setValue(jackValue.value)
+                is JsonValue.Obj -> {
+                    (jackValue.map["min"] as? JsonValue.Num)?.value?.let { inputJack.min = it }
+                    (jackValue.map["max"] as? JsonValue.Num)?.value?.let { inputJack.max = it }
+                    (jackValue.map["v"] as? JsonValue.Num)?.value?.let { inputJack.setValue(it) }
+                    (jackValue.map["kickable"] as? JsonValue.Bool)?.value?.let { inputJack.isKickable = it }
+                    (jackValue.map["integer"] as? JsonValue.Bool)?.value?.let { inputJack.isInteger = it }
+                    (jackValue.map["exponential"] as? JsonValue.Bool)?.value?.let { inputJack.isExponential = it }
+                    if (inputJack is AudioInputJack) {
+                        (jackValue.map["add"] as? JsonValue.Bool)?.value?.let { inputJack.isValueAdded = it }
+                    }
+                }
+                else -> {}
+            }
         }
     }
 }

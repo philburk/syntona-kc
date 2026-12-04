@@ -297,5 +297,157 @@ class JackRoundTripTest {
         val backFreqJack = backFilter.inputs.first { it.name == "frequency" } as com.syntona.dataflow.model.AudioInputJack
         assertEquals(true, backFreqJack.isValueAdded)
     }
+
+    @Test
+    fun patchModuleOuterJackOverridesSurviveLoad() {
+        val json = """
+            {
+              "version": "${com.syntona.SyntonaVersion}",
+              "modules": [
+                {
+                  "id": 0,
+                  "type": "core.patch",
+                  "name": "subPatch",
+                  "x": 100,
+                  "y": 100,
+                  "jacks": {
+                    "cutoff": {
+                      "v": 880,
+                      "min": 20,
+                      "max": 20000,
+                      "kickable": true,
+                      "integer": true,
+                      "exponential": true
+                    },
+                    "audioMod": {
+                      "v": 0.42,
+                      "min": 0.05,
+                      "max": 0.95,
+                      "kickable": true,
+                      "add": true,
+                      "integer": true,
+                      "exponential": true
+                    }
+                  },
+                  "patch": {
+                    "modules": [
+                      {
+                        "id": 0,
+                        "type": "core.input",
+                        "name": "cutoff",
+                        "x": 20,
+                        "y": 20,
+                        "jacks": {
+                          "cutoff": { "v": 100, "min": 0, "max": 500, "kickable": false }
+                        }
+                      },
+                      {
+                        "id": 1,
+                        "type": "core.input~",
+                        "name": "audioMod",
+                        "x": 20,
+                        "y": 80,
+                        "jacks": {
+                          "audioMod": { "v": 0.1, "min": 0.0, "max": 1.0, "kickable": false, "add": false }
+                        }
+                      }
+                    ],
+                    "connections": []
+                  }
+                }
+              ],
+              "connections": []
+            }
+        """.trimIndent()
+
+        val state = GraphState()
+        GraphSerializer.deserialize(state, json)
+        val loadedPatch = state.modules.filterIsInstance<com.syntona.dataflow.modules.PatchModule>().single()
+
+        val cutoffJack = loadedPatch.inputs.first { it.name == "cutoff" }
+        assertEquals(880.0, cutoffJack.getValue())
+        assertEquals(20.0, cutoffJack.min)
+        assertEquals(20000.0, cutoffJack.max)
+        assertEquals(true, cutoffJack.isKickable)
+        assertEquals(true, cutoffJack.isInteger)
+        assertEquals(true, cutoffJack.isExponential)
+
+        val audioModJack = loadedPatch.inputs.first { it.name == "audioMod" } as com.syntona.dataflow.model.AudioInputJack
+        assertEquals(0.42, audioModJack.getValue(), 1e-4)
+        assertEquals(0.05, audioModJack.min, 1e-4)
+        assertEquals(0.95, audioModJack.max, 1e-4)
+        assertEquals(true, audioModJack.isKickable)
+        assertEquals(true, audioModJack.isValueAdded)
+        assertEquals(true, audioModJack.isInteger)
+        assertEquals(true, audioModJack.isExponential)
+    }
+
+    @Test
+    fun polyPatchCustomInputJackOverridesSurviveLoad() {
+        val json = """
+            {
+              "version": "${com.syntona.SyntonaVersion}",
+              "modules": [
+                {
+                  "id": 0,
+                  "type": "core.polyPatch",
+                  "name": "poly1",
+                  "x": 100,
+                  "y": 100,
+                  "maxVoices": 2,
+                  "jacks": {
+                    "detune": { "v": 7.5, "min": -12, "max": 12, "kickable": true },
+                    "fm": { "v": 0.35, "min": 0.0, "max": 2.0, "add": true }
+                  },
+                  "patch": {
+                    "modules": [
+                      {
+                        "id": 0,
+                        "type": "core.input",
+                        "name": "detune",
+                        "x": 20,
+                        "y": 20,
+                        "jacks": { "detune": { "v": 0.0, "min": 0.0, "max": 1.0, "kickable": false } }
+                      },
+                      {
+                        "id": 1,
+                        "type": "core.input~",
+                        "name": "fm",
+                        "x": 20,
+                        "y": 80,
+                        "jacks": { "fm": { "v": 0.0, "min": 0.0, "max": 1.0, "add": false } }
+                      },
+                      {
+                        "id": 2,
+                        "type": "core.output~",
+                        "name": "output",
+                        "x": 400,
+                        "y": 200
+                      }
+                    ],
+                    "connections": []
+                  }
+                }
+              ],
+              "connections": []
+            }
+        """.trimIndent()
+
+        val state = GraphState()
+        GraphSerializer.deserialize(state, json)
+        val poly = state.modules.filterIsInstance<com.syntona.dataflow.modules.PolyPatchModule>().single()
+
+        val detuneJack = poly.inputs.first { it.name == "detune" }
+        assertEquals(7.5, detuneJack.getValue())
+        assertEquals(-12.0, detuneJack.min)
+        assertEquals(12.0, detuneJack.max)
+        assertEquals(true, detuneJack.isKickable)
+
+        val fmJack = poly.inputs.first { it.name == "fm" } as com.syntona.dataflow.model.AudioInputJack
+        assertEquals(0.35, fmJack.getValue(), 1e-4)
+        assertEquals(0.0, fmJack.min, 1e-4)
+        assertEquals(2.0, fmJack.max, 1e-4)
+        assertEquals(true, fmJack.isValueAdded)
+    }
 }
 

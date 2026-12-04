@@ -1,13 +1,17 @@
 package com.syntona.dataflow.editor
 
+import androidx.compose.ui.geometry.Offset
 import com.syntona.dataflow.model.Message
+import com.syntona.dataflow.model.cleanKotlinIdentifier
+import com.syntona.dataflow.modules.AudioInputModule
+import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KeyModule
+import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.PatchModule
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-
-import com.syntona.dataflow.model.cleanKotlinIdentifier
 
 class ModuleRenameTest {
 
@@ -118,6 +122,40 @@ class ModuleRenameTest {
 
         assertEquals("kickTrigger", deserialized[0].name)
         assertEquals("myPitchConverter", deserialized[1].name)
+    }
+
+    @Test
+    fun testUserNamesMatchingLegacyModuleNamesArePreservedWithConnections() {
+        val parentState = GraphState()
+        val patch = PatchModule("select").apply {
+            val gateIn = InputModule().apply { name = "gate" }
+            val delayAudioIn = AudioInputModule().apply { name = "delay" }
+            val armKnob = KnobModule().apply { name = "arm" }
+            val doubleKnob = KnobModule().apply { name = "double" }
+            graphState.addModule(gateIn, Offset(10f, 10f))
+            graphState.addModule(delayAudioIn, Offset(10f, 60f))
+            graphState.addModule(armKnob, Offset(120f, 10f))
+            graphState.addModule(doubleKnob, Offset(120f, 60f))
+        }
+        val driver = KnobModule().apply { name = "driver" }
+        parentState.addModule(driver, Offset(10f, 10f))
+        parentState.addModule(patch, Offset(200f, 10f))
+
+        val patchGateJack = patch.inputs.first { it.name == "gate" }
+        parentState.connect(driver.output, patchGateJack)
+
+        val json = GraphSerializer.serialize(parentState, parentState.modules.toList())
+        val reloaded = GraphState()
+        GraphSerializer.deserialize(reloaded, json)
+
+        val loadedPatch = reloaded.modules.filterIsInstance<PatchModule>().single()
+        assertEquals("select", loadedPatch.name)
+        assertEquals(
+            setOf("gate", "delay", "arm", "double"),
+            loadedPatch.graphState.modules.map { it.name }.toSet()
+        )
+        assertEquals(1, reloaded.connections.size)
+        assertEquals("gate", reloaded.connections.single().input.name)
     }
 }
 
