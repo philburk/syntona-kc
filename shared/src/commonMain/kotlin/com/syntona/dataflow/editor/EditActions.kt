@@ -33,8 +33,7 @@ object EditActions {
     fun canMakePatch(mdi: MdiState): Boolean {
         if (mdi.activeEditHandler != null) return false
         val gs = mdi.activeGraphState ?: return false
-        if (gs.selectedModules.isEmpty()) return false
-        return gs.selectedModules.all { gs.canDeleteModule(it) }
+        return PatchExtractor.canExtract(gs, gs.selectedModules)
     }
 
     fun cut(mdi: MdiState, density: Float = 1f) {

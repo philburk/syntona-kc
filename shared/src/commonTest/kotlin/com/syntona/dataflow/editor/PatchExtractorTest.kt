@@ -1,17 +1,30 @@
 package com.syntona.dataflow.editor
 
 import androidx.compose.ui.geometry.Offset
+import com.syntona.dataflow.engine.DataFlowEngine
 import com.syntona.dataflow.model.AudioInputJack
 import com.syntona.dataflow.model.AudioOutputJack
+import com.syntona.dataflow.model.Message
+import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.modules.AddModule
 import com.syntona.dataflow.modules.AudioInputModule
 import com.syntona.dataflow.modules.AudioOutputModule
 import com.syntona.dataflow.modules.FaderModule
+import com.syntona.dataflow.modules.FloatSampleModule
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.MidiInModule
+import com.syntona.dataflow.modules.MidiOutModule
 import com.syntona.dataflow.modules.MultiplyModule
 import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.PatchModule
+import com.syntona.dataflow.modules.SampleReaderModule
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -277,5 +290,136 @@ class PatchExtractorTest {
         assertTrue(patchAudioOut is AudioOutputJack)
         assertEquals("out", patchAudioOut.name)
         assertTrue(graphState.connections.any { it.output == patchAudioOut && it.input == dstAudioOut.input })
+    }
+
+    private class UnregisteredTestModule : Module("unregistered_test_module") {
+        val input = addInput("in")
+        val out = addOutput("out")
+        var tornDown = false
+        override fun execute(triggerMessage: Message) {}
+        override fun teardown() {
+            tornDown = true
+        }
+    }
+
+    @Test
+    fun testFailedDeserializationLeavesOriginalsUntouched() {
+        val graphState = GraphState()
+        val knob = KnobModule()
+        val custom = UnregisteredTestModule()
+        val add = AddModule()
+
+        graphState.addModule(knob, Offset(50f, 100f))
+        graphState.addModule(custom, Offset(200f, 100f))
+        graphState.addModule(add, Offset(350f, 100f))
+        graphState.connect(knob.output, custom.input)
+        graphState.connect(custom.out, add.inputA)
+
+        val result = PatchExtractor.extractToPatch(graphState, listOf(custom, add))
+        assertNull(result)
+        assertFalse(custom.tornDown)
+        assertEquals(listOf<Module>(knob, custom, add), graphState.modules.toList())
+        assertEquals(2, graphState.connections.size)
+        assertTrue(graphState.connections.any { it.output === knob.output && it.input === custom.input })
+        assertTrue(graphState.connections.any { it.output === custom.out && it.input === add.inputA })
+    }
+
+    @Test
+    fun testUnsupportedVoiceAndSequentialDataBoundariesAreRejected() {
+        // Voice boundary crossing
+        val voiceGraph = GraphState()
+        val midiIn = MidiInModule()
+        val midiOut = MidiOutModule()
+        voiceGraph.addModule(midiIn, Offset(50f, 100f))
+        voiceGraph.addModule(midiOut, Offset(250f, 100f))
+        voiceGraph.connect(midiIn.output, midiOut.input)
+
+        val voiceMdi = MdiState().apply { activeGraphState = voiceGraph }
+        voiceGraph.selectModule(midiOut)
+        assertFalse(PatchExtractor.canExtract(voiceGraph, listOf(midiOut)))
+        assertFalse(EditActions.canMakePatch(voiceMdi))
+        assertNull(PatchExtractor.extractToPatch(voiceGraph, listOf(midiOut)))
+        assertEquals(listOf<Module>(midiIn, midiOut), voiceGraph.modules.toList())
+        assertEquals(1, voiceGraph.connections.size)
+
+        // Internal Voice connection (both ends selected) is still extractable
+        assertTrue(PatchExtractor.canExtract(voiceGraph, listOf(midiIn, midiOut)))
+
+        // SequentialData boundary crossing
+        val dataGraph = GraphState()
+        val sample = FloatSampleModule()
+        val reader = SampleReaderModule()
+        dataGraph.addModule(sample, Offset(50f, 100f))
+        dataGraph.addModule(reader, Offset(250f, 100f))
+        dataGraph.connect(sample.dataOutput, reader.dataInput)
+
+        val dataMdi = MdiState().apply { activeGraphState = dataGraph }
+        dataGraph.selectModule(reader)
+        assertFalse(PatchExtractor.canExtract(dataGraph, listOf(reader)))
+        assertFalse(EditActions.canMakePatch(dataMdi))
+        assertNull(PatchExtractor.extractToPatch(dataGraph, listOf(reader)))
+        assertEquals(listOf<Module>(sample, reader), dataGraph.modules.toList())
+        assertEquals(1, dataGraph.connections.size)
+
+        midiIn.teardown()
+        midiOut.teardown()
+        reader.teardown()
+    }
+
+    @Test
+    fun testExtractToPatchIsUndoableAndRedoableWithEngine() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val engine = DataFlowEngine(scope)
+            val graphState = GraphState().apply { this.engine = engine }
+            val knob = KnobModule()
+            val add = AddModule()
+            val mult = MultiplyModule()
+            val fader = FaderModule()
+
+            graphState.addModule(knob, Offset(50f, 100f))
+            graphState.addModule(add, Offset(200f, 100f))
+            graphState.addModule(mult, Offset(350f, 100f))
+            graphState.addModule(fader, Offset(500f, 100f))
+            graphState.connect(knob.output, add.inputA)
+            graphState.connect(add.output, mult.inputA)
+            graphState.connect(mult.output, fader.valueIn)
+
+            val patch = PatchExtractor.extractToPatch(graphState, listOf(add, mult))
+            assertNotNull(patch)
+
+            for (i in 0..100) {
+                if (patch in graphState.modules && add !in graphState.modules) break
+                delay(10)
+            }
+            assertEquals(setOf<Module>(knob, patch, fader), graphState.modules.toSet())
+            assertEquals(3, graphState.modules.size)
+            assertEquals(2, graphState.connections.size)
+
+            engine.undo()
+            for (i in 0..100) {
+                if (add in graphState.modules && patch !in graphState.modules) break
+                delay(10)
+            }
+            assertEquals(setOf<Module>(knob, add, mult, fader), graphState.modules.toSet())
+            assertEquals(4, graphState.modules.size)
+            assertEquals(3, graphState.connections.size)
+            assertTrue(graphState.connections.any { it.output === knob.output && it.input === add.inputA })
+            assertTrue(graphState.connections.any { it.output === add.output && it.input === mult.inputA })
+            assertTrue(graphState.connections.any { it.output === mult.output && it.input === fader.valueIn })
+
+            engine.redo()
+            for (i in 0..100) {
+                if (patch in graphState.modules && add !in graphState.modules) break
+                delay(10)
+            }
+            assertEquals(setOf<Module>(knob, patch, fader), graphState.modules.toSet())
+            assertEquals(3, graphState.modules.size)
+            assertEquals(2, graphState.connections.size)
+            assertTrue(graphState.connections.any { it.output === knob.output && it.input in patch.inputs })
+            assertTrue(graphState.connections.any { it.output in patch.outputs && it.input === fader.valueIn })
+        } finally {
+            scope.cancel()
+        }
     }
 }
