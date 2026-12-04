@@ -125,8 +125,11 @@ open class InputJack(
     open fun receive(msg: Message) {
         lastMessage = msg
         isKicked = true
-        module.onMessageReceived(this, msg)
-        isKicked = false
+        try {
+            module.onMessageReceived(this, msg)
+        } finally {
+            isKicked = false
+        }
         val polyPatch = module.parentPatch as? com.syntona.dataflow.modules.PolyPatchModule
         if (polyPatch != null && msg is Message.FloatValue) {
             polyPatch.syncInputJackValue(this, msg.value)

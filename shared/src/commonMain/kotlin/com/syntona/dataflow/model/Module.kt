@@ -208,8 +208,11 @@ abstract class Module(val type: String) {
         // prevent recursion in cyclic graphs
         if (safe) {
             safe = false
-            execute(triggerMessage)
-            safe = true
+            try {
+                execute(triggerMessage)
+            } finally {
+                safe = true
+            }
         }
     }
     /**
