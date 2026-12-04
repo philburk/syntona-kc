@@ -800,30 +800,33 @@ fun App(
                                                           FileState.postConfirmationSaveAction = {
                                                               mdiState.syncChildWindowStates(docRoot)
                                                               val path = FileState.currentFilePath
-                                                              val json = GraphSerializer.serialize(
-                                                                  gs, gs.modules.toList(), appDensity,
-                                                                  rootWindowX = docRoot.windowX,
-                                                                  rootWindowY = docRoot.windowY,
-                                                                  rootWindowWidth = docRoot.windowWidth,
-                                                                  rootWindowHeight = docRoot.windowHeight,
-                                                                  basePath = path
-                                                              )
                                                               if (path != null) {
+                                                                  val json = GraphSerializer.serialize(
+                                                                      gs, gs.modules.toList(), appDensity,
+                                                                      rootWindowX = docRoot.windowX,
+                                                                      rootWindowY = docRoot.windowY,
+                                                                      rootWindowWidth = docRoot.windowWidth,
+                                                                      rootWindowHeight = docRoot.windowHeight,
+                                                                      basePath = path
+                                                                  )
                                                                   saveFileDirect(path, json)
                                                                   docRoot.filePath = path
                                                                   docRoot.clearModifiedRecursively()
                                                                   FileState.markSaved(path)
                                                               } else {
-                                                                  showSaveFileDialog(json, DEFAULT_PATCH_FILENAME) { savedPath ->
-                                                                      val finalJson = GraphSerializer.serialize(
-                                                                          gs, gs.modules.toList(), appDensity,
-                                                                          rootWindowX = docRoot.windowX,
-                                                                          rootWindowY = docRoot.windowY,
-                                                                          rootWindowWidth = docRoot.windowWidth,
-                                                                          rootWindowHeight = docRoot.windowHeight,
-                                                                          basePath = savedPath
-                                                                      )
-                                                                      saveFileDirect(savedPath, finalJson)
+                                                                  showSaveFileDialog(
+                                                                      DEFAULT_PATCH_FILENAME,
+                                                                      buildContent = { savedPath ->
+                                                                          GraphSerializer.serialize(
+                                                                              gs, gs.modules.toList(), appDensity,
+                                                                              rootWindowX = docRoot.windowX,
+                                                                              rootWindowY = docRoot.windowY,
+                                                                              rootWindowWidth = docRoot.windowWidth,
+                                                                              rootWindowHeight = docRoot.windowHeight,
+                                                                              basePath = savedPath
+                                                                          )
+                                                                      }
+                                                                  ) { savedPath, _ ->
                                                                       docRoot.filePath = savedPath
                                                                       docRoot.clearModifiedRecursively()
                                                                       FileState.markSaved(savedPath)
@@ -832,30 +835,33 @@ fun App(
                                                           }
                                                       } else {
                                                           val path = FileState.currentFilePath
-                                                          val json = GraphSerializer.serialize(
-                                                              gs, gs.modules.toList(), appDensity,
-                                                              rootWindowX = docRoot.windowX,
-                                                              rootWindowY = docRoot.windowY,
-                                                              rootWindowWidth = docRoot.windowWidth,
-                                                              rootWindowHeight = docRoot.windowHeight,
-                                                              basePath = path
-                                                          )
                                                           if (path != null) {
+                                                              val json = GraphSerializer.serialize(
+                                                                  gs, gs.modules.toList(), appDensity,
+                                                                  rootWindowX = docRoot.windowX,
+                                                                  rootWindowY = docRoot.windowY,
+                                                                  rootWindowWidth = docRoot.windowWidth,
+                                                                  rootWindowHeight = docRoot.windowHeight,
+                                                                  basePath = path
+                                                              )
                                                               saveFileDirect(path, json)
                                                               docRoot.filePath = path
                                                               docRoot.clearModifiedRecursively()
                                                               FileState.markSaved(path)
                                                           } else {
-                                                              showSaveFileDialog(json, DEFAULT_PATCH_FILENAME) { savedPath ->
-                                                                  val finalJson = GraphSerializer.serialize(
-                                                                      gs, gs.modules.toList(), appDensity,
-                                                                      rootWindowX = docRoot.windowX,
-                                                                      rootWindowY = docRoot.windowY,
-                                                                      rootWindowWidth = docRoot.windowWidth,
-                                                                      rootWindowHeight = docRoot.windowHeight,
-                                                                      basePath = savedPath
-                                                                  )
-                                                                  saveFileDirect(savedPath, finalJson)
+                                                              showSaveFileDialog(
+                                                                  DEFAULT_PATCH_FILENAME,
+                                                                  buildContent = { savedPath ->
+                                                                      GraphSerializer.serialize(
+                                                                          gs, gs.modules.toList(), appDensity,
+                                                                          rootWindowX = docRoot.windowX,
+                                                                          rootWindowY = docRoot.windowY,
+                                                                          rootWindowWidth = docRoot.windowWidth,
+                                                                          rootWindowHeight = docRoot.windowHeight,
+                                                                          basePath = savedPath
+                                                                      )
+                                                                  }
+                                                              ) { savedPath, _ ->
                                                                   docRoot.filePath = savedPath
                                                                   docRoot.clearModifiedRecursively()
                                                                   FileState.markSaved(savedPath)
@@ -877,24 +883,18 @@ fun App(
                                                            FileState.postConfirmationSaveAction = {
                                                                mdiState.syncChildWindowStates(docRoot)
                                                                showSaveFileDialog(
-                                                                   GraphSerializer.serialize(
-                                                                       gs, gs.modules.toList(), appDensity,
-                                                                       rootWindowX = docRoot.windowX,
-                                                                       rootWindowY = docRoot.windowY,
-                                                                       rootWindowWidth = docRoot.windowWidth,
-                                                                       rootWindowHeight = docRoot.windowHeight
-                                                                   ),
-                                                                   FileState.currentFileName ?: DEFAULT_PATCH_FILENAME
-                                                               ) { savedPath ->
-                                                                   val finalJson = GraphSerializer.serialize(
-                                                                       gs, gs.modules.toList(), appDensity,
-                                                                       rootWindowX = docRoot.windowX,
-                                                                       rootWindowY = docRoot.windowY,
-                                                                       rootWindowWidth = docRoot.windowWidth,
-                                                                       rootWindowHeight = docRoot.windowHeight,
-                                                                       basePath = savedPath
-                                                                   )
-                                                                   saveFileDirect(savedPath, finalJson)
+                                                                   FileState.currentFileName ?: DEFAULT_PATCH_FILENAME,
+                                                                   buildContent = { savedPath ->
+                                                                       GraphSerializer.serialize(
+                                                                           gs, gs.modules.toList(), appDensity,
+                                                                           rootWindowX = docRoot.windowX,
+                                                                           rootWindowY = docRoot.windowY,
+                                                                           rootWindowWidth = docRoot.windowWidth,
+                                                                           rootWindowHeight = docRoot.windowHeight,
+                                                                           basePath = savedPath
+                                                                       )
+                                                                   }
+                                                               ) { savedPath, _ ->
                                                                    docRoot.filePath = savedPath
                                                                    docRoot.clearModifiedRecursively()
                                                                    FileState.markSaved(savedPath)
@@ -902,24 +902,18 @@ fun App(
                                                            }
                                                        } else {
                                                            showSaveFileDialog(
-                                                               GraphSerializer.serialize(
-                                                                   gs, gs.modules.toList(), appDensity,
-                                                                   rootWindowX = docRoot.windowX,
-                                                                   rootWindowY = docRoot.windowY,
-                                                                   rootWindowWidth = docRoot.windowWidth,
-                                                                   rootWindowHeight = docRoot.windowHeight
-                                                               ),
-                                                               FileState.currentFileName ?: DEFAULT_PATCH_FILENAME
-                                                           ) { savedPath ->
-                                                               val finalJson = GraphSerializer.serialize(
-                                                                   gs, gs.modules.toList(), appDensity,
-                                                                   rootWindowX = docRoot.windowX,
-                                                                   rootWindowY = docRoot.windowY,
-                                                                   rootWindowWidth = docRoot.windowWidth,
-                                                                   rootWindowHeight = docRoot.windowHeight,
-                                                                   basePath = savedPath
-                                                               )
-                                                               saveFileDirect(savedPath, finalJson)
+                                                               FileState.currentFileName ?: DEFAULT_PATCH_FILENAME,
+                                                               buildContent = { savedPath ->
+                                                                   GraphSerializer.serialize(
+                                                                       gs, gs.modules.toList(), appDensity,
+                                                                       rootWindowX = docRoot.windowX,
+                                                                       rootWindowY = docRoot.windowY,
+                                                                       rootWindowWidth = docRoot.windowWidth,
+                                                                       rootWindowHeight = docRoot.windowHeight,
+                                                                       basePath = savedPath
+                                                                   )
+                                                               }
+                                                           ) { savedPath, _ ->
                                                                docRoot.filePath = savedPath
                                                                docRoot.clearModifiedRecursively()
                                                                FileState.markSaved(savedPath)
@@ -1003,13 +997,15 @@ fun App(
                                                       fileExpanded = false
                                                       val target = mdiState.activeGraphState?.parentPatch
                                                       if (target != null) {
-                                                          val json = GraphSerializer.serializePatch(target, appDensity, target.filePath)
                                                           val defaultName = target.filePath?.let { p ->
                                                               p.substringAfterLast('/').substringAfterLast('\\').ifEmpty { p }
                                                           } ?: "${target.name}$SYNTONA_FILE_SUFFIX"
-                                                          showSaveFileDialog(json, defaultName) { path ->
-                                                              val finalJson = GraphSerializer.serializePatch(target, appDensity, path)
-                                                              saveFileDirect(path, finalJson)
+                                                          showSaveFileDialog(
+                                                              defaultName,
+                                                              buildContent = { path ->
+                                                                  GraphSerializer.serializePatch(target, appDensity, path)
+                                                              }
+                                                          ) { path, finalJson ->
                                                               val rPath = resourceRelativePath(path)
                                                               if (rPath != null) {
                                                                   if (rPath.startsWith("instruments/")) {

@@ -11,7 +11,11 @@ actual fun showOpenTextFileDialog(
     onResult: (path: String, content: String) -> Unit,
 ) {}
 
-actual fun showSaveFileDialog(content: String, defaultName: String, onSaved: (path: String) -> Unit) {}
+actual fun showSaveFileDialog(
+    defaultName: String,
+    buildContent: (path: String) -> String,
+    onSaved: (path: String, content: String) -> Unit
+) {}
 
 actual fun isSaveAsResourceAvailable(): Boolean = false
 

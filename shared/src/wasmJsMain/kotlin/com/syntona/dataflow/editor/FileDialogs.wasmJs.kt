@@ -34,6 +34,8 @@ import org.khronos.webgl.get
         }).then(async function(handles) {
             if (!handles || handles.length === 0) return;
             var handle = handles[0];
+            window._syntona_file_handles = window._syntona_file_handles || {};
+            window._syntona_file_handles[handle.name] = handle;
             try {
                 var req = indexedDB.open("syntona_fs", 1);
                 req.onupgradeneeded = function(e) {
@@ -44,8 +46,16 @@ import org.khronos.webgl.get
                 };
                 req.onsuccess = function(e) {
                     var db = e.target.result;
-                    var tx = db.transaction("file_handles", "readwrite");
-                    tx.objectStore("file_handles").put(handle, handle.name);
+                    try {
+                        var tx = db.transaction("file_handles", "readwrite");
+                        tx.objectStore("file_handles").put(handle, handle.name);
+                        tx.oncomplete = function() { db.close(); };
+                        tx.onerror = function() { db.close(); };
+                        tx.onabort = function() { db.close(); };
+                    } catch (txErr) {
+                        console.warn("Failed to store opened file handle in IndexedDB:", txErr);
+                        db.close();
+                    }
                 };
             } catch (e) {
                 console.warn("Failed to persist file handle in IndexedDB:", e);
@@ -65,8 +75,9 @@ import org.khronos.webgl.get
 }""")
 private external fun jsOpenFilePicker(callback: (String, String) -> Unit)
 
-@JsFun("""(content, defaultName, callback) => {
+@JsFun("""(defaultName, buildContent, callback) => {
     function fallbackDownload() {
+        var content = buildContent(defaultName);
         var blob = new Blob([content], {type: 'application/json'});
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
@@ -75,8 +86,42 @@ private external fun jsOpenFilePicker(callback: (String, String) -> Unit)
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        callback(defaultName);
+        setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
+        callback(defaultName, content);
+    }
+
+    function persistHandle(handle) {
+        window._syntona_file_handles = window._syntona_file_handles || {};
+        window._syntona_file_handles[handle.name] = handle;
+        return new Promise(function(resolve) {
+            try {
+                var req = indexedDB.open("syntona_fs", 1);
+                req.onupgradeneeded = function(e) {
+                    var db = e.target.result;
+                    if (!db.objectStoreNames.contains("file_handles")) {
+                        db.createObjectStore("file_handles");
+                    }
+                };
+                req.onsuccess = function(e) {
+                    var db = e.target.result;
+                    try {
+                        var tx = db.transaction("file_handles", "readwrite");
+                        tx.objectStore("file_handles").put(handle, handle.name);
+                        tx.oncomplete = function() { db.close(); resolve(); };
+                        tx.onerror = function() { db.close(); resolve(); };
+                        tx.onabort = function() { db.close(); resolve(); };
+                    } catch (txErr) {
+                        console.warn("Failed to store save file handle in IndexedDB:", txErr);
+                        db.close();
+                        resolve();
+                    }
+                };
+                req.onerror = function() { resolve(); };
+            } catch (e) {
+                console.warn("Failed to persist save file handle in IndexedDB:", e);
+                resolve();
+            }
+        });
     }
 
     if (typeof window !== 'undefined' && window.showSaveFilePicker) {
@@ -91,26 +136,17 @@ private external fun jsOpenFilePicker(callback: (String, String) -> Unit)
             }]
         }).then(async function(handle) {
             if (!handle) return;
-            try {
-                var req = indexedDB.open("syntona_fs", 1);
-                req.onupgradeneeded = function(e) {
-                    var db = e.target.result;
-                    if (!db.objectStoreNames.contains("file_handles")) {
-                        db.createObjectStore("file_handles");
-                    }
-                };
-                req.onsuccess = function(e) {
-                    var db = e.target.result;
-                    var tx = db.transaction("file_handles", "readwrite");
-                    tx.objectStore("file_handles").put(handle, handle.name);
-                };
-            } catch (e) {
-                console.warn("Failed to persist save file handle in IndexedDB:", e);
-            }
+            await persistHandle(handle);
+            var content = buildContent(handle.name);
             var writable = await handle.createWritable();
-            await writable.write(content);
-            await writable.close();
-            callback(handle.name);
+            try {
+                await writable.write(content);
+                await writable.close();
+            } catch (writeErr) {
+                try { await writable.abort(); } catch (_) {}
+                throw writeErr;
+            }
+            callback(handle.name, content);
         }).catch(function(err) {
             if (err.name !== 'AbortError') {
                 console.error("Save file picker failed, downloading instead:", err);
@@ -121,7 +157,11 @@ private external fun jsOpenFilePicker(callback: (String, String) -> Unit)
         fallbackDownload();
     }
 }""")
-private external fun jsSaveFileWithPicker(content: String, defaultName: String, callback: (String) -> Unit)
+private external fun jsSaveFileWithPicker(
+    defaultName: String,
+    buildContent: (String) -> String,
+    callback: (String, String) -> Unit
+)
 
 @JsFun("""(content, filename) => {
     function fallbackDownload() {
@@ -133,7 +173,42 @@ private external fun jsSaveFileWithPicker(content: String, defaultName: String, 
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
+    }
+
+    async function writeWithHandle(handle) {
+        if (!handle) return false;
+        try {
+            var perm = await handle.queryPermission({ mode: 'readwrite' });
+            if (perm !== 'granted') {
+                perm = await handle.requestPermission({ mode: 'readwrite' });
+            }
+            if (perm === 'granted') {
+                var writable = await handle.createWritable();
+                try {
+                    await writable.write(content);
+                    await writable.close();
+                } catch (writeErr) {
+                    try { await writable.abort(); } catch (_) {}
+                    throw writeErr;
+                }
+                return true;
+            }
+        } catch (err) {
+            console.warn("Direct write to disk handle failed, downloading instead:", err);
+        }
+        return false;
+    }
+
+    var key = filename.split('/').pop().split('\\').pop();
+    var memHandle = (typeof window !== 'undefined' && window._syntona_file_handles)
+        ? window._syntona_file_handles[key]
+        : null;
+    if (memHandle) {
+        writeWithHandle(memHandle).then(function(ok) {
+            if (!ok) fallbackDownload();
+        });
+        return;
     }
 
     try {
@@ -147,35 +222,32 @@ private external fun jsSaveFileWithPicker(content: String, defaultName: String, 
         req.onsuccess = function(e) {
             var db = e.target.result;
             if (!db.objectStoreNames.contains("file_handles")) {
+                db.close();
                 fallbackDownload();
                 return;
             }
-            var tx = db.transaction("file_handles", "readonly");
-            var key = filename.split('/').pop().split('\\').pop();
-            var getReq = tx.objectStore("file_handles").get(key);
-            getReq.onsuccess = async function() {
-                var handle = getReq.result;
-                if (!handle) {
+            try {
+                var tx = db.transaction("file_handles", "readonly");
+                var getReq = tx.objectStore("file_handles").get(key);
+                var handle = null;
+                getReq.onsuccess = function() {
+                    handle = getReq.result || null;
+                };
+                tx.oncomplete = async function() {
+                    db.close();
+                    if (handle) {
+                        window._syntona_file_handles = window._syntona_file_handles || {};
+                        window._syntona_file_handles[key] = handle;
+                        if (await writeWithHandle(handle)) return;
+                    }
                     fallbackDownload();
-                    return;
-                }
-                try {
-                    var perm = await handle.queryPermission({ mode: 'readwrite' });
-                    if (perm !== 'granted') {
-                        perm = await handle.requestPermission({ mode: 'readwrite' });
-                    }
-                    if (perm === 'granted') {
-                        var writable = await handle.createWritable();
-                        await writable.write(content);
-                        await writable.close();
-                        return;
-                    }
-                } catch (err) {
-                    console.warn("Direct write to disk handle failed, downloading instead:", err);
-                }
+                };
+                tx.onerror = function() { db.close(); fallbackDownload(); };
+                tx.onabort = function() { db.close(); fallbackDownload(); };
+            } catch (txErr) {
+                db.close();
                 fallbackDownload();
-            };
-            getReq.onerror = function() { fallbackDownload(); };
+            }
         };
         req.onerror = function() { fallbackDownload(); };
     } catch (e) {
@@ -306,8 +378,12 @@ actual fun showOpenTextFileDialog(
     jsOpenTextFilePicker(acceptCsv, filterDescription, onResult)
 }
 
-actual fun showSaveFileDialog(content: String, defaultName: String, onSaved: (path: String) -> Unit) {
-    jsSaveFileWithPicker(content, defaultName, onSaved)
+actual fun showSaveFileDialog(
+    defaultName: String,
+    buildContent: (path: String) -> String,
+    onSaved: (path: String, content: String) -> Unit
+) {
+    jsSaveFileWithPicker(defaultName, buildContent, onSaved)
 }
 
 @JsFun("""(defaultName, extension, dialogTitle, callback) => {

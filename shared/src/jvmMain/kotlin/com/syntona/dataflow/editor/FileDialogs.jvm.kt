@@ -176,7 +176,11 @@ actual fun showOpenTextFileDialog(
     }
 }
 
-actual fun showSaveFileDialog(content: String, defaultName: String, onSaved: (path: String) -> Unit) {
+actual fun showSaveFileDialog(
+    defaultName: String,
+    buildContent: (path: String) -> String,
+    onSaved: (path: String, content: String) -> Unit
+) {
     val chooser = JFileChooser().apply {
         dialogTitle = "Save Patch"
         fileFilter = FileNameExtensionFilter("Syntona files (*$SYNTONA_FILE_SUFFIX)", SYNTONA_FILE_EXTENSION)
@@ -188,9 +192,10 @@ actual fun showSaveFileDialog(content: String, defaultName: String, onSaved: (pa
         // Documents default to .sntn, but a name the user has already given a patch extension to
         // is kept as typed rather than doubled up.
         val file = File(withPatchExtension(chooser.selectedFile.path, SYNTONA_FILE_SUFFIX))
-        updateLastDocumentDirectory(file.parentFile)
+        file.parentFile?.let { updateLastDocumentDirectory(it) }
+        val content = buildContent(file.absolutePath)
         file.writeText(content)
-        onSaved(file.absolutePath)
+        onSaved(file.absolutePath, content)
     }
 }
 
