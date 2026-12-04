@@ -1,6 +1,6 @@
 {
-  "version": "0.7.5 beta",
-  "versionCode": 458757,
+  "version": "0.8.6 beta",
+  "versionCode": 524294,
   "modules": [
     {
       "id": 0,
@@ -117,7 +117,7 @@
       "y": 323,
       "jacks": {
         "in": {
-          "v": 60,
+          "v": 67.02,
           "min": 0,
           "max": 100,
           "kickable": false
@@ -134,10 +134,11 @@
             "y": 170.1,
             "jacks": {
               "frequency": {
-                "v": 261.6255798339844,
+                "v": 392.44854736328125,
                 "min": 40,
                 "max": 8000,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "amplitude": {
@@ -145,6 +146,7 @@
                 "min": 0,
                 "max": 1,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               }
             }
@@ -168,6 +170,7 @@
                 "min": 0.0010000000474974513,
                 "max": 8,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "decay": {
@@ -175,6 +178,7 @@
                 "min": 0.0010000000474974513,
                 "max": 8,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "amplitude": {
@@ -182,9 +186,11 @@
                 "min": 0,
                 "max": 1,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               }
-            }
+            },
+            "autoDisableVoice": "NO"
           },
           {
             "id": 2,
@@ -194,7 +200,7 @@
             "y": 93,
             "jacks": {
               "in": {
-                "v": 60,
+                "v": 67.02,
                 "min": 0,
                 "max": 100,
                 "kickable": true
@@ -209,7 +215,7 @@
             "y": 93,
             "jacks": {
               "in": {
-                "v": 60,
+                "v": 67.02,
                 "min": 0,
                 "max": 100,
                 "kickable": false
@@ -299,7 +305,11 @@
           "kickable": false
         }
       },
-      "windowOpen": false,
+      "windowX": 38,
+      "windowY": 38,
+      "windowWidth": 600,
+      "windowHeight": 450,
+      "windowOpen": true,
       "resourcePath": "sounds/drumFM.json",
       "patch": {
         "modules": [
@@ -382,6 +392,7 @@
                 "min": 0,
                 "max": 1,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "amplitude": {
@@ -389,6 +400,7 @@
                 "min": 0,
                 "max": 1,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               }
             },
@@ -396,7 +408,8 @@
             "sustainBegin": -1,
             "sustainEnd": -1,
             "releaseBegin": -1,
-            "releaseEnd": -1
+            "releaseEnd": -1,
+            "autoDisableVoice": "NO"
           },
           {
             "id": 5,
@@ -406,10 +419,11 @@
             "y": 107,
             "jacks": {
               "frequency": {
-                "v": 447.4745788574219,
+                "v": 730.620849609375,
                 "min": 40,
                 "max": 8000,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "amplitude": {
@@ -417,6 +431,7 @@
                 "min": 0,
                 "max": 4,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               }
             }
@@ -433,6 +448,7 @@
                 "min": 40,
                 "max": 8000,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "amplitude": {
@@ -440,6 +456,7 @@
                 "min": 0,
                 "max": 1,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "modulation": {
@@ -469,6 +486,7 @@
                 "min": 0,
                 "max": 1,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               },
               "amplitude": {
@@ -476,6 +494,7 @@
                 "min": 0,
                 "max": 4,
                 "kickable": false,
+                "exponential": true,
                 "add": false
               }
             },
@@ -483,7 +502,8 @@
             "sustainBegin": -1,
             "sustainEnd": -1,
             "releaseBegin": -1,
-            "releaseEnd": -1
+            "releaseEnd": -1,
+            "autoDisableVoice": "NO"
           },
           {
             "id": 8,
@@ -532,7 +552,7 @@
                 "v": 3.305408177213588,
                 "min": 0,
                 "max": 100,
-                "kickable": false
+                "kickable": true
               }
             }
           }
@@ -681,6 +701,7 @@
           "min": 0,
           "max": 1,
           "kickable": false,
+          "exponential": true,
           "add": false
         },
         "pan0": {
