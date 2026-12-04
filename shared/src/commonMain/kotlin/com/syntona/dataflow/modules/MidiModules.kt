@@ -60,6 +60,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.math.round
 import kotlin.math.sqrt
 
@@ -336,14 +337,26 @@ class MidiOutModule : Module("midiOut"), AdoptsRememberedDefaults, EngineAware {
         }
     }
 
+    private data class PendingNoteOff(val event: ScheduledEvent, val noteOffWord: Int)
+
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    @Volatile
     private var lease: MidiDeviceService.DestinationLease? = null
     private var openJob: Job? = null
-    private val pendingNoteOffs = mutableMapOf<Int, ScheduledEvent>()
+    private val pendingNoteOffs = mutableMapOf<Int, PendingNoteOff>()
 
     private val destination: MidiDestination? get() = lease?.destination
 
+    @Volatile
     private var rawSavedName: String? = null
+
+    /**
+     * Bumped by every device change and by teardown. Acquiring suspends, so a lease can finish
+     * after the device was switched away from or torn down; the generation it was started in is
+     * what tells it whether to keep or immediately release the lease.
+     */
+    @Volatile
+    private var openGeneration = 0
 
     /**
      * The user picked this device, so it becomes the one remembered for next time.
@@ -379,8 +392,8 @@ class MidiOutModule : Module("midiOut"), AdoptsRememberedDefaults, EngineAware {
     }
 
     override fun teardown() {
-        pendingNoteOffs.values.forEach { it.cancel() }
-        pendingNoteOffs.clear()
+        openGeneration++
+        flushPendingNoteOffs()
         openJob?.cancel()
         openJob = null
         releaseDestination()
@@ -403,12 +416,25 @@ class MidiOutModule : Module("midiOut"), AdoptsRememberedDefaults, EngineAware {
     /** Nothing kicks a midiOut; it forwards whatever arrives on [input]. */
     override fun execute(triggerMessage: Message) {}
 
+    private fun flushPendingNoteOffs() {
+        val entries = pendingNoteOffs.values.toList()
+        pendingNoteOffs.clear()
+        val dest = destination?.takeIf { it.isOpen }
+        for (entry in entries) {
+            entry.event.cancel()
+            dest?.send(entry.noteOffWord, MidiClock.nowNanos())
+        }
+    }
+
     private fun releaseDestination() {
-        lease?.release()
+        val current = lease
         lease = null
+        current?.release()
     }
 
     private fun reopenDestination() {
+        val generation = ++openGeneration
+        flushPendingNoteOffs()
         openJob?.cancel()
         releaseDestination()
         val name = deviceName
@@ -418,27 +444,39 @@ class MidiOutModule : Module("midiOut"), AdoptsRememberedDefaults, EngineAware {
         }
         openJob = scope.launch {
             MidiDeviceService.open()
+            if (!isActive || generation != openGeneration) return@launch
 
             val saved = rawSavedName
             if (saved != null) {
                 val reResolved = MidiDeviceService.resolveLoadedDevice(MidiDirection.DESTINATION, saved)
                 rawSavedName = null
-                if (reResolved != deviceName) {
-                    deviceName = reResolved
+                if (generation == openGeneration && reResolved != deviceName) {
+                    Snapshot.withMutableSnapshot {
+                        if (generation == openGeneration) {
+                            deviceName = reResolved
+                        }
+                    }
                 }
             }
 
-            if (deviceName.isEmpty()) return@launch
+            val targetName = deviceName
+            if (targetName.isEmpty() || generation != openGeneration) return@launch
 
-            while (isActive) {
-                val acquired = MidiDeviceService.acquireDestination(deviceName)
+            while (isActive && generation == openGeneration) {
+                val acquired = MidiDeviceService.acquireDestination(targetName)
                 if (acquired != null) {
-                    // The device may have been changed again while this one was opening. Giving
-                    // the lease straight back is what keeps that race from leaking a port.
-                    if (isActive && deviceName == name) {
-                        lease = acquired
-                    } else {
-                        acquired.release()
+                    // Handing the lease over must not be interrupted: a cancellation landing
+                    // between acquiring and storing/releasing would leak the shared port lease.
+                    withContext(NonCancellable) {
+                        if (generation == openGeneration && deviceName == targetName) {
+                            lease = acquired
+                            if (generation != openGeneration) {
+                                if (lease === acquired) lease = null
+                                acquired.release()
+                            }
+                        } else {
+                            acquired.release()
+                        }
                     }
                     return@launch
                 }
@@ -460,7 +498,7 @@ class MidiOutModule : Module("midiOut"), AdoptsRememberedDefaults, EngineAware {
             msg.opcode == Message.VoiceOpcode.NOTE
         val noteKey = (chZeroBased shl 8) or toMidiNote(msg.value)
         if (isNoteOpcode) {
-            pendingNoteOffs.remove(noteKey)?.cancel()
+            pendingNoteOffs.remove(noteKey)?.event?.cancel()
         }
         dest.send(toMidi1Word(msg, chZeroBased), MidiClock.nowNanos())
         if (msg.opcode == Message.VoiceOpcode.NOTE) {
@@ -471,12 +509,12 @@ class MidiOutModule : Module("midiOut"), AdoptsRememberedDefaults, EngineAware {
             if (e != null) {
                 var scheduled: ScheduledEvent? = null
                 scheduled = e.schedule(offTime) {
-                    if (pendingNoteOffs[noteKey] === scheduled) {
+                    if (pendingNoteOffs[noteKey]?.event === scheduled) {
                         pendingNoteOffs.remove(noteKey)
                     }
                     destination?.send(noteOffWord, MidiClock.nowNanos())
                 }
-                pendingNoteOffs[noteKey] = scheduled
+                pendingNoteOffs[noteKey] = PendingNoteOff(scheduled, noteOffWord)
             } else {
                 dest.send(noteOffWord, MidiClock.nowNanos())
             }
