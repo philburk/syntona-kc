@@ -76,6 +76,26 @@ abstract class FinalizeDmgTask : DefaultTask() {
     @get:Input
     abstract val skipNotarization: Property<Boolean>
 
+    private fun runCommand(vararg command: String, failureMessage: String): String {
+        val process = ProcessBuilder(*command)
+            .redirectErrorStream(true)
+            .start()
+        val output = StringBuilder()
+        process.inputStream.bufferedReader().use { reader ->
+            reader.forEachLine { line ->
+                println(line)
+                output.appendLine(line)
+            }
+        }
+        val exitCode = process.waitFor()
+        val outputText = output.toString().trim()
+        if (exitCode != 0) {
+            val detail = if (outputText.isNotEmpty()) "\n$outputText" else ""
+            throw GradleException("$failureMessage (exit code $exitCode)$detail")
+        }
+        return outputText
+    }
+
     @TaskAction
     fun finalizeDmg() {
         val dir = dmgDir.get().asFile
@@ -86,39 +106,58 @@ abstract class FinalizeDmgTask : DefaultTask() {
             oldDmg.renameTo(targetDmg)
         }
         if (targetDmg.exists()) {
-            val signResult = ProcessBuilder(
+            runCommand(
                 "codesign", "--force", "--sign",
                 "Developer ID Application: Philip Burk (9D2MR4L34E)",
-                targetDmg.absolutePath
-            ).inheritIO().start().waitFor()
-            if (signResult != 0) {
-                throw GradleException("codesign failed with exit code $signResult")
-            }
+                targetDmg.absolutePath,
+                failureMessage = "codesign failed"
+            )
             println("Created and signed DMG: ${targetDmg.absolutePath}")
 
             if (!skipNotarization.get()) {
                 val profile = keychainProfile.getOrElse("NOTARY_PROFILE")
                 println("Submitting ${targetDmg.name} to Apple notary service (keychain profile: $profile)...")
-                val notaryResult = ProcessBuilder(
+                val notaryOutput = runCommand(
                     "xcrun", "notarytool", "submit",
                     targetDmg.absolutePath,
                     "--keychain-profile", profile,
-                    "--wait"
-                ).inheritIO().start().waitFor()
+                    "--wait",
+                    failureMessage = "Apple notarization failed"
+                )
 
-                if (notaryResult != 0) {
-                    throw GradleException("Apple notarization failed with exit code $notaryResult")
+                val status = Regex("""(?im)^\s*status:\s*(\S+)""")
+                    .findAll(notaryOutput)
+                    .lastOrNull()
+                    ?.groupValues
+                    ?.get(1)
+                if (status != null && !status.equals("Accepted", ignoreCase = true)) {
+                    val submissionId = Regex("""(?im)^\s*id:\s*([0-9a-f-]+)""")
+                        .findAll(notaryOutput)
+                        .lastOrNull()
+                        ?.groupValues
+                        ?.get(1)
+                    if (submissionId != null) {
+                        val logProcess = ProcessBuilder(
+                            "xcrun", "notarytool", "log",
+                            submissionId,
+                            "--keychain-profile", profile
+                        ).redirectErrorStream(true).start()
+                        val logOutput = logProcess.inputStream.bufferedReader().use { it.readText() }.trim()
+                        logProcess.waitFor()
+                        if (logOutput.isNotEmpty()) {
+                            println(logOutput)
+                        }
+                    }
+                    val idSuffix = submissionId?.let { " (submission id: $it)" } ?: ""
+                    throw GradleException("Apple notarization failed with status '$status'$idSuffix")
                 }
 
                 println("Stapling notarization ticket to ${targetDmg.name}...")
-                val stapleResult = ProcessBuilder(
+                runCommand(
                     "xcrun", "stapler", "staple",
-                    targetDmg.absolutePath
-                ).inheritIO().start().waitFor()
-
-                if (stapleResult != 0) {
-                    throw GradleException("xcrun stapler failed with exit code $stapleResult")
-                }
+                    targetDmg.absolutePath,
+                    failureMessage = "xcrun stapler failed"
+                )
 
                 println("Successfully notarized and stapled DMG: ${targetDmg.absolutePath}")
             }
