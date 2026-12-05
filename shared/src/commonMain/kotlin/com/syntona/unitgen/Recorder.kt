@@ -70,15 +70,15 @@ class Recorder(
 
     /**
      * Starts recording the input into a new [SegmentedFloatArray], ensuring any readers referencing
-     * a previous recording are not disturbed.
+     * a previous recording are not disturbed. Returns the new array for immediate downstream routing.
      */
-    fun record() {
+    fun record(fromZero: Boolean = false): SegmentedFloatArray {
         val oldRecording = recording
         val newRecording = SegmentedFloatArray(segmentSize, poolCapacity).apply {
             frameRate = if (this@Recorder.frameRate > 0.0) this@Recorder.frameRate else 44100.0
         }
         newRecording.replenish()
-        val copyCount = cursor.coerceIn(0, oldRecording.length)
+        val copyCount = if (fromZero) 0 else cursor.coerceIn(0, oldRecording.length)
         if (copyCount > 0) {
             var remaining = copyCount
             while (remaining > 0) {
@@ -86,14 +86,23 @@ class Recorder(
                 newRecording.extend(chunk)
                 remaining -= chunk
             }
-            val buf = FloatArray(copyCount)
-            oldRecording.read(0, buf, 0, copyCount)
-            newRecording.write(0, buf)
+            newRecording.copyFrom(oldRecording, 0, 0, copyCount)
             newRecording.replenish()
         }
         applyToAudioThread {
             recording = newRecording
+            cursor = copyCount
             mode = Mode.RECORDING
+        }
+        return newRecording
+    }
+
+    /** Atomically replaces the active recording and resets the transport cursor to 0 in PAUSED mode. */
+    fun loadRecording(newRecording: SegmentedFloatArray) {
+        applyToAudioThread {
+            recording = newRecording
+            cursor = 0
+            mode = Mode.PAUSED
         }
     }
 
@@ -142,14 +151,16 @@ class Recorder(
 
     private fun generateRecording(outputs: FloatArray) {
         val inputs = input.getValues()
+        val rec = recording
+        val start = cursor.coerceIn(0, rec.length)
         // Only extend past what has already been recorded, so recording from an earlier cursor
         // overwrites existing material instead of growing the array.
-        val shortfall = cursor + Synthesizer.FRAMES_PER_BLOCK - recording.length
-        if (shortfall > 0) recording.extend(shortfall)
+        val shortfall = start + Synthesizer.FRAMES_PER_BLOCK - rec.length
+        if (shortfall > 0) rec.extend(shortfall)
 
-        var index = cursor
+        var index = start
         for (i in 0 until Synthesizer.FRAMES_PER_BLOCK) {
-            recording[index++] = inputs[i]
+            rec[index++] = inputs[i]
             outputs[i] = 0f
         }
         cursor = index
@@ -157,10 +168,11 @@ class Recorder(
 
     private fun generatePlayback(outputs: FloatArray) {
         val amplitudes = amplitude.getValues()
-        val end = recording.length
-        var index = cursor
+        val rec = recording
+        val end = rec.length
+        var index = cursor.coerceIn(0, end)
         for (i in 0 until Synthesizer.FRAMES_PER_BLOCK) {
-            outputs[i] = if (index < end) recording[index++] * amplitudes[i] else 0f
+            outputs[i] = if (index < end) rec[index++] * amplitudes[i] else 0f
         }
         cursor = index
         if (index >= end) mode = Mode.PAUSED

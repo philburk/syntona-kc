@@ -57,9 +57,11 @@ class SegmentedFloatArray(
     // Index table of allocated segments. Only the consumer touches this, so it needs no
     // synchronization, but growing it does allocate. It is sized so that draining a full pool
     // never forces a growth, and any growth that does happen is counted like an empty pool.
+    @Volatile
     private var segments = arrayOfNulls<FloatArray>(
         maxOf(MIN_TABLE_CAPACITY, poolCapacity + initialSegmentCapacity)
     )
+    @Volatile
     private var segmentCount = 0
 
     // Segment pool, used as a ring buffer. Only replenish() writes a slot and only takeSegment()
@@ -157,24 +159,32 @@ class SegmentedFloatArray(
 
     /** Fills `[from, to)` with [value], walking segment by segment. */
     private fun fillRange(from: Int, to: Int, value: Float) {
+        val table = segments
         var index = from
         while (index < to) {
             val offset = offsetOf(index)
             val n = minOf(to - index, segmentSize - offset)
-            segments[segmentOf(index)]!!.fill(value, offset, offset + n)
+            table[segmentOf(index)]!!.fill(value, offset, offset + n)
             index += n
         }
     }
 
     private fun addSegment() {
-        if (segmentCount == segments.size) {
+        val newSegment = takeSegment()
+        val current = segments
+        val count = segmentCount
+        if (count == current.size) {
             // The table can only be grown here, on the consumer thread, because extend() writes
             // into it; letting replenish() reallocate it concurrently would lose those writes.
             // Growth doubles, so it is rare, and it is counted since it does allocate.
             unpooledAllocations++
-            segments = segments.copyOf(segments.size * 2)
+            val grown = current.copyOf(current.size * 2)
+            grown[count] = newSegment
+            segments = grown
+        } else {
+            current[count] = newSegment
         }
-        segments[segmentCount++] = takeSegment()
+        segmentCount = count + 1
     }
 
     /** Consumer side of the pool: takes the oldest pooled segment, or allocates if none. */
@@ -219,13 +229,15 @@ class SegmentedFloatArray(
     /** Value at [index], which must be within `0 until length`. */
     operator fun get(index: Int): Float {
         checkIndex(index)
-        return segments[segmentOf(index)]!![offsetOf(index)]
+        val table = segments
+        return table[segmentOf(index)]!![offsetOf(index)]
     }
 
     /** Sets the value at [index], which must be within `0 until length`. */
     operator fun set(index: Int, value: Float) {
         checkIndex(index)
-        segments[segmentOf(index)]!![offsetOf(index)] = value
+        val table = segments
+        table[segmentOf(index)]!![offsetOf(index)] = value
     }
 
     /**
@@ -235,13 +247,14 @@ class SegmentedFloatArray(
     fun read(startIndex: Int, dest: FloatArray, destOffset: Int, count: Int) {
         checkRange(startIndex, count)
         checkExternal(dest.size, destOffset, count, "dest")
+        val table = segments
         var index = startIndex
         var target = destOffset
         var remaining = count
         while (remaining > 0) {
             val offset = offsetOf(index)
             val n = minOf(remaining, segmentSize - offset)
-            segments[segmentOf(index)]!!.copyInto(dest, target, offset, offset + n)
+            table[segmentOf(index)]!!.copyInto(dest, target, offset, offset + n)
             index += n
             target += n
             remaining -= n
@@ -252,19 +265,47 @@ class SegmentedFloatArray(
     fun read(startIndex: Int, dest: FloatArray) = read(startIndex, dest, 0, dest.size)
 
     /**
+     * Copies [count] values directly from [src] at [srcOffset] into this array starting at [destOffset],
+     * without allocating a temporary full-range buffer. Both ranges must already lie within `0 until length`.
+     */
+    fun copyFrom(src: SegmentedFloatArray, srcOffset: Int, destOffset: Int, count: Int) {
+        if (count == 0) return
+        require(count > 0) { "count must not be negative, was $count" }
+        src.checkRange(srcOffset, count)
+        checkRange(destOffset, count)
+        val srcTable = src.segments
+        val dstTable = segments
+        var remaining = count
+        var srcIdx = srcOffset
+        var dstIdx = destOffset
+        while (remaining > 0) {
+            val sOff = src.offsetOf(srcIdx)
+            val dOff = offsetOf(dstIdx)
+            val n = minOf(remaining, src.segmentSize - sOff, segmentSize - dOff)
+            val sSeg = srcTable[src.segmentOf(srcIdx)]!!
+            val dSeg = dstTable[segmentOf(dstIdx)]!!
+            sSeg.copyInto(dSeg, dOff, sOff, sOff + n)
+            srcIdx += n
+            dstIdx += n
+            remaining -= n
+        }
+    }
+
+    /**
      * Copies [count] values from [src] at [srcOffset] into this array starting at [startIndex].
      * The whole destination range must lie within `0 until length`, so [extend] first.
      */
     fun write(startIndex: Int, src: FloatArray, srcOffset: Int, count: Int) {
         checkRange(startIndex, count)
         checkExternal(src.size, srcOffset, count, "src")
+        val table = segments
         var index = startIndex
         var source = srcOffset
         var remaining = count
         while (remaining > 0) {
             val offset = offsetOf(index)
             val n = minOf(remaining, segmentSize - offset)
-            src.copyInto(segments[segmentOf(index)]!!, offset, source, source + n)
+            src.copyInto(table[segmentOf(index)]!!, offset, source, source + n)
             index += n
             source += n
             remaining -= n
@@ -279,27 +320,35 @@ class SegmentedFloatArray(
      * recording does not have to allocate again. Does not shrink the pool below its capacity.
      */
     fun clear() {
-        for (i in 0 until segmentCount) {
-            val segment = segments[i]!!
-            segments[i] = null
+        length = 0
+        val oldCount = segmentCount
+        segmentCount = 0
+        val table = segments
+        for (i in 0 until oldCount) {
+            val segment = table[i]!!
+            table[i] = null
             segment.fill(0f)
             // Segments beyond the pool's capacity are simply dropped for the collector.
             offerSegment(segment)
         }
-        segmentCount = 0
-        length = 0
     }
 
     override fun readSample(index: Int): AudioSample {
         if (index < 0 || index >= length) return 0f
-        return segments[segmentOf(index)]?.get(offsetOf(index)) ?: 0f
+        val table = segments
+        val segIdx = segmentOf(index)
+        if (segIdx >= table.size) return 0f
+        return table[segIdx]?.get(offsetOf(index)) ?: 0f
     }
 
     override fun writeSample(index: Int, value: AudioSample) = set(index, value)
 
     override fun readDouble(index: Int): Double {
         if (index < 0 || index >= length) return 0.0
-        return (segments[segmentOf(index)]?.get(offsetOf(index)) ?: 0f).toDouble()
+        val table = segments
+        val segIdx = segmentOf(index)
+        if (segIdx >= table.size) return 0.0
+        return (table[segIdx]?.get(offsetOf(index)) ?: 0f).toDouble()
     }
 
     override fun writeDouble(index: Int, value: Double) = set(index, value.toFloat())

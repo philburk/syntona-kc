@@ -6,7 +6,8 @@ import androidx.compose.runtime.setValue
 import com.softsynth.ksyn.util.SampleLoader
 import com.syntona.core.audio.AudioSettings
 import com.syntona.core.audio.SynthKSyn
-import com.syntona.core.audio.writeWavFile
+import com.syntona.core.audio.WavFileWriter
+import com.syntona.util.SegmentedFloatArray
 import com.syntona.core.model.ScoreClock
 import com.syntona.core.model.ScoreTime
 import com.syntona.dataflow.editor.readBinaryFileDirect
@@ -92,14 +93,14 @@ class RecorderModule : Module("recorder"), EngineAware {
     }
 
     /** Sends the recording to "data" and its length, in milliseconds, to "durationMs". */
-    fun sendData() {
-        dataOutput.send(Message.SequentialDataMessage(ScoreClock.now(), unit.recording))
-        sendDuration()
+    fun sendData(data: SegmentedFloatArray = unit.recording) {
+        dataOutput.send(Message.SequentialDataMessage(ScoreClock.now(), data))
+        sendDuration(data)
     }
 
-    private fun sendDuration() {
+    private fun sendDuration(data: SegmentedFloatArray = unit.recording) {
         val rate = if (unit.frameRate > 0.0) unit.frameRate else SynthKSyn.synth.frameRate.toDouble()
-        val durationMs = if (rate > 0.0) unit.length * 1000.0 / rate else 0.0
+        val durationMs = if (rate > 0.0) data.length * 1000.0 / rate else 0.0
         durationOutput.send(Message.FloatValue(ScoreTime.Zero, durationMs))
     }
 
@@ -113,10 +114,9 @@ class RecorderModule : Module("recorder"), EngineAware {
                 isLoadedFromFile = false
                 pendingStopEvent?.cancel()
                 pendingStopEvent = null
-                unit.seek(0)
-                unit.record()
+                val newRecording = unit.record(fromZero = true)
                 startReplenishing()
-                sendData()
+                sendData(newRecording)
             }
             playIn.isKicked -> {
                 pendingStopEvent?.cancel()
@@ -160,23 +160,25 @@ class RecorderModule : Module("recorder"), EngineAware {
         return try {
             val loaded = SampleLoader.loadFloatSample(bytes).toMono()
             val frames = loaded.numFrames
-            val data = FloatArray(frames)
-            loaded.read(0, data, 0, frames)
-            val newRecording = com.syntona.util.SegmentedFloatArray(unit.segmentSize, unit.poolCapacity).apply {
+            val newRecording = SegmentedFloatArray(unit.segmentSize, unit.poolCapacity).apply {
                 frameRate = loaded.frameRate
             }
-            var remaining = frames
-            while (remaining > 0) {
-                val chunk = minOf(remaining, newRecording.segmentSize)
-                newRecording.extend(chunk)
-                remaining -= chunk
+            if (frames > 0) {
+                val chunkBuf = FloatArray(minOf(frames, newRecording.segmentSize))
+                var offset = 0
+                while (offset < frames) {
+                    val chunk = minOf(frames - offset, chunkBuf.size)
+                    loaded.read(offset, chunkBuf, 0, chunk)
+                    newRecording.extend(chunk)
+                    newRecording.write(offset, chunkBuf, 0, chunk)
+                    offset += chunk
+                }
+                newRecording.replenish()
             }
-            newRecording.write(0, data)
-            unit.recording = newRecording
-            unit.seek(0)
+            unit.loadRecording(newRecording)
             isLoadedFromFile = true
             if (path != null) filePath = path
-            sendData()
+            sendData(newRecording)
             true
         } catch (e: Exception) {
             println("Failed to load WAV into RecorderModule: ${e.message}")
@@ -195,14 +197,26 @@ class RecorderModule : Module("recorder"), EngineAware {
 
     fun saveWavFile(path: String): Boolean {
         return try {
-            val startFrame = if (isLoadedFromFile) 0 else (latencySeconds * unit.frameRate).toInt().coerceIn(0, unit.length)
-            val count = unit.length - startFrame
-            val data = FloatArray(count)
-            if (count > 0) {
-                unit.recording.read(startFrame, data, 0, count)
-            }
+            val rec = unit.recording
+            val recLength = rec.length
+            val startFrame = if (isLoadedFromFile) 0 else (latencySeconds * unit.frameRate).toInt().coerceIn(0, recLength)
+            val count = recLength - startFrame
             val sampleRate = if (unit.frameRate > 0.0) unit.frameRate.toInt() else SynthKSyn.synth.frameRate
-            writeWavFile(path, data, sampleRate, 1)
+            val writer = WavFileWriter(path, sampleRate, 1)
+            try {
+                if (count > 0) {
+                    val chunkBuf = FloatArray(minOf(count, rec.segmentSize))
+                    var offset = 0
+                    while (offset < count) {
+                        val chunk = minOf(count - offset, chunkBuf.size)
+                        rec.read(startFrame + offset, chunkBuf, 0, chunk)
+                        writer.writeSamples(chunkBuf, chunk)
+                        offset += chunk
+                    }
+                }
+            } finally {
+                writer.close()
+            }
             filePath = path
             true
         } catch (e: Exception) {

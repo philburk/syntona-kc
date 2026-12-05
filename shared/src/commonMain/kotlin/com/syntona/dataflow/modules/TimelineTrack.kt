@@ -18,6 +18,7 @@ import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
 import com.syntona.dataflow.engine.DataFlowEngine
 import com.syntona.dataflow.engine.ScheduledEvent
+import com.syntona.dataflow.engine.SyntonaCommand
 import com.syntona.dataflow.model.AudioInputJack
 import com.syntona.dataflow.model.AudioOutputJack
 import com.syntona.dataflow.model.InputJack
@@ -1438,11 +1439,24 @@ class AudioTrackUnit(
         }
     }
 
-    fun stopRecording() {
-        applyToAudioThread {
-            isRecording = false
-            recordingArray = null
+    fun stopRecording(
+        expectedArray: SegmentedFloatArray? = null,
+        onStopped: ((finalCursor: Int, wasQueued: Boolean) -> Unit)? = null
+    ) {
+        val engine = synthesisEngine
+        val queued = engine != null && engine.isRunning
+        val action: () -> Unit = {
+            val current = recordingArray
+            val finalCursor = if (expectedArray == null || current === expectedArray) {
+                isRecording = false
+                recordingArray = null
+                recordCursor
+            } else {
+                expectedArray.length
+            }
+            onStopped?.invoke(finalCursor, queued)
         }
+        if (queued) engine.queueCommand(action) else action()
     }
 
     fun playAudio(array: SegmentedFloatArray, startFrame: Int, countFrames: Int, key: Any? = null) {
@@ -1494,11 +1508,12 @@ class AudioTrackUnit(
         if (isRecording) {
             val rec = recordingArray
             if (rec != null) {
-                val shortfall = recordCursor + blockSize - rec.length
+                val cur = recordCursor.coerceIn(0, rec.length)
+                val shortfall = cur + blockSize - rec.length
                 if (shortfall > 0) {
                     rec.extend(shortfall)
                 }
-                var idx = recordCursor
+                var idx = cur
                 for (i in 0 until blockSize) {
                     rec[idx++] = inputs[i]
                 }
@@ -1575,6 +1590,10 @@ class AudioTrack(
     /** The section's audio before recording, which the take is written over. Null if it had none. */
     private var punchInBase: SegmentedFloatArray? = null
     private var recordingIntoNewSection = true
+    private var recordingGeneration = 0L
+
+    @Volatile
+    private var isTornDown = false
 
     fun flushPendingRecordStop() {
         val sec = pendingStopSection ?: return
@@ -1657,6 +1676,7 @@ class AudioTrack(
         }
 
         activeRecordingSection = sec
+        recordingGeneration++
         val audioData = sec.data as? AudioSectionData ?: AudioSectionData().also { sec.data = it }
         val newRec = SegmentedFloatArray(unit.segmentSize, unit.poolCapacity).apply {
             frameRate = if (unit.frameRate > 0.0) unit.frameRate else SynthKSyn.synth.frameRate.toDouble()
@@ -1744,66 +1764,91 @@ class AudioTrack(
     }
 
     fun finishRecording(sec: TrackSection, latencyFrames: Int, stopUnits: Double = timeline.getCurrentTime()) {
-        unit.stopRecording()
         replenishEvent?.cancel()
         replenishEvent = null
 
-        val rawRec = rawRecording ?: run {
-            recordingIntoSection = null
-            return
-        }
+        val rawRec = rawRecording
         val base = punchInBase
         val offset = punchInFrames
+        val intoNewSection = recordingIntoNewSection
+        val gen = recordingGeneration
         rawRecording = null
         punchInBase = null
         punchInFrames = 0
+
+        if (rawRec == null) {
+            unit.stopRecording()
+            recordingIntoSection = null
+            return
+        }
         val data = sec.data as? AudioSectionData ?: run {
+            unit.stopRecording(rawRec)
             recordingIntoSection = null
             return
         }
 
-        // Drop the input latency from the start of the take, then write it at the punch-in point
-        val usableFrames = (unit.recordCursor - latencyFrames).coerceAtLeast(0)
-        val baseLength = base?.length ?: 0
-        val totalFrames = maxOf(baseLength, offset + usableFrames)
-        val result = SegmentedFloatArray(unit.segmentSize, unit.poolCapacity).apply {
-            frameRate = rawRec.frameRate
-        }
-        var rem = totalFrames
-        while (rem > 0) {
-            val chunk = minOf(rem, result.segmentSize)
-            result.extend(chunk) // Zeroed, so a punch-in past the end of the old audio is padded with silence
-            rem -= chunk
-        }
-        if (base != null && baseLength > 0) {
-            val buf = FloatArray(baseLength)
-            base.read(0, buf, 0, baseLength)
-            result.write(0, buf)
-        }
-        if (usableFrames > 0) {
-            val buf = FloatArray(usableFrames)
-            rawRec.read(latencyFrames, buf, 0, usableFrames)
-            result.write(offset, buf)
-        }
-        data.recording = result
-        data.isLoadedFromFile = false
-        data.needsWavWrite = true
-        data.savedWavPath = null
-        data.thumbnail.clear()
-        data.thumbnail.updateFrom(result)
-        // Play the section again, now with the take in it
-        recordingIntoSection = null
-        timeline.onTrackSectionsChanged(this)
+        val targetEngine = engine ?: timeline.getEngine()
 
-        if (sec.repeats == 1) {
-            val frameRate = if (result.frameRate > 0.0) result.frameRate else 44100.0
-            val audioDurationUnits = timeline.secondsToUnits(totalFrames / frameRate)
-            val maxDur = getMaxDuration(sec, timeline.maxTime)
-            sec.duration = if (recordingIntoNewSection) {
-                audioDurationUnits.coerceAtMost(maxDur).coerceAtLeast(MIN_SECTION_DURATION)
+        fun commitFinishedRecording(finalCursor: Int) {
+            if (recordingIntoSection === sec && gen != recordingGeneration) return
+
+            // Drop the input latency from the start of the take, then write it at the punch-in point
+            val usableFrames = (finalCursor.coerceIn(0, rawRec.length) - latencyFrames).coerceAtLeast(0)
+            val baseLength = base?.length ?: 0
+            val totalFrames = maxOf(baseLength, offset + usableFrames)
+            val result = SegmentedFloatArray(unit.segmentSize, unit.poolCapacity).apply {
+                frameRate = rawRec.frameRate
+            }
+            var rem = totalFrames
+            while (rem > 0) {
+                val chunk = minOf(rem, result.segmentSize)
+                result.extend(chunk) // Zeroed, so a punch-in past the end of the old audio is padded with silence
+                rem -= chunk
+            }
+            if (base != null && baseLength > 0) {
+                result.copyFrom(base, 0, 0, baseLength)
+            }
+            if (usableFrames > 0) {
+                result.copyFrom(rawRec, latencyFrames, offset, usableFrames)
+            }
+            data.recording = result
+            data.isLoadedFromFile = false
+            data.needsWavWrite = true
+            data.savedWavPath = null
+            data.thumbnail.clear()
+            data.thumbnail.updateFrom(result)
+            // Play the section again, now with the take in it
+            if (recordingIntoSection === sec && gen == recordingGeneration) {
+                recordingIntoSection = null
+            }
+            if (!isTornDown) {
+                timeline.onTrackSectionsChanged(this)
+            }
+
+            if (sec.repeats == 1) {
+                val frameRate = if (result.frameRate > 0.0) result.frameRate else 44100.0
+                val audioDurationUnits = timeline.secondsToUnits(totalFrames / frameRate)
+                val maxDur = getMaxDuration(sec, timeline.maxTime)
+                sec.duration = if (intoNewSection) {
+                    audioDurationUnits.coerceAtMost(maxDur).coerceAtLeast(MIN_SECTION_DURATION)
+                } else {
+                    // Punching in never shortens a section, it only grows to fit a take that ran past its end
+                    maxOf(sec.duration, audioDurationUnits).coerceAtMost(maxDur)
+                }
+            }
+        }
+
+        unit.stopRecording(rawRec) { finalCursor, wasQueued ->
+            if (!wasQueued || targetEngine == null) {
+                commitFinishedRecording(finalCursor)
             } else {
-                // Punching in never shortens a section, it only grows to fit a take that ran past its end
-                maxOf(sec.duration, audioDurationUnits).coerceAtMost(maxDur)
+                targetEngine.post(object : SyntonaCommand {
+                    override val isUndoable = false
+                    override fun execute() {
+                        commitFinishedRecording(finalCursor)
+                    }
+                    override fun undo() {}
+                })
             }
         }
     }
@@ -1875,6 +1920,7 @@ class AudioTrack(
     }
 
     override fun teardown() {
+        isTornDown = true
         onPlaybackStop()
         flushPendingRecordStop()
         recordingIntoSection = null
