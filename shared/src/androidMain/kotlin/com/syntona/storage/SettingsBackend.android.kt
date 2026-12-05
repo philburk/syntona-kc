@@ -37,7 +37,17 @@ class AndroidSettingsBackend : SettingsBackend {
         return File(context.filesDir, "settings")
     }
 
-    private fun fileFor(name: String): File? = directory()?.let { File(it, "$name.properties") }
+    private fun fileFor(name: String, suffix: String = ".properties"): File? {
+        val safeName = validateSettingsName(name)
+        val dir = directory() ?: return null
+        val rootCanonical = dir.canonicalPath
+        val prefix = if (rootCanonical.endsWith(File.separator)) rootCanonical else rootCanonical + File.separator
+        val candidate = File(dir, "$safeName$suffix")
+        require(candidate.canonicalPath.startsWith(prefix)) {
+            "Settings path escapes settings directory: '$name'"
+        }
+        return candidate
+    }
 
     override fun read(name: String): String? {
         val file = fileFor(name) ?: return fallback.read(name)
@@ -55,9 +65,9 @@ class AndroidSettingsBackend : SettingsBackend {
             fallback.write(name, text)
             return
         }
+        val temp = fileFor(name, ".properties.tmp")!!
         try {
             file.parentFile?.mkdirs()
-            val temp = File(file.parentFile, "$name.properties.tmp")
             temp.writeText(text)
             if (!temp.renameTo(file)) {
                 file.delete()

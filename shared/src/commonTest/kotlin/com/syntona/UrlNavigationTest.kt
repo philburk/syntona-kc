@@ -96,5 +96,11 @@ class UrlNavigationTest {
         assertFalse(isAllowedExternalUrl("file:///etc/passwd"))
         assertFalse(isAllowedExternalUrl("data:text/html,<script>alert(1)</script>"))
         assertFalse(isAllowedExternalUrl("https://example.com/\nfoo"))
+        assertFalse(isAllowedExternalUrl("https://"))
+        assertFalse(isAllowedExternalUrl("https:///etc/passwd"))
+        assertFalse(isAllowedExternalUrl("http://?q=1"))
+        assertFalse(isAllowedExternalUrl("https://example.com/a b"))
+        assertFalse(isAllowedExternalUrl("-a Calculator"))
+        assertFalse(isAllowedExternalUrl("https://example.com/\u007F"))
     }
 }

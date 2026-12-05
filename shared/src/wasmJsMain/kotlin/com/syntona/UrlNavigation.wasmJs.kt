@@ -230,9 +230,10 @@ actual fun setUrlPatchPath(path: String?) {
 }
 
 actual fun openUrlInBrowser(url: String) {
-    if (!isAllowedExternalUrl(url)) return
+    val trimmed = url.trim()
+    if (!isAllowedExternalUrl(trimmed)) return
     try {
-        window.open(url, "_blank", "noopener,noreferrer")
+        window.open(trimmed, "_blank", "noopener,noreferrer")
     } catch (e: Throwable) {
         println("Failed to open URL: ${e.message}")
     }

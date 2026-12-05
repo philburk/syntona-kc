@@ -2,9 +2,12 @@ package com.syntona.dataflow.editor
 
 import com.syntona.storage.SettingsStore
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FileDialogsJvmTest {
@@ -265,6 +268,84 @@ class FileDialogsJvmTest {
             assertEquals(null, FileState.currentFilePath.takeIf { FileState.isResource })
         } finally {
             FileState.removeDocument(document)
+        }
+    }
+
+    @Test
+    fun testContainmentAndTraversalGuardsRejectEscapes() {
+        val tempRoot = Files.createTempDirectory("syntona-containment").toFile()
+        try {
+            val root = File(tempRoot, "resources").apply { mkdirs() }
+            val insideDir = File(root, "examples").apply { mkdirs() }
+            val insideFile = File(insideDir, "tone.json").apply { writeText("{}") }
+            val outsideFile = File(tempRoot, "secret.txt").apply { writeText("secret") }
+
+            val contained = resolveContainedFile(root, "examples/tone.json")
+            assertNotNull(contained)
+            assertEquals(insideFile.canonicalPath, contained.canonicalPath)
+
+            assertNull(resolveContainedFile(root, "../secret.txt"))
+            assertNull(resolveContainedFile(root, "examples/../../secret.txt"))
+            assertNull(resolveContainedFile(root, outsideFile.absolutePath))
+            assertNull(resolveContainedFile(root, "/etc/passwd"))
+            assertNull(resolveContainedFile(root, "examples/\u0000evil.json"))
+            assertNull(resolveContainedFile(root, ""))
+
+            // Symlink escaping outside root must be rejected by canonical containment.
+            val symlink = File(root, "escape_link.txt")
+            val linkCreated = try {
+                Files.createSymbolicLink(symlink.toPath(), outsideFile.toPath())
+                true
+            } catch (_: UnsupportedOperationException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+            if (linkCreated) {
+                assertNull(resolveContainedFile(root, "escape_link.txt"))
+            }
+
+            assertNull(resolveResourceDirectory(root, "../../etc/passwd"))
+            assertNull(resolveResourceDirectory(root, "/etc/passwd"))
+
+            // saveResourceFileDirectUnder writes contained paths and refuses escapes or null root.
+            val saved = saveResourceFileDirectUnder(root, "examples/saved.json", "{\"ok\":true}")
+            assertNotNull(saved)
+            assertEquals("{\"ok\":true}", saved.readText())
+            assertNull(saveResourceFileDirectUnder(null, "examples/nope.json", "{}"))
+            assertNull(saveResourceFileDirectUnder(root, "../pwned.txt", "bad"))
+            assertFalse(File(tempRoot, "pwned.txt").exists())
+            assertNull(saveResourceFileDirectUnder(root, outsideFile.absolutePath, "bad"))
+            assertEquals("secret", outsideFile.readText())
+
+            // readResourceFileDirectFromRoots reads contained resources and refuses escapes.
+            assertEquals("{}", readResourceFileDirectFromRoots(listOf(root), "examples/tone.json"))
+            assertNull(readResourceFileDirectFromRoots(listOf(root), "../secret.txt"))
+            assertNull(readResourceFileDirectFromRoots(listOf(root), outsideFile.absolutePath))
+            assertNull(readResourceFileDirect(outsideFile.absolutePath))
+            assertNull(readResourceFileDirect("../secret.txt"))
+
+            // resolveReadableFile blocks traversal (relative and resolved-absolute), allows contained & clean absolute.
+            val patchDir = File(tempRoot, "patches").apply { mkdirs() }
+            val patchFile = File(patchDir, "song.sntn").apply { writeText("{}") }
+            val wavBesidePatch = File(patchDir, "kick.wav").apply { writeText("wav") }
+
+            assertNull(resolveReadableFile("../secret.txt", patchFile.absolutePath, listOf(root), tempRoot))
+            assertNull(resolveReadableFile("${patchDir.absolutePath}/../secret.txt", patchFile.absolutePath, listOf(root), tempRoot))
+            assertEquals(
+                wavBesidePatch.canonicalPath,
+                resolveReadableFile("kick.wav", patchFile.absolutePath, listOf(root), tempRoot)?.canonicalPath
+            )
+            assertEquals(
+                insideFile.canonicalPath,
+                resolveReadableFile("examples/tone.json", patchFile.absolutePath, listOf(root), tempRoot)?.canonicalPath
+            )
+            assertEquals(
+                outsideFile.canonicalPath,
+                resolveReadableFile(outsideFile.absolutePath, patchFile.absolutePath, listOf(root), tempRoot)?.canonicalPath
+            )
+        } finally {
+            tempRoot.deleteRecursively()
         }
     }
 }

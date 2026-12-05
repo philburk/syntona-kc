@@ -19,7 +19,16 @@ class DesktopSettingsBackend(
     private val directory: File = defaultSettingsDirectory()
 ) : SettingsBackend {
 
-    private fun fileFor(name: String) = File(directory, "$name.properties")
+    private fun fileFor(name: String, suffix: String = ".properties"): File {
+        val safeName = validateSettingsName(name)
+        val rootPath = directory.canonicalFile.toPath()
+        val candidate = File(directory, "$safeName$suffix")
+        val candidatePath = candidate.canonicalFile.toPath()
+        require(candidatePath.startsWith(rootPath) && candidatePath != rootPath) {
+            "Settings path escapes settings directory: '$name'"
+        }
+        return candidate
+    }
 
     override fun read(name: String): String? {
         val file = fileFor(name)
@@ -33,11 +42,11 @@ class DesktopSettingsBackend(
 
     override fun write(name: String, text: String) {
         val file = fileFor(name)
+        val temp = fileFor(name, ".properties.tmp")
         try {
             directory.mkdirs()
             // Write to a temporary file and swap it in, so that being interrupted partway cannot
             // leave a truncated settings file behind.
-            val temp = File(directory, "$name.properties.tmp")
             temp.writeText(text)
             if (!temp.renameTo(file)) {
                 // Windows will not rename onto an existing file.
@@ -53,8 +62,9 @@ class DesktopSettingsBackend(
     }
 
     override fun delete(name: String) {
+        val file = fileFor(name)
         try {
-            fileFor(name).delete()
+            file.delete()
         } catch (e: Exception) {
             println("Could not delete settings file for $name: ${e.message}")
         }

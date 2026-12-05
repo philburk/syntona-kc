@@ -59,6 +59,33 @@ internal fun defaultResourceFileName(documentName: String): String =
 internal fun withPatchExtension(path: String, defaultSuffix: String): String =
     if (PATCH_SUFFIXES.any { path.endsWith(it, ignoreCase = true) }) path else path + defaultSuffix
 
+internal fun hasParentTraversal(path: String): Boolean {
+    if (path.indexOf('\u0000') >= 0) return true
+    return path.replace('\\', '/').split('/').any { it == ".." }
+}
+
+internal fun resolveContainedFile(root: File, relativePath: String): File? {
+    val trimmed = relativePath.trim()
+    if (trimmed.isEmpty() || hasParentTraversal(trimmed)) return null
+    if (File(trimmed).isAbsolute || trimmed.startsWith('/') || trimmed.startsWith('\\')) return null
+    return try {
+        val rootPath = root.canonicalFile.toPath()
+        val candidate = File(root, trimmed)
+        val candidatePath = candidate.canonicalFile.toPath()
+        if (candidatePath.startsWith(rootPath) && candidatePath != rootPath) candidate else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun resourceRoots(): List<File> = listOfNotNull(
+    resourceRootDirectory,
+    lastResourceDirectory,
+    File("src/commonMain/composeResources/files"),
+    File("shared/src/commonMain/composeResources/files"),
+    File("../shared/src/commonMain/composeResources/files")
+)
+
 /**
  * Turns a resource path such as `examples/wavey_square.sntn` into the directory it lives in,
  * so that saving a loaded example starts in the folder it came from rather than the resource
@@ -66,7 +93,17 @@ internal fun withPatchExtension(path: String, defaultSuffix: String): String =
  */
 internal fun resolveResourceDirectory(root: File?, relativePath: String?): File? {
     if (root == null || relativePath.isNullOrEmpty()) return null
-    return File(root, relativePath).parentFile?.takeIf { it.isDirectory }
+    val resolved = resolveContainedFile(root, relativePath) ?: return null
+    val parent = resolved.parentFile ?: return null
+    return try {
+        if (parent.canonicalFile.toPath().startsWith(root.canonicalFile.toPath())) {
+            parent.takeIf { it.isDirectory }
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
 }
 
 internal fun resolveInitialDocumentDirectory(settings: SettingsStore = SettingsStore.default): File {
@@ -278,7 +315,16 @@ actual fun saveFileDirect(path: String, content: String) {
     val parent = file.parentFile
     if (parent != null) {
         val resourceDir = lastResourceDirectory
-        if (resourceDir != null && file.absolutePath.startsWith(resourceDir.absolutePath)) {
+        val isUnderResourceDir = if (resourceDir != null) {
+            try {
+                file.canonicalFile.toPath().startsWith(resourceDir.canonicalFile.toPath())
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            false
+        }
+        if (isUnderResourceDir) {
             lastResourceDirectory = parent
         } else {
             updateLastDocumentDirectory(parent)
@@ -286,15 +332,17 @@ actual fun saveFileDirect(path: String, content: String) {
     }
 }
 
-actual fun saveResourceFileDirect(relativePath: String, content: String) {
-    val root = resourceRootDirectory ?: lastResourceDirectory
-    val file = if (root != null) {
-        File(root, relativePath)
-    } else {
-        File(relativePath)
-    }
+internal fun saveResourceFileDirectUnder(root: File?, relativePath: String, content: String): File? {
+    if (root == null) return null
+    val file = resolveContainedFile(root, relativePath) ?: return null
     file.parentFile?.mkdirs()
     file.writeText(content)
+    return file
+}
+
+actual fun saveResourceFileDirect(relativePath: String, content: String) {
+    val root = resourceRootDirectory ?: lastResourceDirectory
+    saveResourceFileDirectUnder(root, relativePath, content)
 }
 
 actual fun chooseWavRecordFile(defaultName: String, onSelected: (path: String) -> Unit) {
@@ -341,22 +389,35 @@ actual fun chooseWavOpenFile(onSelected: (path: String) -> Unit) {
     }
 }
 
-actual fun readFileDirect(path: String): String? {
-    val candidates = listOfNotNull(
-        File(path),
-        FileState.currentFilePath?.let { File(File(it).parentFile, path) },
-        resourceRootDirectory?.let { File(it, path) },
-        lastResourceDirectory?.let { File(it, path) },
-        File("src/commonMain/composeResources/files/$path"),
-        File("shared/src/commonMain/composeResources/files/$path"),
-        File("../shared/src/commonMain/composeResources/files/$path")
-    )
-    for (file in candidates) {
-        if (file.exists() && file.isFile) {
-            return try { file.readText() } catch (_: Exception) { null }
+internal fun resolveReadableFile(
+    path: String,
+    currentFilePath: String? = FileState.currentFilePath,
+    roots: List<File> = resourceRoots(),
+    workingDirectory: File = File("."),
+): File? {
+    val trimmed = path.trim()
+    if (trimmed.isEmpty() || hasParentTraversal(trimmed)) return null
+    if (File(trimmed).isAbsolute || trimmed.startsWith('/') || trimmed.startsWith('\\')) {
+        val direct = File(trimmed)
+        return direct.takeIf { it.exists() && it.isFile }
+    }
+    val searchRoots = buildList {
+        currentFilePath?.let { File(it).parentFile }?.let(::add)
+        addAll(roots)
+        add(workingDirectory)
+    }
+    for (root in searchRoots) {
+        val candidate = resolveContainedFile(root, trimmed)
+        if (candidate != null && candidate.exists() && candidate.isFile) {
+            return candidate
         }
     }
     return null
+}
+
+actual fun readFileDirect(path: String): String? {
+    val file = resolveReadableFile(path) ?: return null
+    return try { file.readText() } catch (_: Exception) { null }
 }
 
 actual fun readRecentPatchFile(path: String, onResult: (content: String?) -> Unit) {
@@ -364,37 +425,29 @@ actual fun readRecentPatchFile(path: String, onResult: (content: String?) -> Uni
 }
 
 actual fun readBinaryFileDirect(path: String): ByteArray? {
-    val candidates = listOfNotNull(
-        File(path),
-        FileState.currentFilePath?.let { File(File(it).parentFile, path) },
-        resourceRootDirectory?.let { File(it, path) },
-        lastResourceDirectory?.let { File(it, path) },
-        File("src/commonMain/composeResources/files/$path"),
-        File("shared/src/commonMain/composeResources/files/$path"),
-        File("../shared/src/commonMain/composeResources/files/$path")
-    )
-    for (file in candidates) {
-        if (file.exists() && file.isFile) {
-            return try { file.readBytes() } catch (_: Exception) { null }
+    val file = resolveReadableFile(path) ?: return null
+    return try { file.readBytes() } catch (_: Exception) { null }
+}
+
+internal fun readResourceFileDirectFromRoots(roots: List<File>, relativePath: String): String? {
+    val trimmed = relativePath.trim()
+    if (trimmed.isEmpty() || hasParentTraversal(trimmed)) return null
+    if (File(trimmed).isAbsolute || trimmed.startsWith('/') || trimmed.startsWith('\\')) return null
+    for (root in roots) {
+        val file = resolveContainedFile(root, trimmed)
+        if (file != null && file.exists() && file.isFile) {
+            return try { file.readText() } catch (_: Exception) { null }
         }
     }
     return null
 }
 
 actual fun readResourceFileDirect(relativePath: String): String? {
-    val candidates = listOfNotNull(
-        resourceRootDirectory?.let { File(it, relativePath) },
-        lastResourceDirectory?.let { File(it, relativePath) },
-        File("src/commonMain/composeResources/files/$relativePath"),
-        File("shared/src/commonMain/composeResources/files/$relativePath"),
-        File("../shared/src/commonMain/composeResources/files/$relativePath")
-    )
-    for (file in candidates) {
-        if (file.exists() && file.isFile) {
-            return try { file.readText() } catch (_: Exception) { null }
-        }
-    }
-    val stem = relativePath.substringAfterLast('/').substringBeforeLast(".json").substringBeforeLast(SYNTONA_FILE_SUFFIX)
+    val trimmed = relativePath.trim()
+    if (trimmed.isEmpty() || hasParentTraversal(trimmed)) return null
+    if (File(trimmed).isAbsolute || trimmed.startsWith('/') || trimmed.startsWith('\\')) return null
+    readResourceFileDirectFromRoots(resourceRoots(), trimmed)?.let { return it }
+    val stem = trimmed.substringAfterLast('/').substringBeforeLast(".json").substringBeforeLast(SYNTONA_FILE_SUFFIX)
     return com.syntona.dataflow.registry.InstrumentRegistry.instrumentJsonCache[stem]
         ?: com.syntona.dataflow.registry.SoundRegistry.soundJsonCache[stem]
 }

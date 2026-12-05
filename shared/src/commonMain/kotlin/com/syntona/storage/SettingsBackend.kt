@@ -23,6 +23,21 @@ interface SettingsBackend {
     fun delete(name: String)
 }
 
+private val VALID_SETTINGS_NAME = Regex("^[A-Za-z0-9._-]+$")
+
+internal fun validateSettingsName(name: String): String {
+    require(
+        name.isNotEmpty() &&
+            name != "." &&
+            name != ".." &&
+            !name.contains("..") &&
+            VALID_SETTINGS_NAME.matches(name)
+    ) {
+        "Invalid settings document name: '$name'"
+    }
+    return name
+}
+
 /** The [SettingsBackend] for the platform the app is running on. */
 expect fun platformSettingsBackend(): SettingsBackend
 

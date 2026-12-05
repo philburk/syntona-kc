@@ -5,6 +5,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -96,5 +97,22 @@ class DesktopSettingsBackendTest {
         assertTrue(path.endsWith("settings"), "unexpected path: $path")
         // It must be an absolute location, not relative to the working directory.
         assertTrue(defaultDirectory.isAbsolute, "unexpected path: $path")
+    }
+
+    @Test
+    fun testInvalidOrEscapingNamesAreRejected() {
+        val outsideFile = File(directory.parentFile, "${directory.name}-outside.properties")
+        outsideFile.writeText("untouched=1\n")
+        try {
+            val badNames = listOf("../${directory.name}-outside", "sub/file", "sub\\file", "..", ".", "", "bad name", "a..b")
+            for (bad in badNames) {
+                assertFailsWith<IllegalArgumentException>("read should reject '$bad'") { backend.read(bad) }
+                assertFailsWith<IllegalArgumentException>("write should reject '$bad'") { backend.write(bad, "pwn=1\n") }
+                assertFailsWith<IllegalArgumentException>("delete should reject '$bad'") { backend.delete(bad) }
+            }
+            assertEquals("untouched=1\n", outsideFile.readText())
+        } finally {
+            outsideFile.delete()
+        }
     }
 }

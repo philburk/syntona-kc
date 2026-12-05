@@ -16,13 +16,18 @@ internal fun isValidBase64UrlPayload(
     return true
 }
 
-/** Returns true only for http/https URLs without control characters. */
+/** Returns true only for http/https URLs with a non-empty authority and no whitespace or control characters. */
 fun isAllowedExternalUrl(url: String): Boolean {
     val trimmed = url.trim()
     if (trimmed.isEmpty()) return false
-    if (trimmed.any { it < ' ' }) return false
-    return trimmed.startsWith("https://", ignoreCase = true) ||
-        trimmed.startsWith("http://", ignoreCase = true)
+    if (trimmed.any { it <= ' ' || it == '\u007F' }) return false
+    val afterScheme = when {
+        trimmed.startsWith("https://", ignoreCase = true) -> trimmed.substring(8)
+        trimmed.startsWith("http://", ignoreCase = true) -> trimmed.substring(7)
+        else -> return false
+    }
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    return authority.isNotEmpty()
 }
 
 /**
