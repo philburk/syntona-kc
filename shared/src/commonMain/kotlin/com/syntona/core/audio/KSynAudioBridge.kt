@@ -40,7 +40,16 @@ class KSynAudioBridge(val synth: Synthesizer): AudioStreamManager() {
     val STEREO_CHANNELS = 2
 
     @Volatile
-    var recordingFifo: AudioFifo? = null
+    internal var recordingSink: RecordingSink? = null
+
+    val recordingFifo: AudioFifo?
+        get() = recordingSink?.fifo
+
+    internal fun clearRecordingSinkIfMatches(sink: RecordingSink) {
+        if (recordingSink === sink) {
+            recordingSink = null
+        }
+    }
 
     @Volatile
     var duplexMode: DuplexMode = DuplexMode.IDLE
@@ -154,12 +163,7 @@ class KSynAudioBridge(val synth: Synthesizer): AudioStreamManager() {
                     }
                 }
 
-                recordingFifo?.let { fifo ->
-                    if (KSynRecorder.isRecordingActive && fifo.available() + stereoBuffer.size > fifo.size()) {
-                        KSynRecorder.hasSkippedSamples = true
-                    }
-                    fifo.write(stereoBuffer)
-                }
+                recordingSink?.writeFromAudioThread(stereoBuffer)
 
                 val framesToWrite = stereoBuffer.size / STEREO_CHANNELS
 
