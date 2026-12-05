@@ -5,9 +5,11 @@ import com.softsynth.ksyn.ports.UnitOutputPort
 import com.softsynth.ksyn.shared.time.TimeStamp
 import com.softsynth.ksyn.unitgen.PassThrough
 import com.softsynth.ksyn.unitgen.UnitGenerator
+import com.softsynth.ksyn.voices.OnOffAllocator
 import com.softsynth.ksyn.voices.PitchedVoice
 import com.softsynth.ksyn.voices.PolyphonicInstrument
 import com.syntona.core.audio.SynthKSyn
+import com.syntona.core.model.ScoreTime
 import com.syntona.export.SourceExporter
 import com.syntona.dataflow.engine.DataFlowEngine
 import com.syntona.dataflow.engine.ScheduledEvent
@@ -29,6 +31,8 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
     var voices: Array<PolyPatchVoice> = emptyArray()
         private set
 
+    private var voiceAllocator: OnOffAllocator<PolyPatchVoice>? = null
+
     var isInitialized = false
         private set
 
@@ -37,8 +41,6 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
     private val pendingNoteOffs = mutableMapOf<Int, ScheduledEvent>()
 
     internal val auxMixers = mutableMapOf<String, PassThrough>()
-
-    internal var nextNoteDuration: Double = DEFAULT_NOTE_DURATION_SECONDS
 
     init {
         // Setup graphState lifecycle callbacks to sync edits to background voices
@@ -148,6 +150,7 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         this.isStereo = isStereo
         this.maxVoices = maxVoices
         this.voices = Array(maxVoices) { i -> PolyPatchVoice(i, this) }
+        this.voiceAllocator = OnOffAllocator(this.voices)
 
         val currentEngine = graphState.engine
         if (currentEngine != null) {
@@ -322,24 +325,24 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
     override fun onMessageReceived(jack: InputJack, msg: Message) {
         if (jack === voiceInputJack) {
             if (msg is Message.VoiceMessage) {
-                val instrument = polyphonicInstrument ?: return
+                val allocator = voiceAllocator ?: return
                 val timeStamp = SynthKSyn.synth.createTimeStamp()
                 when (msg.opcode) {
                     Message.VoiceOpcode.NOTE_ON -> {
                         pendingNoteOffs.remove(msg.tag)?.cancel()
-                        SynthKSyn.synth.queueCommand { nextNoteDuration = DEFAULT_NOTE_DURATION_SECONDS }
-                        instrument.noteOn(msg.tag, msg.value, msg.extra, timeStamp)
+                        val voice = allocator.on(msg.tag, msg.value)
+                        voice.dispatchNoteOn(msg.value, msg.extra, DEFAULT_NOTE_DURATION_SECONDS, msg.time, timeStamp)
                     }
                     Message.VoiceOpcode.NOTE_OFF -> {
                         pendingNoteOffs.remove(msg.tag)?.cancel()
-                        instrument.noteOff(msg.tag, timeStamp)
+                        allocator.off(msg.tag)?.dispatchNoteOff(msg.time, timeStamp)
                     }
                     Message.VoiceOpcode.NOTE -> {
                         pendingNoteOffs.remove(msg.tag)?.cancel()
                         val durSec = msg.duration.coerceAtLeast(0.0)
-                        SynthKSyn.synth.queueCommand { nextNoteDuration = durSec }
-                        instrument.noteOn(msg.tag, msg.value, msg.extra, timeStamp)
-                        val offTime = msg.time + com.syntona.core.model.ScoreTime.fromSeconds(durSec)
+                        val voice = allocator.on(msg.tag, msg.value)
+                        voice.dispatchNoteOn(msg.value, msg.extra, durSec, msg.time, timeStamp)
+                        val offTime = msg.time + ScoreTime.fromSeconds(durSec)
                         val e = graphState.engine
                         if (e != null) {
                             var scheduled: ScheduledEvent? = null
@@ -348,24 +351,24 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                                     pendingNoteOffs.remove(msg.tag)
                                 }
                                 val offStamp = SynthKSyn.synth.createTimeStamp()
-                                instrument.noteOff(msg.tag, offStamp)
+                                voiceAllocator?.off(msg.tag)?.dispatchNoteOff(offTime, offStamp)
                             }
                             pendingNoteOffs[msg.tag] = scheduled
                         } else {
-                            instrument.noteOff(msg.tag, timeStamp)
+                            allocator.off(msg.tag)?.dispatchNoteOff(offTime, timeStamp)
                         }
                     }
                     Message.VoiceOpcode.CONTROL_CHANGE -> {
-                        setVoicePort(msg.tag, "control${msg.extra.toInt()}", msg.value, timeStamp)
+                        setVoicePort(msg.tag, "control${msg.extra.toInt()}", msg.value, msg.time, timeStamp)
                     }
                     Message.VoiceOpcode.PRESSURE -> {
-                        setVoicePort(msg.tag, "pressure", msg.value, timeStamp)
+                        setVoicePort(msg.tag, "pressure", msg.value, msg.time, timeStamp)
                     }
                     Message.VoiceOpcode.PITCH_BEND -> {
-                        setVoicePitchBend(msg.tag, msg.value, timeStamp)
+                        setVoicePitchBend(msg.tag, msg.value, msg.time, timeStamp)
                     }
                     Message.VoiceOpcode.PROGRAM_CHANGE -> {
-                        setVoicePort(msg.tag, "program", msg.value, timeStamp)
+                        setVoicePort(msg.tag, "program", msg.value, msg.time, timeStamp)
                     }
                 }
             }
@@ -391,29 +394,23 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         super.onMessageReceived(jack, msg)
     }
 
-    private fun setVoicePort(tag: Int, portName: String, value: Double, timeStamp: TimeStamp) {
-        val instrument = polyphonicInstrument ?: return
+    private fun setVoicePort(tag: Int, portName: String, value: Double, msgTime: ScoreTime, timeStamp: TimeStamp) {
         if (tag == -1) {
-            SynthKSyn.synth.queueCommand {
-                for (voice in instrument.voices) {
-                    voice.setPort(portName, value.toFloat(), timeStamp)
-                }
+            for (voice in voices) {
+                voice.dispatchSetPort(portName, value, msgTime, timeStamp)
             }
         } else {
-            instrument.setPort(tag, portName, value, timeStamp)
+            voiceAllocator?.findVoice(tag)?.dispatchSetPort(portName, value, msgTime, timeStamp)
         }
     }
 
-    private fun setVoicePitchBend(tag: Int, value: Double, timeStamp: TimeStamp) {
-        val instrument = polyphonicInstrument ?: return
+    private fun setVoicePitchBend(tag: Int, value: Double, msgTime: ScoreTime, timeStamp: TimeStamp) {
         if (tag == -1) {
-            SynthKSyn.synth.queueCommand {
-                for (voice in voices) {
-                    voice.setPitchBend(value, timeStamp)
-                }
+            for (voice in voices) {
+                voice.dispatchSetPitchBend(value, msgTime, timeStamp)
             }
         } else {
-            instrument.setPitchBend(tag, value, timeStamp)
+            voiceAllocator?.findVoice(tag)?.dispatchSetPitchBend(value, msgTime, timeStamp)
         }
     }
 
@@ -1130,6 +1127,8 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
     override fun teardown() {
         pendingNoteOffs.values.forEach { it.cancel() }
         pendingNoteOffs.clear()
+        voiceAllocator?.allOff()
+        voiceAllocator = null
         val instrument = polyphonicInstrument
         if (instrument != null) {
             if (instrument.isStartRequired) {

@@ -10,6 +10,8 @@ import com.softsynth.ksyn.unitgen.UnitGenerator
 import com.softsynth.ksyn.voices.PitchedVoice
 import com.syntona.core.audio.SynthKSyn
 import com.syntona.core.model.ScoreClock
+import com.syntona.core.model.ScoreTime
+import com.syntona.dataflow.engine.SyntonaCommand
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 
@@ -74,25 +76,83 @@ class PolyPatchVoice(
     }
 
     override fun noteOn(pitch: Double, amplitude: Double, timeStamp: TimeStamp) {
-        voiceCircuit.isEnabled = true
+        postOrRunOnEngine {
+            dispatchNoteOn(pitch, amplitude, PolyPatchModule.DEFAULT_NOTE_DURATION_SECONDS, ScoreTime.Zero, timeStamp)
+        }
+    }
+
+    override fun noteOff(timeStamp: TimeStamp) {
+        postOrRunOnEngine {
+            dispatchNoteOff(ScoreTime.Zero, timeStamp)
+        }
+    }
+
+    override fun setPitchBend(pitchBend: Double, timeStamp: TimeStamp) {
+        postOrRunOnEngine {
+            dispatchSetPitchBend(pitchBend, ScoreTime.Zero, timeStamp)
+        }
+    }
+
+    override fun setPort(portName: String, value: AudioSample, timeStamp: TimeStamp) {
+        postOrRunOnEngine {
+            dispatchSetPort(portName, value.toDouble(), ScoreTime.Zero, timeStamp)
+        }
+    }
+
+    fun setPressure(value: Double, timeStamp: TimeStamp) {
+        postOrRunOnEngine {
+            dispatchSetPort("pressure", value, ScoreTime.Zero, timeStamp)
+        }
+    }
+
+    fun setProgram(value: Double, timeStamp: TimeStamp) {
+        postOrRunOnEngine {
+            dispatchSetPort("program", value, ScoreTime.Zero, timeStamp)
+        }
+    }
+
+    /** Runs [action] on the DataFlowEngine thread so Compose state and dataflow modules are never touched on the audio thread. */
+    private inline fun postOrRunOnEngine(crossinline action: () -> Unit) {
+        val e = graphState.engine ?: parentPolyPatch.graphState.engine
+        if (e != null) {
+            e.post(object : SyntonaCommand {
+                override val isUndoable = false
+                override fun execute() = action()
+                override fun undo() {}
+            })
+        } else {
+            action()
+        }
+    }
+
+    /** Executes voice dataflow initialization for a note-on on the DataFlowEngine thread. */
+    internal fun dispatchNoteOn(
+        pitch: Double,
+        amplitude: Double,
+        duration: Double,
+        msgTime: ScoreTime,
+        timeStamp: TimeStamp,
+    ) {
+        SynthKSyn.synth.queueCommand {
+            voiceCircuit.isEnabled = true
+        }
         this.currentPitch = pitch
         this.currentAmplitude = amplitude
-        val duration = parentPolyPatch.nextNoteDuration
         this.currentDuration = duration
-        val now = ScoreClock.now()
+        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
 
         // 1. Dispatch duration (in seconds)
         val durMod = findVoiceSpecialInput("duration")
         when (durMod) {
             is InputModule -> durMod.receive(Message.FloatValue(now, duration))
-            is AudioInputModule -> durMod.passThrough.input.setValueInternal(0, duration.toFloat())
+            is AudioInputModule -> durMod.passThrough.input.set(0, duration.toFloat())
         }
 
         // 2. Dispatch amplitude
         val ampMod = findVoiceSpecialInput("amplitude")
         when (ampMod) {
             is InputModule -> ampMod.receive(Message.FloatValue(now, amplitude))
-            is AudioInputModule -> ampMod.passThrough.input.setValueInternal(0, amplitude.toFloat())
+            is AudioInputModule -> ampMod.passThrough.input.set(0, amplitude.toFloat())
         }
 
         // 3. Dispatch pitch
@@ -100,13 +160,13 @@ class PolyPatchVoice(
         val pitchMod = findVoiceSpecialInput("pitch")
         when (pitchMod) {
             is InputModule -> pitchMod.receive(Message.FloatValue(now, totalPitch))
-            is AudioInputModule -> pitchMod.passThrough.input.setValueInternal(0, totalPitch.toFloat())
+            is AudioInputModule -> pitchMod.passThrough.input.set(0, totalPitch.toFloat())
         }
 
         // 4. Dispatch gate (high) if legacy/custom gate module exists
         val gateMod = findVoiceSpecialInput("gate")
         when (gateMod) {
-            is AudioInputModule -> gateMod.passThrough.input.setValueInternal(0, 1.0f)
+            is AudioInputModule -> gateMod.passThrough.input.set(0, 1.0f)
             is InputModule -> gateMod.receive(Message.FloatValue(now, 1.0))
         }
 
@@ -117,8 +177,9 @@ class PolyPatchVoice(
         }
     }
 
-    override fun noteOff(timeStamp: TimeStamp) {
-        val now = ScoreClock.now()
+    /** Executes voice dataflow note-off release on the DataFlowEngine thread. */
+    internal fun dispatchNoteOff(msgTime: ScoreTime, timeStamp: TimeStamp) {
+        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
 
         // 1. Dispatch "off" event
         val offMod = findVoiceSpecialInput("off")
@@ -129,37 +190,31 @@ class PolyPatchVoice(
         // 2. Dispatch gate (low) if legacy/custom gate module exists
         val gateMod = findVoiceSpecialInput("gate")
         when (gateMod) {
-            is AudioInputModule -> gateMod.passThrough.input.setValueInternal(0, 0.0f)
+            is AudioInputModule -> gateMod.passThrough.input.set(0, 0.0f)
             is InputModule -> gateMod.receive(Message.FloatValue(now, 0.0))
         }
     }
 
-    override fun setPitchBend(pitchBend: Double, timeStamp: TimeStamp) {
+    /** Updates per-voice pitch bend on the DataFlowEngine thread. */
+    internal fun dispatchSetPitchBend(pitchBend: Double, msgTime: ScoreTime, timeStamp: TimeStamp) {
         this.pitchBend = pitchBend
-        val now = ScoreClock.now()
+        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
         val totalPitch = currentPitch + pitchBend
         val pitchMod = findVoiceSpecialInput("pitch")
         when (pitchMod) {
             is InputModule -> pitchMod.receive(Message.FloatValue(now, totalPitch))
-            is AudioInputModule -> pitchMod.passThrough.input.setValueInternal(0, totalPitch.toFloat())
+            is AudioInputModule -> pitchMod.passThrough.input.set(0, totalPitch.toFloat())
         }
     }
 
-    override fun setPort(portName: String, value: AudioSample, timeStamp: TimeStamp) {
-        val now = ScoreClock.now()
+    /** Dispatches a named voice control port update on the DataFlowEngine thread. */
+    internal fun dispatchSetPort(portName: String, value: Double, msgTime: ScoreTime, timeStamp: TimeStamp) {
+        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
         val mod = findVoiceSpecialInput(portName)
         when (mod) {
-            is InputModule -> mod.receive(Message.FloatValue(now, value.toDouble()))
-            is AudioInputModule -> mod.passThrough.input.setValueInternal(0, value)
+            is InputModule -> mod.receive(Message.FloatValue(now, value))
+            is AudioInputModule -> mod.passThrough.input.set(0, value.toFloat())
         }
-    }
-
-    fun setPressure(value: Double, timeStamp: TimeStamp) {
-        setPort("pressure", value.toFloat(), timeStamp)
-    }
-
-    fun setProgram(value: Double, timeStamp: TimeStamp) {
-        setPort("program", value.toFloat(), timeStamp)
     }
 
     fun findVoiceSpecialInput(name: String): Module? {
