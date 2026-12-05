@@ -29,20 +29,25 @@ import com.softsynth.ksyn.util.VoiceAllocator
 import com.softsynth.ksyn.shared.time.TimeStamp
 import com.softsynth.ksyn.unitgen.WhiteNoise
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
 object SynthKSyn {
 
     val synth = KSyn.createSynthesizer()
     val ksynAudioBridge: KSynAudioBridge = KSynAudioBridge(synth)
+    private val lifecycleMutex = Mutex()
 
 
     /**
      * Opens audio using the devices remembered in settings, falling back to the system default
      * for any device that is no longer present.
      */
-    suspend fun start(context: Any? = null) {
+    suspend fun start(context: Any? = null) = lifecycleMutex.withLock {
         runAudioSetup("start") {
             AudioSettings.load()
             applyPreferredDevices()
@@ -55,7 +60,7 @@ object SynthKSyn {
      * Closes the current audio devices and opens the ones now selected in [AudioSettings].
      * Used when the user picks a different device in Audio Settings.
      */
-    suspend fun restart(context: Any? = null) {
+    suspend fun restart(context: Any? = null) = lifecycleMutex.withLock {
         runAudioSetup("restart") {
             ksynAudioBridge.stop()
             applyPreferredDevices()
@@ -73,13 +78,22 @@ object SynthKSyn {
         try {
             setup()
         } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                try {
+                    ksynAudioBridge.stop()
+                } catch (stopError: Exception) {
+                    println("Audio stop after cancelled $what also failed: $stopError")
+                }
+            }
             throw e
         } catch (e: Exception) {
             println("Audio $what failed: $e")
-            try {
-                ksynAudioBridge.stop()
-            } catch (stopError: Exception) {
-                println("Audio stop after failed $what also failed: $stopError")
+            withContext(NonCancellable) {
+                try {
+                    ksynAudioBridge.stop()
+                } catch (stopError: Exception) {
+                    println("Audio stop after failed $what also failed: $stopError")
+                }
             }
         }
     }
@@ -144,9 +158,12 @@ object SynthKSyn {
     /** Long enough for a real enumeration, short enough not to stall the first sound. */
     private const val DEVICE_QUERY_TIMEOUT_MILLIS = 1500L
 
-    fun stop() {
-        ksynAudioBridge.stop()
-        synth.stop()
+    suspend fun stop() = lifecycleMutex.withLock {
+        withContext(NonCancellable) {
+            ksynAudioBridge.stop()
+            synth.stop()
+            publishActiveDevices()
+        }
     }
 
     val currentTime: Double

@@ -85,12 +85,12 @@ class KSynAudioBridge(val synth: Synthesizer): AudioStreamManager() {
     override suspend fun onAudioTask(scope: CoroutineScope) {
         println("KSynAudioBridge onAudioTask started.")
 
+        val activeOutputBridge = audioBridge
         val activeInputBridge = inputBridge
         val isInputActive = (activeInputBridge != null)
 
         duplexMode = if (isInputActive) DuplexMode.PREPARING else DuplexMode.IDLE
         val numInputChannels = if (isInputActive) activeInputBridge.getChannelCount() else 0
-        synth.start(audioBridge.getSampleRate(), numInputChannels, STEREO_CHANNELS)
 
         // Use 64 frames per render iteration to match KSyn synth's fixed buffer size (FRAMES_PER_BUFFER = 64)
         // so that input audio samples are never truncated or dropped on platforms like WASM where audioBridge burst size is 128.
@@ -102,14 +102,18 @@ class KSynAudioBridge(val synth: Synthesizer): AudioStreamManager() {
         val silenceInputBuffer = FloatArray(inputBufferSizeSamples)
         val STABLE_LOOPS_REQUIRED = 8
         var stableLoopsConsecutive = 0
+        var synthStarted = false
 
         try {
-            while (isActive()) { // Check isActive for cooperative cancellation
+            synth.start(activeOutputBridge.getSampleRate(), numInputChannels, STEREO_CHANNELS)
+            synthStarted = true
+
+            while (scope.isActive) { // Check this coroutine's own scope for cooperative cancellation
                 val stereoBuffer = if (isInputActive) {
                     if (duplexMode == DuplexMode.PREPARING) {
                         var totalReadFramesThisLoop = 0
                         val maxTempFrames = tempInputBuffer.size / inputChannels
-                        while (isActive()) {
+                        while (scope.isActive) {
                             val remainingFrames = maxTempFrames - totalReadFramesThisLoop
                             if (remainingFrames <= 0) break
                             val read = activeInputBridge.read(
@@ -159,7 +163,7 @@ class KSynAudioBridge(val synth: Synthesizer): AudioStreamManager() {
 
                 val framesToWrite = stereoBuffer.size / STEREO_CHANNELS
 
-                val framesWritten = audioBridge.writeSuspending(
+                val framesWritten = activeOutputBridge.writeSuspending(
                     stereoBuffer,
                     0,
                     framesToWrite,
@@ -182,7 +186,9 @@ class KSynAudioBridge(val synth: Synthesizer): AudioStreamManager() {
         } finally {
             println("KSynAudioBridge task exiting.")
             duplexMode = DuplexMode.IDLE
-            synth.stop()
+            if (synthStarted) {
+                synth.stop()
+            }
         }
     }
 }

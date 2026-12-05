@@ -22,12 +22,18 @@ import com.softsynth.audiobridge.AudioInputBridge
 import com.softsynth.audiobridge.AudioOutputBridge
 import com.softsynth.audiobridge.AudioPermissionState
 import com.softsynth.audiobridge.AudioResult
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 abstract class AudioStreamManager {
 
@@ -37,8 +43,13 @@ abstract class AudioStreamManager {
         return audioStreamJob?.isActive ?: false
     }
 
+    private val lifecycleMutex = Mutex()
+    internal var stopJoinTimeoutMs: Long = DEFAULT_STOP_JOIN_TIMEOUT_MS
+
     // Keep a reference to the Job of the audio stream
+    @Volatile
     private var audioStreamJob: Job? = null
+    @Volatile
     private var isBridgeOpen = false
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     var context: Any? = null
@@ -63,8 +74,6 @@ abstract class AudioStreamManager {
         private set
 
     private fun startAudioStreamJob(): Job {
-        audioStreamJob?.cancel()
-
         val job = scope.launch {
             onAudioTask(this)
         }
@@ -72,20 +81,30 @@ abstract class AudioStreamManager {
         return job
     }
 
-    private fun stopAudioStreamJob() {
-        audioStreamJob?.cancel()
-        audioStreamJob = null
-        println("Requested to stop audio stream job.")
-    }
-
-    suspend fun start(context: Any? = null): AudioResult {
+    suspend fun start(context: Any? = null): AudioResult = lifecycleMutex.withLock {
         this.context = context
-        if (isBridgeOpen) {
-            stop()
-        }
+        stopLocked()
         inputFellBackToDefault = false
         outputFellBackToDefault = false
 
+        val openResult = try {
+            openAudioStreams(context)
+        } catch (e: Throwable) {
+            withContext(NonCancellable) {
+                stopLocked()
+            }
+            throw e
+        }
+        if (openResult != AudioResult.OK) {
+            return openResult
+        }
+
+        isBridgeOpen = true
+        startAudioStreamJob()
+        return AudioResult.OK
+    }
+
+    protected open suspend fun openAudioStreams(context: Any?): AudioResult {
         val optimalSampleRate = AudioDeviceManager.getOptimalSampleRate()
         val bufferSizeFrames = 64
 
@@ -127,10 +146,7 @@ abstract class AudioStreamManager {
         }
         this.audioBridge = outputCandidate
         activeOutputDeviceName = outputCandidate.getCurrentDeviceName()
-        isBridgeOpen = true
         println("AudioBridge opened and started on '$activeOutputDeviceName'.")
-
-        startAudioStreamJob()
         return AudioResult.OK
     }
 
@@ -211,30 +227,64 @@ abstract class AudioStreamManager {
 
     private fun closeQuietly(bridge: AudioOutputBridge) {
         try {
+            bridge.stop()
             bridge.close()
         } catch (e: Exception) {
             println("AudioOutputBridge close threw $e")
         }
     }
 
-    fun stop() {
-        stopAudioStreamJob()
-        if (isBridgeOpen) {
+    protected open fun stopAudioStreamsForUnblock() {
+        try {
             inputBridge?.stop()
-            inputBridge?.close()
-            inputBridge = null
-
-            println("Audio stream coroutine finishing. Call audioBridge.stop()")
+        } catch (_: Exception) {
+        }
+        try {
             audioBridge.stop()
-            println("Audio stream coroutine finishing. Call audioBridge.close()")
-            audioBridge.close()
-            isBridgeOpen = false
-            activeOutputDeviceName = ""
-            activeInputDeviceName = ""
-            println("Audio stream stopped and closed.")
+        } catch (_: Exception) {
         }
     }
 
+    protected open fun closeAudioStreams() {
+        inputBridge?.let { closeQuietly(it) }
+        inputBridge = null
+
+        println("Audio stream coroutine finishing. Call audioBridge.stop()")
+        closeQuietly(audioBridge)
+        println("Audio stream stopped and closed.")
+    }
+
+    suspend fun stop() = lifecycleMutex.withLock {
+        stopLocked()
+    }
+
+    private suspend fun stopLocked() = withContext(NonCancellable) {
+        val job = audioStreamJob
+        audioStreamJob = null
+        if (job != null) {
+            println("Requested to stop audio stream job.")
+            job.cancel()
+            val finished = withTimeoutOrNull(stopJoinTimeoutMs) { job.join() } != null
+            if (!finished) {
+                stopAudioStreamsForUnblock()
+                withTimeoutOrNull(stopJoinTimeoutMs) { job.join() }
+            }
+        }
+
+        if (isBridgeOpen) {
+            closeAudioStreams()
+            isBridgeOpen = false
+            activeOutputDeviceName = ""
+            activeInputDeviceName = ""
+        }
+    }
+
+    @Volatile
     var audioBridge = AudioOutputBridge.create()
+    @Volatile
     var inputBridge: AudioInputBridge? = null
+
+    companion object {
+        private const val DEFAULT_STOP_JOIN_TIMEOUT_MS = 2000L
+    }
 }
