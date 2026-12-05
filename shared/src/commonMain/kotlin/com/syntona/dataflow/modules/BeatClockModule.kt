@@ -48,10 +48,11 @@ class BeatClockModule : Module("beatClock"), EngineAware {
                     running = true
                     remainderNs = 0.0
                     val interval = getIntervalNanos()
+                    val baseTime = if (triggerMessage.time == ScoreTime.Zero) ScoreClock.now() else triggerMessage.time
                     val stepNs = interval
-                    val delayNs = stepNs.roundToLong()
-                    remainderNs = stepNs - delayNs
-                    scheduleNext(triggerMessage.time + ScoreTime(delayNs))
+                    val delayNs = if (stepNs.isFinite()) stepNs.roundToLong().coerceAtLeast(1_000_000L) else 500_000_000L
+                    remainderNs = if (stepNs.isFinite()) stepNs - delayNs else 0.0
+                    scheduleNext(baseTime + ScoreTime(delayNs))
                 }
             }
             stop.isKicked -> {
@@ -67,9 +68,12 @@ class BeatClockModule : Module("beatClock"), EngineAware {
     }
 
     private fun getIntervalNanos(): Double {
-        val t = tempo.getDoubleValue(120.0).coerceAtLeast(1.0)
-        val divVal = getDivisionValue(division)
-        return (divVal * 60_000_000_000.0 / t).coerceAtLeast(1_000_000.0)
+        val rawTempo = tempo.getDoubleValue(120.0)
+        val t = if (rawTempo.isFinite()) rawTempo.coerceAtLeast(1.0) else 120.0
+        val rawDiv = getDivisionValue(division)
+        val divVal = if (rawDiv.isFinite() && rawDiv > 0.0) rawDiv else 1.0
+        val interval = divVal * 60_000_000_000.0 / t
+        return if (interval.isFinite()) interval.coerceIn(1_000_000.0, MAX_INTERVAL_NS) else 500_000_000.0
     }
 
     fun getDivisionValue(div: String): Double {
@@ -96,13 +100,15 @@ class BeatClockModule : Module("beatClock"), EngineAware {
                 if (parts.size == 2) {
                     val num = parts[0].toDoubleOrNull() ?: 1.0
                     val den = parts[1].toDoubleOrNull() ?: 1.0
-                    if (num != 0.0) den / num else 1.0
+                    if (num.isFinite() && den.isFinite() && num > 0.0 && den > 0.0) den / num else 1.0
                 } else 1.0
             }
         }
     }
 
     companion object {
+        private const val MAX_INTERVAL_NS = 3_600_000_000_000.0
+
         fun normalizeDivision(div: String): String {
             return div.replace('/', ':')
         }
@@ -132,9 +138,10 @@ class BeatClockModule : Module("beatClock"), EngineAware {
         count++
         countOut.send(Message.FloatValue(fireTime, count.toDouble()))
         val interval = getIntervalNanos()
+        if (!remainderNs.isFinite()) remainderNs = 0.0
         val stepNs = interval + remainderNs
-        val delayNs = stepNs.roundToLong()
-        remainderNs = stepNs - delayNs
+        val delayNs = if (stepNs.isFinite()) stepNs.roundToLong().coerceAtLeast(1_000_000L) else 500_000_000L
+        remainderNs = if (stepNs.isFinite()) stepNs - delayNs else 0.0
         scheduleNext(fireTime + ScoreTime(delayNs))
     }
 }

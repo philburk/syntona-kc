@@ -1,6 +1,7 @@
 package com.syntona.dataflow.engine
 
 import com.syntona.core.model.ScoreClock
+import com.syntona.core.model.ScoreTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,6 +54,31 @@ class DataFlowEngineTest {
                 engine.schedule(ScoreClock.now()) { fired.set(true) }
             })
             assertTrue(awaitTrue { fired.get() }, "A failing scheduled event must not stop the engine")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun runawaySelfReschedulingEventDoesNotStarveCommands() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val engine = DataFlowEngine(scope)
+        try {
+            val stopSpinning = AtomicBoolean(false)
+            val commandRan = AtomicBoolean(false)
+            fun scheduleLoop() {
+                if (stopSpinning.get()) return
+                engine.schedule(ScoreTime.Zero) { scheduleLoop() }
+            }
+            engine.post(command { scheduleLoop() })
+            engine.post(command {
+                stopSpinning.set(true)
+                commandRan.set(true)
+            })
+            assertTrue(
+                awaitTrue { commandRan.get() },
+                "Commands must still execute promptly even if an event repeatedly reschedules at ScoreTime.Zero"
+            )
         } finally {
             scope.cancel()
         }

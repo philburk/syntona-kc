@@ -57,8 +57,9 @@ class ClockModule : Module("clock"), EngineAware {
 
     private fun rateToNanos(): Long {
         val rate = rateHz.getDoubleValue(2.0)
-        val safeRate = if (rate > 0.0) rate else 2.0
-        return (1_000_000_000.0 / safeRate).toLong().coerceAtLeast(1_000_000L)
+        val safeRate = if (rate.isFinite() && rate > 0.0) rate else 2.0
+        val rawNs = 1_000_000_000.0 / safeRate
+        return if (rawNs.isFinite()) rawNs.coerceIn(1_000_000.0, MAX_INTERVAL_NS).toLong() else 500_000_000L
     }
 
     private fun scheduleNext(fireTime: ScoreTime) {
@@ -71,5 +72,9 @@ class ClockModule : Module("clock"), EngineAware {
         count++
         countOut.send(Message.FloatValue(fireTime, count.toDouble()))
         scheduleNext(fireTime + ScoreTime(rateToNanos()))
+    }
+
+    companion object {
+        private const val MAX_INTERVAL_NS = 3_600_000_000_000.0
     }
 }

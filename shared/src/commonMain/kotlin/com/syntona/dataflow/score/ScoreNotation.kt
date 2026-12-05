@@ -646,12 +646,16 @@ data class ScoreTempoMarking(
 ) {
     /** Equivalent quarter-note BPM used for engine tick scheduling and `"tempo"` output jack. */
     val quarterBpm: Double
-        get() = (bpm * (beatUnit.totalTicks(isDotted).toDouble() / PianoRollTiming.TPB.toDouble()))
-            .coerceIn(MIN_QUARTER_BPM, MAX_QUARTER_BPM)
+        get() {
+            val safeBpm = if (bpm.isFinite()) bpm else PianoRollTiming.DEFAULT_TEMPO
+            return (safeBpm * (beatUnit.totalTicks(isDotted).toDouble() / PianoRollTiming.TPB.toDouble()))
+                .coerceIn(MIN_QUARTER_BPM, MAX_QUARTER_BPM)
+        }
 
     /** Formats [bpm] without trailing `.0` for whole numbers, or rounded to 1 decimal place otherwise. */
     fun bpmText(): String {
-        val roundedTenths = (bpm * 10.0).roundToInt()
+        val safeBpm = if (bpm.isFinite()) bpm else PianoRollTiming.DEFAULT_TEMPO
+        val roundedTenths = (safeBpm * 10.0).roundToInt()
         return if (roundedTenths % 10 == 0) {
             (roundedTenths / 10).toString()
         } else {

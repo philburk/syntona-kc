@@ -135,7 +135,8 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
         if (isPlaying) stopPlayback(now)
         val e = engine ?: return
 
-        val tempoVal = tempo.getDoubleValue(PianoRollTiming.DEFAULT_TEMPO).coerceAtLeast(1.0)
+        val rawTempo = tempo.getDoubleValue(PianoRollTiming.DEFAULT_TEMPO)
+        val tempoVal = if (rawTempo.isFinite()) rawTempo.coerceAtLeast(1.0) else PianoRollTiming.DEFAULT_TEMPO
         val nsPerTick = PianoRollTiming.nanosPerTick(tempoVal)
         val startTicks = playStartTicks
         val playable = notes.filter { it.endTicks > startTicks }
@@ -150,8 +151,10 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
             val pitch = pitchOf(note)
             val amp = note.amplitude
             val onDelayTicks = (note.startTicks - startTicks).coerceAtLeast(0)
-            val onTime = now + ScoreTime((onDelayTicks * nsPerTick).roundToLong())
-            val offTime = now + ScoreTime(((note.endTicks - startTicks) * nsPerTick).roundToLong())
+            val onDelayNs = (onDelayTicks * nsPerTick).let { if (it.isFinite()) it.roundToLong() else 0L }
+            val offDelayNs = ((note.endTicks - startTicks) * nsPerTick).let { if (it.isFinite()) it.roundToLong() else 0L }
+            val onTime = now + ScoreTime(onDelayNs)
+            val offTime = now + ScoreTime(offDelayNs)
             if (offTime > lastOffTime) lastOffTime = offTime
 
             if (mode == NoteOutputMode.NOTE) {
@@ -225,7 +228,8 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
     fun playheadTicks(now: ScoreTime): Double? {
         if (!isPlaying) return null
         val elapsedNs = (now - playbackStartTime).nanoseconds
-        val tempoVal = tempo.getDoubleValue(PianoRollTiming.DEFAULT_TEMPO).coerceAtLeast(1.0)
+        val rawTempo = tempo.getDoubleValue(PianoRollTiming.DEFAULT_TEMPO)
+        val tempoVal = if (rawTempo.isFinite()) rawTempo.coerceAtLeast(1.0) else PianoRollTiming.DEFAULT_TEMPO
         return playStartTicks + elapsedNs.toDouble() / PianoRollTiming.nanosPerTick(tempoVal)
     }
 

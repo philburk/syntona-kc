@@ -91,7 +91,10 @@ object PianoRollTiming {
     const val MAX_BPM = 300
     const val DEFAULT_BPM = 120
 
-    fun nanosPerTick(tempo: Double): Double = 60_000_000_000.0 / (tempo * TPB)
+    fun nanosPerTick(tempo: Double): Double {
+        val safeTempo = if (tempo.isFinite()) tempo.coerceAtLeast(1.0) else DEFAULT_TEMPO
+        return 60_000_000_000.0 / (safeTempo * TPB)
+    }
     fun nanosPerTick(bpm: Int): Long = (60_000_000_000.0 / (bpm.toDouble() * TPB)).toLong()
 
     fun snapTicks(ticks: Int): Int {

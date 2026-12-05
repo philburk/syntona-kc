@@ -449,7 +449,8 @@ class BeatLineModule : TimelineModule("beatLine") {
         get() {
             if (isTempoLocked) {
                 if (field == null) {
-                    field = tempo.getDoubleValue(120.0).coerceAtLeast(1.0)
+                    val rawTempo = tempo.getDoubleValue(120.0)
+                    field = if (rawTempo.isFinite()) rawTempo.coerceAtLeast(1.0) else 120.0
                 }
                 return field
             } else {
@@ -465,7 +466,8 @@ class BeatLineModule : TimelineModule("beatLine") {
     }
 
     override fun getTempoBpm(): Double {
-        return lockedTempoBpm ?: tempo.getDoubleValue(120.0).coerceAtLeast(1.0)
+        val rawTempo = tempo.getDoubleValue(120.0)
+        return lockedTempoBpm ?: if (rawTempo.isFinite()) rawTempo.coerceAtLeast(1.0) else 120.0
     }
 
     override fun unitsToSeconds(units: Double): Double {

@@ -323,4 +323,48 @@ class BeatClockModuleTest {
         val totalDelay = thirdFireTime.nanoseconds - startTime.nanoseconds
         assertEquals(500000000L, totalDelay)
     }
+
+    @Test
+    fun testNonFiniteTempoAndDivisionDoNotCrash() {
+        val module = BeatClockModule()
+        val engine = TestEngine()
+        module.setEngine(engine)
+
+        module.tempo.setValue(Double.NaN)
+        module.division = "NaN:1"
+        module.start.receive(Message.FloatValue(ScoreTime(1_000_000L), 1.0))
+
+        assertEquals(1, engine.scheduled.size)
+        val firstDelay = engine.scheduled.first().first.nanoseconds - 1_000_000L
+        assertEquals(500_000_000L, firstDelay)
+
+        engine.scheduled.clear()
+        module.stop.receive(Message.FloatValue(ScoreTime(2_000_000L), 1.0))
+        module.tempo.setValue(Double.POSITIVE_INFINITY)
+        module.division = "-2:1"
+        module.start.receive(Message.FloatValue(ScoreTime(3_000_000L), 1.0))
+
+        assertEquals(1, engine.scheduled.size)
+        val secondDelay = engine.scheduled.first().first.nanoseconds - 3_000_000L
+        assertEquals(500_000_000L, secondDelay)
+    }
+
+    @Test
+    fun testStartWithScoreTimeZeroAnchorsToScoreClockNow() {
+        val module = BeatClockModule()
+        val engine = TestEngine()
+        module.setEngine(engine)
+        module.tempo.setValue(120.0)
+        module.division = "1:1"
+
+        val beforeStart = ScoreClock.now()
+        module.start.receive(Message.FloatValue(ScoreTime.Zero, 1.0))
+        val afterStart = ScoreClock.now()
+
+        assertEquals(1, engine.scheduled.size)
+        val scheduledTime = engine.scheduled.first().first
+        val expectedDelayNs = 500_000_000L
+        assertTrue(scheduledTime.nanoseconds >= beforeStart.nanoseconds + expectedDelayNs)
+        assertTrue(scheduledTime.nanoseconds <= afterStart.nanoseconds + expectedDelayNs)
+    }
 }

@@ -21,7 +21,8 @@ class AddTimeModule : Module("addTime"), EngineAware {
     }
 
     override fun execute(triggerMessage: Message) {
-        val delayNs = (delayMs.getDoubleValue(0.0) * 1_000_000.0).toLong().coerceAtLeast(0L)
+        val rawMs = delayMs.getDoubleValue(0.0)
+        val delayNs = if (rawMs.isFinite() && rawMs > 0.0) (rawMs.coerceAtMost(MAX_DELAY_MS) * 1_000_000.0).toLong() else 0L
         if (delayNs == 0L) {
             output.send(triggerMessage)
             return
@@ -30,6 +31,10 @@ class AddTimeModule : Module("addTime"), EngineAware {
         val fireTime = triggerMessage.time + ScoreTime(delayNs)
         val delayedMsg = triggerMessage.withTime(fireTime)
         e.schedule(fireTime) { output.send(delayedMsg) }
+    }
+
+    companion object {
+        private const val MAX_DELAY_MS = 86_400_000.0
     }
 }
 

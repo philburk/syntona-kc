@@ -79,10 +79,10 @@ open class DataFlowEngine(private val scope: CoroutineScope) {
             // Calculate delay until next scheduled event
             val now = ScoreClock.now()
             val nextNs = scheduledQueue.nextTime?.nanoseconds
-            val delayMs = if (nextNs != null) {
-                ((nextNs - now.nanoseconds) / 1_000_000L).coerceIn(1L, MAX_WAIT_MS)
-            } else {
-                MAX_WAIT_MS
+            val delayMs = when {
+                nextNs == null -> MAX_WAIT_MS
+                nextNs <= now.nanoseconds -> 1L
+                else -> ((nextNs - now.nanoseconds) / 1_000_000L).coerceIn(1L, MAX_WAIT_MS)
             }
 
             // Suspend until next command arrives or timer fires
@@ -126,9 +126,11 @@ open class DataFlowEngine(private val scope: CoroutineScope) {
 
     private fun fireScheduledEvents() {
         val now = ScoreClock.now()
-        while (true) {
+        var fired = 0
+        while (scope.isActive && fired < MAX_EVENTS_PER_PASS) {
             val event = scheduledQueue.removeNext(now) ?: break
             if (!event.isCancelled) {
+                fired++
                 runGuarded("scheduled event") { event.fire() }
             }
         }
@@ -136,5 +138,6 @@ open class DataFlowEngine(private val scope: CoroutineScope) {
 
     companion object {
         private const val MAX_WAIT_MS = 10_000L
+        private const val MAX_EVENTS_PER_PASS = 4096
     }
 }

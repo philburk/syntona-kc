@@ -386,7 +386,10 @@ class ScoreModule : Module("score"), EngineAware {
     private var playbackNextVoiceTag: Int = 0
     private var lastSentTempoBpm: Double? = null
 
-    fun currentSpeedFactor(): Double = speed.getDoubleValue(DEFAULT_SPEED).coerceIn(MIN_SPEED, MAX_SPEED)
+    fun currentSpeedFactor(): Double {
+        val raw = speed.getDoubleValue(DEFAULT_SPEED)
+        return if (raw.isFinite()) raw.coerceIn(MIN_SPEED, MAX_SPEED) else DEFAULT_SPEED
+    }
 
     fun effectiveTempoMarkingAtMeasure(measureIdx: Int): ScoreTempoMarking {
         val maxCount = scoreData.maxMeasureCount().coerceAtLeast(1)
@@ -614,6 +617,7 @@ class ScoreModule : Module("score"), EngineAware {
             msg.extra > 0.0
         if (!isNoteOn) return
 
+        if (!msg.value.isFinite()) return
         val midiPitch = msg.value.roundToInt().coerceIn(0, 127)
         val cmd = StepRecordScoreNoteCommand(
             module = this,
@@ -640,6 +644,7 @@ class ScoreModule : Module("score"), EngineAware {
         val tick = mapMessageTimeToTick(msg.time)
         val isNoteOff = msg.opcode == Message.VoiceOpcode.NOTE_OFF ||
             (msg.opcode == Message.VoiceOpcode.NOTE_ON && msg.extra <= 0.0)
+        if (!msg.value.isFinite()) return
         val midiPitch = msg.value.roundToInt().coerceIn(0, 127)
 
         if (isNoteOff) {
@@ -674,10 +679,10 @@ class ScoreModule : Module("score"), EngineAware {
             }
         }
 
-        val amp = msg.extra.coerceIn(0.05, 1.0)
+        val amp = if (msg.extra.isFinite()) msg.extra.coerceIn(0.05, 1.0) else ScoreEditing.DEFAULT_NOTE_AMPLITUDE
         val staffIdx = if (inst.staffCount >= 2 && midiPitch < ScoreTranscriber.GRAND_STAFF_SPLIT_MIDI) 1 else 0
 
-        if (msg.opcode == Message.VoiceOpcode.NOTE && msg.duration > 0.0) {
+        if (msg.opcode == Message.VoiceOpcode.NOTE && msg.duration.isFinite() && msg.duration > 0.0) {
             val activeNsPerTick = playbackMeasureNsPerTick.getOrElse(punchMeasure) { playbackNsPerTick }
             val durTicks = (msg.duration * 1_000_000_000.0) / activeNsPerTick
             val endTick = tick + maxOf(durTicks, recordQuantizeGrid.ticks * 0.5)
@@ -699,7 +704,7 @@ class ScoreModule : Module("score"), EngineAware {
     }
 
     private fun mapMessageTimeToTick(msgTime: ScoreTime): Double {
-        val latencyNs = (recordLatencyMs * 1_000_000.0).roundToLong()
+        val latencyNs = if (recordLatencyMs.isFinite()) (recordLatencyMs * 1_000_000.0).roundToLong() else 0L
         val adjustedNs = msgTime.nanoseconds - latencyNs
         val elapsedNs = (adjustedNs - playbackCycleStartTime.nanoseconds).toDouble()
         val cycleStartD = playbackCycleStartTickDouble
@@ -950,7 +955,8 @@ class ScoreModule : Module("score"), EngineAware {
         val e = engine ?: return
         if (playbackNsPerTick <= 0.0) return
 
-        val elapsedNs = (now.nanoseconds - playbackCycleStartTime.nanoseconds).coerceAtLeast(0L).toDouble()
+        val effectiveNow = if (now == ScoreTime.Zero && playbackCycleStartTime > ScoreTime.Zero) ScoreClock.now() else now
+        val elapsedNs = (effectiveNow.nanoseconds - playbackCycleStartTime.nanoseconds).coerceAtLeast(0L).toDouble()
         val currentTickDouble = if (playbackMeasureNsPerTick.isNotEmpty() && playbackMeasureStartTicks.size == playbackMeasureNsPerTick.size) {
             elapsedNanosToTick(
                 elapsedNs = elapsedNs,
@@ -968,7 +974,7 @@ class ScoreModule : Module("score"), EngineAware {
             val newBpm = effectiveQuarterBpmAtMeasure(mIdx)
             if (lastSentTempoBpm != newBpm) {
                 lastSentTempoBpm = newBpm
-                tempo.send(Message.FloatValue(now, newBpm))
+                tempo.send(Message.FloatValue(effectiveNow, newBpm))
             }
         }
 
@@ -976,7 +982,7 @@ class ScoreModule : Module("score"), EngineAware {
         scheduledEvents.clear()
 
         scheduleCycleFromCurrentTick(
-            cycleOriginTime = now,
+            cycleOriginTime = effectiveNow,
             cycleStartTick = playbackCycleStartTick,
             originTickDouble = currentTickDouble,
             skipAtOrBeforeTick = currentTickDouble,
@@ -1095,7 +1101,8 @@ class ScoreModule : Module("score"), EngineAware {
         if (isPlaying) stopPlayback(now, keepRealTimeRecording = keepRealTimeRecording || isRealTimeRecording)
         val e = engine ?: return
 
-        val tempoVal = effectiveQuarterBpmAtMeasure(0).coerceAtLeast(1.0)
+        val rawTempo = effectiveQuarterBpmAtMeasure(0)
+        val tempoVal = if (rawTempo.isFinite()) rawTempo.coerceAtLeast(1.0) else PianoRollTiming.DEFAULT_TEMPO
         val nsPerTick = PianoRollTiming.nanosPerTick(tempoVal)
         val staffIds = scoreData.allStaffIds()
         if (!isRealTimeRecording && staffIds.none { staff -> scoreData.staffMeasures(staff).any { it.items.isNotEmpty() } }) return
@@ -1239,7 +1246,8 @@ class ScoreModule : Module("score"), EngineAware {
                 scoreData.instruments.firstNotNullOfOrNull { it.measures.getOrNull(mIdx)?.tempo }
                     ?.let { effectiveTempo = it }
             }
-            val effBpm = (effectiveTempo.quarterBpm * speedFactor).coerceAtLeast(1.0)
+            val rawEffBpm = effectiveTempo.quarterBpm * speedFactor
+            val effBpm = if (rawEffBpm.isFinite()) rawEffBpm.coerceAtLeast(1.0) else PianoRollTiming.DEFAULT_TEMPO
             measureEffectiveBpm.add(effBpm)
             measureNsPerTick.add(PianoRollTiming.nanosPerTick(effBpm))
             val measureCapacityTicks = RationalTicks.of(effectiveTime.measureCapacityTicks.coerceAtLeast(0))
@@ -1364,7 +1372,7 @@ class ScoreModule : Module("score"), EngineAware {
             nsPerTickByMeasure = measureNsPerTick,
         )
         val cycleEndTime = if (loopMode) {
-            cycleOriginTime + ScoreTime(cycleDurationNs)
+            cycleOriginTime + ScoreTime(cycleDurationNs.coerceAtLeast(1L))
         } else {
             cycleOriginTime + ScoreTime(cycleDurationNs) + ScoreTime(1L)
         }
@@ -1457,7 +1465,10 @@ class ScoreModule : Module("score"), EngineAware {
                     } else {
                         sustainDurSec
                     }
-                    val rawOffTime = onTime + ScoreTime((soundingDurSec * 1_000_000_000.0).roundToLong())
+                    val soundingDurNs = (soundingDurSec * 1_000_000_000.0).let {
+                        if (it.isFinite() && it > 0.0) it.roundToLong() else 0L
+                    }
+                    val rawOffTime = onTime + ScoreTime(soundingDurNs)
                     val soundingOffTime = if (rawOffTime > cycleEndTime) cycleEndTime else rawOffTime
                     PitchAttackSpec(
                         midiPitch = targetMidi.toDouble(),
@@ -1624,7 +1635,7 @@ class ScoreModule : Module("score"), EngineAware {
             val tailStart = maxOf(fromTick, lastEnd)
             totalNs += (toTick - tailStart) * nsPerTickByMeasure.last()
         }
-        return totalNs.roundToLong()
+        return if (totalNs.isFinite()) totalNs.roundToLong().coerceAtLeast(0L) else 0L
     }
 
     private fun elapsedNanosToTick(
