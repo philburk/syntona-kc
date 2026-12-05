@@ -366,10 +366,15 @@ class ScoreModule : Module("score"), EngineAware {
         val staffIdx: Int,
     )
 
+    private data class SoundingNote(
+        val pitch: Double,
+        val token: Long,
+    )
+
     private var engine: DataFlowEngine? = null
     private val scheduledEvents = mutableListOf<ScheduledEvent>()
     private val noteOffCleanupEvents = mutableListOf<ScheduledEvent>()
-    private val soundingNotesByOutput = linkedMapOf<VoiceOutputJack, MutableMap<Int, Double>>() // jack -> (tag -> pitch)
+    private val soundingNotesByOutput = linkedMapOf<VoiceOutputJack, MutableMap<Int, SoundingNote>>() // jack -> (tag -> sounding note)
     private val monitoredNoteTagsByInstrument = mutableMapOf<Int, MutableSet<Int>>()
 
     // Active playback cycle clock state (used for real-time MIDI timestamping & live mid-loop edits)
@@ -383,7 +388,7 @@ class ScoreModule : Module("score"), EngineAware {
     private var playbackMeasureEndTicks: List<RationalTicks> = emptyList()
     private var playbackMeasureNsPerTick: List<Double> = emptyList()
     private var playbackMeasureEffectiveBpm: List<Double> = emptyList()
-    private var playbackNextVoiceTag: Int = 0
+    private var nextSoundingNoteToken: Long = 0L
     private var lastSentTempoBpm: Double? = null
 
     fun currentSpeedFactor(): Double {
@@ -893,13 +898,13 @@ class ScoreModule : Module("score"), EngineAware {
     private fun silenceActivePlaybackNotesForInstrument(instrumentIdx: Int, now: ScoreTime) {
         val outJack = outputForInstrument(instrumentIdx)
         val activeNotes = soundingNotesByOutput[outJack] ?: return
-        for ((tag, pitch) in activeNotes) {
+        for ((tag, sounding) in activeNotes) {
             outJack.send(
                 Message.VoiceMessage(
                     time = now,
                     opcode = Message.VoiceOpcode.NOTE_OFF,
                     tag = tag,
-                    value = pitch,
+                    value = sounding.pitch,
                     extra = 0.0,
                 )
             )
@@ -1133,7 +1138,6 @@ class ScoreModule : Module("score"), EngineAware {
 
         isPlaying = true
         playbackNsPerTick = nsPerTick
-        playbackNextVoiceTag = 0
 
         val cursorStartTick = if (explicitStartTick != null) {
             explicitStartTick
@@ -1432,6 +1436,7 @@ class ScoreModule : Module("score"), EngineAware {
                 data class PitchAttackSpec(
                     val midiPitch: Double,
                     val tag: Int,
+                    val token: Long,
                     val soundingDurSec: Double,
                     val soundingOffTime: ScoreTime,
                 )
@@ -1472,7 +1477,8 @@ class ScoreModule : Module("score"), EngineAware {
                     val soundingOffTime = if (rawOffTime > cycleEndTime) cycleEndTime else rawOffTime
                     PitchAttackSpec(
                         midiPitch = targetMidi.toDouble(),
-                        tag = playbackNextVoiceTag++,
+                        tag = targetMidi,
+                        token = nextSoundingNoteToken++,
                         soundingDurSec = soundingDurSec,
                         soundingOffTime = soundingOffTime,
                     )
@@ -1501,13 +1507,16 @@ class ScoreModule : Module("score"), EngineAware {
                                     articulation = slot.articulation,
                                 )
                             )
-                            activeMap[spec.tag] = spec.midiPitch
+                            activeMap[spec.tag] = SoundingNote(spec.midiPitch, spec.token)
                         }
                     }
                 })
                 for (spec in attackSpecs) {
                     val cleanupEvent = engine.schedule(spec.soundingOffTime) {
-                        soundingNotesByOutput[targetOutput]?.remove(spec.tag)
+                        val activeMap = soundingNotesByOutput[targetOutput]
+                        if (activeMap?.get(spec.tag)?.token == spec.token) {
+                            activeMap.remove(spec.tag)
+                        }
                     }
                     noteOffCleanupEvents.add(cleanupEvent)
                 }
@@ -1709,13 +1718,13 @@ class ScoreModule : Module("score"), EngineAware {
         noteOffCleanupEvents.forEach { it.cancel() }
         noteOffCleanupEvents.clear()
         for ((outJack, activeNotes) in soundingNotesByOutput) {
-            for ((tag, pitch) in activeNotes) {
+            for ((tag, sounding) in activeNotes) {
                 outJack.send(
                     Message.VoiceMessage(
                         time = now,
                         opcode = Message.VoiceOpcode.NOTE_OFF,
                         tag = tag,
-                        value = pitch,
+                        value = sounding.pitch,
                         extra = 0.0,
                     )
                 )
