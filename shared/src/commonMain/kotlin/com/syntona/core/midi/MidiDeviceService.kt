@@ -20,6 +20,7 @@ package com.syntona.core.midi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import com.softsynth.midibridge.MidiBridge
 import com.softsynth.midibridge.MidiDestination
 import com.softsynth.midibridge.MidiDirection
@@ -28,6 +29,8 @@ import com.softsynth.midibridge.MidiEvent
 import com.softsynth.midibridge.MidiSource
 import com.syntona.storage.InMemorySettingsBackend
 import com.syntona.storage.SettingsStore
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,6 +62,7 @@ object MidiDeviceService {
     // A var only so that resetForTest can replace it. Every port poller, retry loop and hotplug
     // collector lives in here, and a test cannot be isolated from the one before it unless all
     // of them can be stopped at once. Production opens one scope and keeps it.
+    @Volatile
     private var scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     /** Guards opening the bridge itself. Held only by [open]. */
@@ -70,20 +74,27 @@ object MidiDeviceService {
     /** Serializes writes to [endpoints]. A leaf lock: nothing is called while holding it. */
     private val publishMutex = Mutex()
 
+    @Volatile
     private var bridge: MidiBridge? = null
 
     /** Collects hotplug updates from the open bridge. Cancelled when the bridge is replaced. */
     private var endpointCollectorJob: Job? = null
 
+    /** Identity wrapper so identical callback instances still track separate subscriptions. */
+    private class ListenerEntry(val listener: (MidiEvent) -> Unit)
+
     private class SourceSubscription(
         val deviceName: String,
         val midi: MidiBridge
     ) {
-        val listeners = mutableListOf<(MidiEvent) -> Unit>()
+        @Volatile
+        var listeners: List<ListenerEntry> = emptyList()
+            private set
         var job: Job? = null
 
-        fun subscribe(listener: (MidiEvent) -> Unit, scope: CoroutineScope) {
-            listeners.add(listener)
+        fun subscribe(listener: (MidiEvent) -> Unit, scope: CoroutineScope): ListenerEntry {
+            val entry = ListenerEntry(listener)
+            listeners = listeners + entry
             if (job == null || job?.isActive != true) {
                 job = scope.launch {
                     while (isActive) {
@@ -105,24 +116,39 @@ object MidiDeviceService {
                                 var delivered = false
                                 while (source.next(event)) {
                                     delivered = true
-                                    val targets = ArrayList(listeners)
+                                    val targets = listeners
                                     for (target in targets) {
-                                        target(event)
+                                        try {
+                                            target.listener(event)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            println("MIDI listener error for $deviceName: ${e.message}")
+                                        }
                                     }
                                 }
                                 if (!delivered) delay(POLL_INTERVAL_MS)
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            delay(200)
                         } finally {
-                            source.close()
+                            try {
+                                source.close()
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                 }
             }
+            return entry
         }
 
-        fun unsubscribe(listener: (MidiEvent) -> Unit): Boolean {
-            listeners.remove(listener)
-            if (listeners.isEmpty()) {
+        fun unsubscribe(entry: ListenerEntry): Boolean {
+            val updated = listeners.filter { it !== entry }
+            listeners = updated
+            if (updated.isEmpty()) {
                 cancel()
                 return true
             }
@@ -137,11 +163,15 @@ object MidiDeviceService {
 
     /** One open destination port and the number of leases currently holding it. */
     private class SharedDestination(val destination: MidiDestination) {
+        @Volatile
         var refCount = 0
     }
 
-    private val sourceSubscriptions = mutableMapOf<String, SourceSubscription>()
-    private val openDestinations = mutableMapOf<String, SharedDestination>()
+    @Volatile
+    private var sourceSubscriptions: Map<String, SourceSubscription> = emptyMap()
+
+    @Volatile
+    private var openDestinations: Map<String, SharedDestination> = emptyMap()
 
     /** Endpoints currently visible, updated as devices are plugged in and unplugged. */
     var endpoints: List<MidiEndpoint> by mutableStateOf(emptyList())
@@ -165,13 +195,17 @@ object MidiDeviceService {
         bridge?.let { return@withLock it }
         val override = testBridge
         if (override == null && !MidiBridge.isSupported()) {
-            errorMessage = "MIDI is not supported on this platform."
+            Snapshot.withMutableSnapshot {
+                errorMessage = "MIDI is not supported on this platform."
+            }
             return@withLock null
         }
         try {
             val opened = override ?: MidiBridge.open()
             bridge = opened
-            errorMessage = null
+            Snapshot.withMutableSnapshot {
+                errorMessage = null
+            }
             publish(opened.endpointsNow())
             // Held so it can be cancelled when the bridge is replaced. Two collectors writing
             // the same snapshot state list conflict, and the survivor would be publishing the
@@ -182,7 +216,9 @@ object MidiDeviceService {
             }
             opened
         } catch (e: Exception) {
-            errorMessage = e.message ?: "MIDI could not be opened."
+            Snapshot.withMutableSnapshot {
+                errorMessage = e.message ?: "MIDI could not be opened."
+            }
             null
         }
     }
@@ -292,19 +328,29 @@ object MidiDeviceService {
         // from inside a lock: kotlinx Mutex is not reentrant and re-locking deadlocks the caller.
         val midi = open() ?: return null
         return portMutex.withLock {
-            val sub = sourceSubscriptions.getOrPut(deviceName) {
-                SourceSubscription(deviceName, midi)
+            val existing = sourceSubscriptions[deviceName]
+            val sub = if (existing != null && existing.midi === midi) {
+                existing
+            } else {
+                existing?.cancel()
+                SourceSubscription(deviceName, midi).also {
+                    sourceSubscriptions = sourceSubscriptions + (deviceName to it)
+                }
             }
-            sub.subscribe(listener, scope);
-            {
-                scope.launch {
-                    portMutex.withLock {
-                        if (sub.unsubscribe(listener)) {
-                            sourceSubscriptions.remove(deviceName)
+            val entry = sub.subscribe(listener, scope)
+            val releaseGuard = Mutex()
+            val unsubscribe: () -> Unit = {
+                if (releaseGuard.tryLock()) {
+                    scope.launch {
+                        portMutex.withLock {
+                            if (sub.unsubscribe(entry) && sourceSubscriptions[deviceName] === sub) {
+                                sourceSubscriptions = sourceSubscriptions - deviceName
+                            }
                         }
                     }
                 }
             }
+            unsubscribe
         }
     }
 
@@ -327,18 +373,23 @@ object MidiDeviceService {
                 // The device went away while we held its port. Close the dead one rather than
                 // stranding it in the map, then open a replacement for the device that is back.
                 if (existing != null) {
-                    existing.destination.close()
-                    openDestinations.remove(deviceName)
+                    try {
+                        existing.destination.close()
+                    } catch (_: Exception) {
+                    }
+                    openDestinations = openDestinations - deviceName
                 }
                 val endpoint = findEndpoint(deviceName, MidiDirection.DESTINATION)
                     ?: return@withLock null
                 val opened = try {
                     midi.openDestination(endpoint)
                 } catch (e: Exception) {
-                    errorMessage = e.message ?: "Could not open MIDI destination $deviceName."
+                    Snapshot.withMutableSnapshot {
+                        errorMessage = e.message ?: "Could not open MIDI destination $deviceName."
+                    }
                     return@withLock null
                 }
-                SharedDestination(opened).also { openDestinations[deviceName] = it }
+                SharedDestination(opened).also { openDestinations = openDestinations + (deviceName to it) }
             }
             shared.refCount++
             DestinationLease(shared.destination) { releaseDestination(deviceName, shared) }
@@ -366,13 +417,20 @@ object MidiDeviceService {
         endpointCollectorJob = null
         portMutex.withLock {
             sourceSubscriptions.values.forEach { it.cancel() }
-            sourceSubscriptions.clear()
-            openDestinations.values.forEach { it.destination.close() }
-            openDestinations.clear()
+            sourceSubscriptions = emptyMap()
+            openDestinations.values.forEach {
+                try {
+                    it.destination.close()
+                } catch (_: Exception) {
+                }
+            }
+            openDestinations = emptyMap()
         }
         openMutex.withLock {
             bridge = null
-            errorMessage = null
+            Snapshot.withMutableSnapshot {
+                errorMessage = null
+            }
         }
         testBridge = replacement
         publish(emptyList())
@@ -389,12 +447,11 @@ object MidiDeviceService {
         val destination: MidiDestination,
         private val onRelease: () -> Unit
     ) {
-        private var isReleased = false
+        private val releaseGuard = Mutex()
 
         /** Drops this claim. Releasing twice is harmless and counts once. */
         fun release() {
-            if (isReleased) return
-            isReleased = true
+            if (!releaseGuard.tryLock()) return
             onRelease()
         }
     }
@@ -402,11 +459,15 @@ object MidiDeviceService {
     private fun releaseDestination(deviceName: String, shared: SharedDestination) {
         scope.launch {
             portMutex.withLock {
+                if (shared.refCount <= 0) return@withLock
                 shared.refCount--
-                if (shared.refCount <= 0) {
-                    shared.destination.close()
+                if (shared.refCount == 0) {
+                    try {
+                        shared.destination.close()
+                    } catch (_: Exception) {
+                    }
                     if (openDestinations[deviceName] === shared) {
-                        openDestinations.remove(deviceName)
+                        openDestinations = openDestinations - deviceName
                     }
                 }
             }
@@ -444,7 +505,9 @@ object MidiDeviceService {
      */
     private suspend fun publish(list: List<MidiEndpoint>) {
         publishMutex.withLock {
-            endpoints = list
+            Snapshot.withMutableSnapshot {
+                endpoints = list
+            }
         }
     }
 }
