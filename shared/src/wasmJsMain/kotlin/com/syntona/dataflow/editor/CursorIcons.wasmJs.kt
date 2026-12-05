@@ -37,22 +37,19 @@ actual fun scoreSymbolCursor(
 ): PointerIcon {
     val key = WasmCursorKey(duration, isRest, isDotted, isDarkMode, tupletText)
     wasmScoreCursorCache[key]?.let { return it }
-    val fg = if (isDarkMode) "%23F8FAFC" else "%23111827"
-    val halo = if (isDarkMode) "%230F172A" else "%23FFFFFF"
-    val tupletFg = if (isDarkMode) "%23FF9800" else "%23E65100"
+    val fg = if (isDarkMode) "#F8FAFC" else "#111827"
+    val halo = if (isDarkMode) "#0F172A" else "#FFFFFF"
+    val tupletFg = if (isDarkMode) "#FF9800" else "#E65100"
     val body = svgSymbolBody(duration, isRest, isDotted, fg, halo) +
         if (!tupletText.isNullOrEmpty()) {
             val fs = if (tupletText.length >= 3) 9 else 11
-            val escaped = tupletText.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val escaped = escapeSvgXmlText(tupletText)
             "<text x='30' y='11' text-anchor='end' font-family='serif' font-weight='bold' font-style='italic' font-size='$fs' stroke='$halo' stroke-width='2.4' paint-order='stroke' fill='$tupletFg'>$escaped</text>"
         } else {
             ""
         }
     val svg = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>$body</svg>"
-    val encoded = svg
-        .replace("<", "%3C")
-        .replace(">", "%3E")
-        .replace(" ", "%20")
+    val encoded = encodeSvgForCssDataUri(svg)
     val (hotX, hotY) = if (isRest) 16 to 16 else 10 to 23
     val icon = PointerIcon.fromKeyword("url(\"data:image/svg+xml,$encoded\") $hotX $hotY, crosshair")
     wasmScoreCursorCache[key] = icon
@@ -153,14 +150,9 @@ actual fun scoreDynamicCursor(
         label.length == 3 -> 14
         else -> 16
     }
-    val svg = """<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height"><text x="$hotX" y="19" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-weight="bold" font-size="$fontSize" fill="$ink" stroke="$halo" stroke-width="2.5" paint-order="stroke">$label</text></svg>"""
-    val encoded = svg
-        .replace("%", "%25")
-        .replace("#", "%23")
-        .replace("\"", "'")
-        .replace("<", "%3C")
-        .replace(">", "%3E")
-        .replace(" ", "%20")
+    val escapedLabel = escapeSvgXmlText(label)
+    val svg = """<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height"><text x="$hotX" y="19" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-weight="bold" font-size="$fontSize" fill="$ink" stroke="$halo" stroke-width="2.5" paint-order="stroke">$escapedLabel</text></svg>"""
+    val encoded = encodeSvgForCssDataUri(svg)
     val icon = PointerIcon.fromKeyword("url(\"data:image/svg+xml,$encoded\") $hotX $hotY, crosshair")
     wasmDynamicCursorCache[key] = icon
     return icon
@@ -181,11 +173,7 @@ actual fun scoreBeamCursor(isDarkMode: Boolean): PointerIcon {
     val svg = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>" +
         "<g stroke='$halo' fill='$halo' stroke-width='3.2'>$inner</g>" +
         "<g stroke='$fg' fill='$fg'>$inner</g></svg>"
-    val encoded = svg
-        .replace("#", "%23")
-        .replace("<", "%3C")
-        .replace(">", "%3E")
-        .replace(" ", "%20")
+    val encoded = encodeSvgForCssDataUri(svg)
     val icon = PointerIcon.fromKeyword("url(\"data:image/svg+xml,$encoded\") 9 23, crosshair")
     wasmBeamCursorCache[isDarkMode] = icon
     return icon
@@ -204,11 +192,7 @@ actual fun scoreTieCursor(isDarkMode: Boolean): PointerIcon {
     val svg = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>" +
         "<g stroke='$halo' fill='$halo' stroke-width='3.2'>$inner</g>" +
         "<g stroke='$fg' fill='$fg'>$inner</g></svg>"
-    val encoded = svg
-        .replace("#", "%23")
-        .replace("<", "%3C")
-        .replace(">", "%3E")
-        .replace(" ", "%20")
+    val encoded = encodeSvgForCssDataUri(svg)
     val icon = PointerIcon.fromKeyword("url(\"data:image/svg+xml,$encoded\") 9 16, crosshair")
     wasmTieCursorCache[isDarkMode] = icon
     return icon

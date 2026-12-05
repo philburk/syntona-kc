@@ -1,5 +1,30 @@
 package com.syntona
 
+internal const val MAX_COMPRESSED_URL_PATCH_CHARS = 512 * 1024
+internal const val MAX_DECOMPRESSED_URL_PATCH_BYTES = 4 * 1024 * 1024
+
+/** Returns true when [payload] is a bounded, structurally valid unpadded base64url string. */
+internal fun isValidBase64UrlPayload(
+    payload: String,
+    maxChars: Int = MAX_COMPRESSED_URL_PATCH_CHARS,
+): Boolean {
+    if (payload.isEmpty() || payload.length > maxChars || payload.length % 4 == 1) return false
+    for (ch in payload) {
+        val valid = ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '-' || ch == '_'
+        if (!valid) return false
+    }
+    return true
+}
+
+/** Returns true only for http/https URLs without control characters. */
+fun isAllowedExternalUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.any { it < ' ' }) return false
+    return trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true)
+}
+
 /**
  * Sanitizes and validates a candidate resource path against security constraints and the known files index.
  *

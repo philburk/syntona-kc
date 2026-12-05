@@ -13,6 +13,7 @@ actual suspend fun getUrlEncodedPatchJson(): String? = null
 actual fun observeUrlPatchChanges(onChange: () -> Unit): () -> Unit = {}
 
 actual fun openUrlInBrowser(url: String) {
+    if (!isAllowedExternalUrl(url)) return
     try {
         if (java.awt.Desktop.isDesktopSupported()) {
             val desktop = java.awt.Desktop.getDesktop()
