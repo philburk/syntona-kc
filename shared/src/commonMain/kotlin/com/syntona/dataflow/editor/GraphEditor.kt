@@ -582,6 +582,12 @@ fun GraphVerticalScrollbar(
 
     val colors = LocalGraphColors.current
     val density = LocalDensity.current
+    val latestScrollOffset by rememberUpdatedState(scrollOffset)
+    val latestMaxScroll by rememberUpdatedState(maxScroll)
+    val latestViewportLength by rememberUpdatedState(viewportLength)
+    val latestContentLength by rememberUpdatedState(contentLength)
+    val latestOnScrollChanged by rememberUpdatedState(onScrollChanged)
+    val latestDensity by rememberUpdatedState(density)
     var isHovered by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
 
@@ -599,53 +605,70 @@ fun GraphVerticalScrollbar(
                     }
                 }
             }
-            .pointerInput(maxScroll, viewportLength, contentLength) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val trackHeight = size.height.toFloat()
-                    if (trackHeight <= 0f) return@awaitEachGesture
+                    val currentMaxScroll = latestMaxScroll
+                    val currentContentLength = latestContentLength
+                    if (trackHeight <= 0f || currentMaxScroll <= 0f || currentContentLength <= 0f) {
+                        return@awaitEachGesture
+                    }
 
-                    val visibleRatio = (viewportLength / contentLength).coerceIn(0f, 1f)
-                    val minThumbHeight = with(density) { 24.dp.toPx() }
+                    val visibleRatio = (latestViewportLength / currentContentLength).coerceIn(0f, 1f)
+                    val minThumbHeight = with(latestDensity) { 24.dp.toPx() }
                     val thumbHeight = maxOf(minThumbHeight, trackHeight * visibleRatio).coerceAtMost(trackHeight)
                     val scrollRange = trackHeight - thumbHeight
                     if (scrollRange <= 0f) return@awaitEachGesture
 
-                    val currentRatio = (scrollOffset / maxScroll).coerceIn(0f, 1f)
+                    val startScroll = latestScrollOffset.coerceIn(0f, currentMaxScroll)
+                    val currentRatio = (startScroll / currentMaxScroll).coerceIn(0f, 1f)
                     val thumbY = scrollRange * currentRatio
 
                     val clickY = down.position.y
                     val isInsideThumb = clickY >= thumbY && clickY <= (thumbY + thumbHeight)
-
-                    val startScroll = scrollOffset
                     val startClickY = clickY
 
                     fun update(currentY: Float) {
+                        val activeMaxScroll = latestMaxScroll
+                        val activeContentLength = latestContentLength
+                        if (activeMaxScroll <= 0f || activeContentLength <= 0f) return
+                        val activeTrackHeight = size.height.toFloat()
+                        if (activeTrackHeight <= 0f) return
+                        val activeVisibleRatio = (latestViewportLength / activeContentLength).coerceIn(0f, 1f)
+                        val activeMinThumbHeight = with(latestDensity) { 24.dp.toPx() }
+                        val activeThumbHeight = maxOf(activeMinThumbHeight, activeTrackHeight * activeVisibleRatio).coerceAtMost(activeTrackHeight)
+                        val activeScrollRange = activeTrackHeight - activeThumbHeight
+                        if (activeScrollRange <= 0f) return
+
                         if (isInsideThumb) {
                             val dy = currentY - startClickY
-                            val dScroll = (dy / scrollRange) * maxScroll
-                            onScrollChanged((startScroll + dScroll).coerceIn(0f, maxScroll))
+                            val dScroll = (dy / activeScrollRange) * activeMaxScroll
+                            latestOnScrollChanged((startScroll + dScroll).coerceIn(0f, activeMaxScroll))
                         } else {
-                            val targetThumbY = currentY - thumbHeight / 2f
-                            val targetScroll = (targetThumbY / scrollRange) * maxScroll
-                            onScrollChanged(targetScroll.coerceIn(0f, maxScroll))
+                            val targetThumbY = currentY - activeThumbHeight / 2f
+                            val targetScroll = (targetThumbY / activeScrollRange) * activeMaxScroll
+                            latestOnScrollChanged(targetScroll.coerceIn(0f, activeMaxScroll))
                         }
                     }
 
                     isDragging = true
-                    if (!isInsideThumb) {
-                        update(clickY)
-                    }
-                    down.consume()
+                    try {
+                        if (!isInsideThumb) {
+                            update(clickY)
+                        }
+                        down.consume()
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        update(change.position.y)
-                        change.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            update(change.position.y)
+                            change.consume()
+                        }
+                    } finally {
+                        isDragging = false
                     }
-                    isDragging = false
                 }
             }
     ) {
@@ -701,6 +724,12 @@ fun GraphHorizontalScrollbar(
 
     val colors = LocalGraphColors.current
     val density = LocalDensity.current
+    val latestScrollOffset by rememberUpdatedState(scrollOffset)
+    val latestMaxScroll by rememberUpdatedState(maxScroll)
+    val latestViewportLength by rememberUpdatedState(viewportLength)
+    val latestContentLength by rememberUpdatedState(contentLength)
+    val latestOnScrollChanged by rememberUpdatedState(onScrollChanged)
+    val latestDensity by rememberUpdatedState(density)
     var isHovered by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
 
@@ -718,53 +747,70 @@ fun GraphHorizontalScrollbar(
                     }
                 }
             }
-            .pointerInput(maxScroll, viewportLength, contentLength) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val trackWidth = size.width.toFloat()
-                    if (trackWidth <= 0f) return@awaitEachGesture
+                    val currentMaxScroll = latestMaxScroll
+                    val currentContentLength = latestContentLength
+                    if (trackWidth <= 0f || currentMaxScroll <= 0f || currentContentLength <= 0f) {
+                        return@awaitEachGesture
+                    }
 
-                    val visibleRatio = (viewportLength / contentLength).coerceIn(0f, 1f)
-                    val minThumbWidth = with(density) { 24.dp.toPx() }
+                    val visibleRatio = (latestViewportLength / currentContentLength).coerceIn(0f, 1f)
+                    val minThumbWidth = with(latestDensity) { 24.dp.toPx() }
                     val thumbWidth = maxOf(minThumbWidth, trackWidth * visibleRatio).coerceAtMost(trackWidth)
                     val scrollRange = trackWidth - thumbWidth
                     if (scrollRange <= 0f) return@awaitEachGesture
 
-                    val currentRatio = (scrollOffset / maxScroll).coerceIn(0f, 1f)
+                    val startScroll = latestScrollOffset.coerceIn(0f, currentMaxScroll)
+                    val currentRatio = (startScroll / currentMaxScroll).coerceIn(0f, 1f)
                     val thumbX = scrollRange * currentRatio
 
                     val clickX = down.position.x
                     val isInsideThumb = clickX >= thumbX && clickX <= (thumbX + thumbWidth)
-
-                    val startScroll = scrollOffset
                     val startClickX = clickX
 
                     fun update(currentX: Float) {
+                        val activeMaxScroll = latestMaxScroll
+                        val activeContentLength = latestContentLength
+                        if (activeMaxScroll <= 0f || activeContentLength <= 0f) return
+                        val activeTrackWidth = size.width.toFloat()
+                        if (activeTrackWidth <= 0f) return
+                        val activeVisibleRatio = (latestViewportLength / activeContentLength).coerceIn(0f, 1f)
+                        val activeMinThumbWidth = with(latestDensity) { 24.dp.toPx() }
+                        val activeThumbWidth = maxOf(activeMinThumbWidth, activeTrackWidth * activeVisibleRatio).coerceAtMost(activeTrackWidth)
+                        val activeScrollRange = activeTrackWidth - activeThumbWidth
+                        if (activeScrollRange <= 0f) return
+
                         if (isInsideThumb) {
                             val dx = currentX - startClickX
-                            val dScroll = (dx / scrollRange) * maxScroll
-                            onScrollChanged((startScroll + dScroll).coerceIn(0f, maxScroll))
+                            val dScroll = (dx / activeScrollRange) * activeMaxScroll
+                            latestOnScrollChanged((startScroll + dScroll).coerceIn(0f, activeMaxScroll))
                         } else {
-                            val targetThumbX = currentX - thumbWidth / 2f
-                            val targetScroll = (targetThumbX / scrollRange) * maxScroll
-                            onScrollChanged(targetScroll.coerceIn(0f, maxScroll))
+                            val targetThumbX = currentX - activeThumbWidth / 2f
+                            val targetScroll = (targetThumbX / activeScrollRange) * activeMaxScroll
+                            latestOnScrollChanged(targetScroll.coerceIn(0f, activeMaxScroll))
                         }
                     }
 
                     isDragging = true
-                    if (!isInsideThumb) {
-                        update(clickX)
-                    }
-                    down.consume()
+                    try {
+                        if (!isInsideThumb) {
+                            update(clickX)
+                        }
+                        down.consume()
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        update(change.position.x)
-                        change.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            update(change.position.x)
+                            change.consume()
+                        }
+                    } finally {
+                        isDragging = false
                     }
-                    isDragging = false
                 }
             }
     ) {
@@ -2188,7 +2234,7 @@ fun JackView(
             }
             if (jack is BooleanInputJack) {
                 Spacer(modifier = Modifier.widthIn(min = 8.dp).weight(1f))
-                val isConnected = state.connections.any { it.input == jack }
+                val latestState by rememberUpdatedState(state)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -2200,14 +2246,18 @@ fun JackView(
                                 val up = waitForUpOrCancellation()
                                 if (up != null) {
                                     up.consume()
-                                    if (!isConnected) {
+                                    val currentState = latestState
+                                    val currentlyConnected = currentState.connections.any { it.input == jack }
+                                    if (!currentlyConnected) {
                                         val newChecked = !jack.isChecked
                                         val newValue = if (newChecked) 1.0 else 0.0
-                                        val e = state.engine
-                                        if (e != null) e.post(SetValueCommand(jack, newValue, ScoreClock.now()))
-                                        else jack.setValue(newValue)
-                                        jack.isChecked = newChecked
-                                        state.markChanged()
+                                        val e = currentState.engine
+                                        if (e != null) {
+                                            e.post(SetValueCommand(jack, newValue, ScoreClock.now()))
+                                        } else {
+                                            jack.setValue(newValue)
+                                        }
+                                        currentState.markChanged()
                                         FileState.markDirty()
                                     }
                                 }
@@ -3189,12 +3239,32 @@ fun ResizableModuleBox(
     val effectiveMinHeight = maxOf(minHeight, minJackHeight)
     val effectiveMinWidth = minWidth
 
-    // Local state for smooth dragging, initialized from module's state
-    var currentWidth by remember(module, initialWidth, effectiveMinWidth) {
+    // Local state for smooth dragging, synchronized with external module state when idle
+    var currentWidth by remember(module) {
         mutableStateOf(initialWidth.coerceAtLeast(effectiveMinWidth))
     }
-    var currentHeight by remember(module, initialHeight, effectiveMinHeight) {
+    var currentHeight by remember(module) {
         mutableStateOf(initialHeight.coerceAtLeast(effectiveMinHeight))
+    }
+    var isResizing by remember(module) { mutableStateOf(false) }
+
+    val latestDensity by rememberUpdatedState(density)
+    val latestMinWidth by rememberUpdatedState(effectiveMinWidth)
+    val latestMinHeight by rememberUpdatedState(effectiveMinHeight)
+    val latestInitialWidth by rememberUpdatedState(initialWidth)
+    val latestInitialHeight by rememberUpdatedState(initialHeight)
+    val latestOnResize by rememberUpdatedState(onResize)
+    val latestState by rememberUpdatedState(state)
+
+    LaunchedEffect(module, initialWidth, effectiveMinWidth) {
+        if (!isResizing) {
+            currentWidth = initialWidth.coerceAtLeast(effectiveMinWidth)
+        }
+    }
+    LaunchedEffect(module, initialHeight, effectiveMinHeight) {
+        if (!isResizing) {
+            currentHeight = initialHeight.coerceAtLeast(effectiveMinHeight)
+        }
     }
 
     Surface(
@@ -3221,16 +3291,27 @@ fun ResizableModuleBox(
                         .size(16.dp)
                         .pointerInput(module) {
                             detectDragGestures(
+                                onDragStart = {
+                                    isResizing = true
+                                },
                                 onDragEnd = {
-                                    onResize(currentWidth, currentHeight)
+                                    isResizing = false
+                                    latestOnResize(currentWidth, currentHeight)
+                                    latestState.markChanged()
+                                    FileState.markDirty()
+                                },
+                                onDragCancel = {
+                                    isResizing = false
+                                    currentWidth = latestInitialWidth.coerceAtLeast(latestMinWidth)
+                                    currentHeight = latestInitialHeight.coerceAtLeast(latestMinHeight)
                                 }
                             ) { change, dragAmount ->
                                 change.consume()
-                                val dw: Dp = (dragAmount.x / density.density).dp
-                                val dh: Dp = (dragAmount.y / density.density).dp
-                                currentWidth = (currentWidth + dw).coerceAtLeast(effectiveMinWidth)
-                                currentHeight = (currentHeight + dh).coerceAtLeast(effectiveMinHeight)
-                             }
+                                val dw: Dp = (dragAmount.x / latestDensity.density).dp
+                                val dh: Dp = (dragAmount.y / latestDensity.density).dp
+                                currentWidth = (currentWidth + dw).coerceAtLeast(latestMinWidth)
+                                currentHeight = (currentHeight + dh).coerceAtLeast(latestMinHeight)
+                            }
                         }
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
