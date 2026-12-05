@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.syntona.core.model.ScoreTime
+import kotlin.concurrent.Volatile
 
 /**
  * Represents a connection point on a [Module].
@@ -265,25 +266,33 @@ open class OutputJack(
     override var name by mutableStateOf(name)
     override var isInteger by mutableStateOf(isInteger)
     override var isExponential by mutableStateOf(isExponential)
-    private val connections = mutableListOf<InputJack>()
+    @Volatile
+    private var connections: List<InputJack> = emptyList()
 
     private var lastSentValue: Double by mutableStateOf(0.0)
 
     override fun getValue(): Double = lastSentValue
 
     open fun connect(inputJack: InputJack) {
-        if (!connections.contains(inputJack)) {
-            connections.add(inputJack)
+        val current = connections
+        if (!current.contains(inputJack)) {
+            connections = current + inputJack
         }
     }
 
     open fun disconnect(inputJack: InputJack) {
-        connections.remove(inputJack)
+        val current = connections
+        if (current.contains(inputJack)) {
+            connections = current - inputJack
+        }
     }
 
     open fun send(msg: Message) {
         if (msg is Message.FloatValue) lastSentValue = msg.value
-        connections.forEach { it.receive(msg) }
+        val snapshot = connections
+        for (i in snapshot.indices) {
+            snapshot[i].receive(msg)
+        }
     }
 }
 

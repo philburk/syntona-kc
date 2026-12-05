@@ -91,7 +91,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
 
     override fun setEngine(engine: DataFlowEngine) {
         this.engine = engine
-        tracks.forEach { it.setEngine(engine) }
+        tracks.toList().forEach { it.setEngine(engine) }
     }
 
     override fun teardown() {
@@ -159,9 +159,11 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         parentPatch?.graphState?.let { gs ->
             val toDisconnect = gs.connections.filter { conn -> conn.input == jack }
             toDisconnect.forEach { conn -> gs.disconnect(conn.output, conn.input) }
-            gs.jackOffsets.remove(jack)
-            gs.jackBounds.remove(jack)
-            gs.jackMarkerCenters.remove(jack)
+            if (gs.engine == null) {
+                gs.jackOffsets.remove(jack)
+                gs.jackBounds.remove(jack)
+                gs.jackMarkerCenters.remove(jack)
+            }
         }
     }
 
@@ -183,9 +185,11 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         parentPatch?.graphState?.let { gs ->
             val toDisconnect = gs.connections.filter { conn -> conn.output == jack }
             toDisconnect.forEach { conn -> gs.disconnect(conn.output, conn.input) }
-            gs.jackOffsets.remove(jack)
-            gs.jackBounds.remove(jack)
-            gs.jackMarkerCenters.remove(jack)
+            if (gs.engine == null) {
+                gs.jackOffsets.remove(jack)
+                gs.jackBounds.remove(jack)
+                gs.jackMarkerCenters.remove(jack)
+            }
         }
     }
 
@@ -218,19 +222,19 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         }
         isRecording = true
         val pos = getCurrentTime(now)
-        tracks.filter { it.isRecordArmed }.forEach { it.onRecordStart(now, pos) }
+        tracks.toList().filter { it.isRecordArmed }.forEach { it.onRecordStart(now, pos) }
     }
 
     fun stopRecording(now: ScoreTime) {
         if (isRecording) {
             isRecording = false
             val pos = getCurrentTime(now)
-            tracks.filter { it.isRecordArmed }.forEach { it.onRecordStop(now, pos) }
+            tracks.toList().filter { it.isRecordArmed }.forEach { it.onRecordStop(now, pos) }
         }
     }
 
     override fun onMessageReceived(jack: InputJack, msg: Message) {
-        tracks.forEach { track ->
+        tracks.toList().forEach { track ->
             if (track.inputJack === jack) {
                 track.onMessageReceived(jack, msg)
             }
@@ -299,7 +303,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         currentCycleEnd = cycleEnd
 
         // Schedule all triggers in the range [startPos, cycleEnd)
-        triggers.forEach { trigger ->
+        triggers.toList().forEach { trigger ->
             if (trigger.time >= startPos && trigger.time < cycleEnd) {
                 val delayUnits = trigger.time - startPos
                 val delaySeconds = unitsToSeconds(delayUnits)
@@ -312,7 +316,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         }
 
         // Schedule track playback events
-        tracks.forEach { track ->
+        tracks.toList().forEach { track ->
             track.onPlaybackStart(now, startPos, cycleEnd, e)
         }
 
@@ -339,7 +343,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         scheduledEvents.forEach { it.cancel() }
         scheduledEvents.clear()
         isPlaying = false
-        tracks.forEach { it.onPlaybackStop() }
+        tracks.toList().forEach { it.onPlaybackStop() }
     }
 
     fun requestPlayToggle() {
@@ -392,9 +396,29 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
     }
 
     fun addTrigger(time: Double): TimelineTrigger {
+        val trigger = createDetachedTrigger(time)
+        attachTrigger(trigger)
+        return trigger
+    }
+
+    /** Allocates a [TimelineTrigger] and its jack without publishing to [_outputs] or [triggers] yet. */
+    fun createDetachedTrigger(time: Double): TimelineTrigger {
         val id = nextTriggerId++
-        val jackName = "t$id"
-        return addTriggerDirect(id, time, jackName)
+        val jack = CommandOutputJack("t$id", this)
+        return TimelineTrigger(id, time, jack)
+    }
+
+    /** Publishes [trigger] onto this module's outputs and [triggers] list on the engine thread. */
+    fun attachTrigger(trigger: TimelineTrigger) {
+        if (!outputs.contains(trigger.outputJack)) {
+            addCustomOutput(trigger.outputJack)
+        }
+        if (!triggers.contains(trigger)) {
+            triggers.add(trigger)
+        }
+        if (trigger.id >= nextTriggerId) {
+            nextTriggerId = trigger.id + 1
+        }
     }
 
     fun addTriggerDirect(id: Int, time: Double, jackName: String): TimelineTrigger {
@@ -434,7 +458,7 @@ class BeatLineModule : TimelineModule("beatLine") {
                 return
             }
             super.receive(msg)
-            tracks.forEach { it.onTempoChanged(msg) }
+            tracks.toList().forEach { it.onTempoChanged(msg) }
         }
     }).also {
         it.min = 20.0

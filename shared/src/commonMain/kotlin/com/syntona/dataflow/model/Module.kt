@@ -102,6 +102,11 @@ abstract class Module(val type: String) {
         return jack
     }
 
+    protected fun <T : OutputJack> addCustomOutput(jack: T): T {
+        _outputs.add(jack)
+        return jack
+    }
+
     protected fun removeInput(jack: InputJack) {
         _inputs.remove(jack)
     }

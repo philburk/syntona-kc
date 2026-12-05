@@ -480,9 +480,11 @@ class ScoreModule : Module("score"), EngineAware {
         parentPatch?.graphState?.let { gs ->
             val toDisconnect = gs.connections.filter { conn -> conn.output == jack }
             toDisconnect.forEach { conn -> gs.disconnect(conn.output, conn.input) }
-            gs.jackOffsets.remove(jack)
-            gs.jackBounds.remove(jack)
-            gs.jackMarkerCenters.remove(jack)
+            if (gs.engine == null) {
+                gs.jackOffsets.remove(jack)
+                gs.jackBounds.remove(jack)
+                gs.jackMarkerCenters.remove(jack)
+            }
         }
     }
 
@@ -495,7 +497,12 @@ class ScoreModule : Module("score"), EngineAware {
     fun setStepRecordingEnabled(enabled: Boolean) {
         if (enabled) {
             if (isRealTimeRecording) {
-                stopRealTimeRecording(ScoreClock.now())
+                val e = engine
+                if (e != null) {
+                    e.post(ToggleRealTimeRecordCommand(this, ScoreClock.now(), enable = false))
+                } else {
+                    stopRealTimeRecording(ScoreClock.now())
+                }
             }
             if (cursorPosition == null) {
                 cursorPosition = ScoreEditing.defaultStepCursor(scoreData.measures)

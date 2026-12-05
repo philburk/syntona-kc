@@ -199,6 +199,10 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
     val mdiState = LocalMdiState.current
     val focusRequester = remember { FocusRequester() }
     state.requestFocus = { focusRequester.requestFocus() }
+    val layoutPruneKey = state.modules.map { it to (it.inputs.size + it.outputs.size) }
+    LaunchedEffect(state, layoutPruneKey) {
+        state.pruneOrphanedLayoutEntries()
+    }
     val editingModule = state.editingModule
     LaunchedEffect(editingModule) {
         if (editingModule == null) {
@@ -5776,7 +5780,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                     text = { Text("Patch Track", fontSize = 12.sp) },
                                     onClick = {
                                         isTrackMenuOpen = false
-                                        module.addTrack(TrackType.PATCH)
+                                        module.runOnEngine { module.addTrack(TrackType.PATCH) }
                                         FileState.markDirty()
                                     }
                                 )
@@ -5784,7 +5788,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                     text = { Text("Message Track", fontSize = 12.sp) },
                                     onClick = {
                                         isTrackMenuOpen = false
-                                        module.addTrack(TrackType.MESSAGE)
+                                        module.runOnEngine { module.addTrack(TrackType.MESSAGE) }
                                         FileState.markDirty()
                                     }
                                 )
@@ -5792,7 +5796,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                     text = { Text("MIDI Track", fontSize = 12.sp) },
                                     onClick = {
                                         isTrackMenuOpen = false
-                                        module.addTrack(TrackType.MIDI)
+                                        module.runOnEngine { module.addTrack(TrackType.MIDI) }
                                         FileState.markDirty()
                                     }
                                 )
@@ -5801,7 +5805,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                         text = { Text("Audio Track", fontSize = 12.sp) },
                                         onClick = {
                                             isTrackMenuOpen = false
-                                            module.addTrack(TrackType.AUDIO)
+                                            module.runOnEngine { module.addTrack(TrackType.AUDIO) }
                                             FileState.markDirty()
                                         }
                                     )
@@ -6486,7 +6490,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                                         lastTapMark = null
                                                         lastTapPos = null
                                                         if (isShiftHeld) {
-                                                            module.removeTrigger(activeTrigger)
+                                                            module.runOnEngine { module.removeTrigger(activeTrigger) }
                                                             FileState.markDirty()
                                                         } else {
                                                             var isDragging = false
@@ -6543,7 +6547,8 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                                             }.coerceIn(0.0, module.maxTime)
 
                                                             val newTrigger = if (module.triggers.none { kotlin.math.abs(it.time - finalTime) < 0.001 }) {
-                                                                val trig = module.addTrigger(finalTime)
+                                                                val trig = module.createDetachedTrigger(finalTime)
+                                                                module.runOnEngine { module.attachTrigger(trig) }
                                                                 FileState.markDirty()
                                                                 trig
                                                             } else {

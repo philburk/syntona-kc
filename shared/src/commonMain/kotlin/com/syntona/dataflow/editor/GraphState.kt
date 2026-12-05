@@ -33,6 +33,8 @@ import com.syntona.dataflow.modules.MatchControlSequentialModule
 import com.syntona.dataflow.modules.XyPadModule
 import com.syntona.core.model.ScoreClock
 import com.syntona.dataflow.engine.SendOutputCommand
+import com.syntona.dataflow.engine.SyntonaCommand
+import kotlin.concurrent.Volatile
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.modules.KickModule
 import com.syntona.dataflow.modules.OnLoadModule
@@ -64,7 +66,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
         set(value) {
             field = value
             if (value != null) {
-                for (module in modules) {
+                for (module in modules.toList()) {
                     if (module is EngineAware) {
                         module.setEngine(value)
                     }
@@ -77,16 +79,60 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
 
     var onModuleAddedCallback: ((Module) -> Unit)? = null
     var onModuleRemovedCallback: ((Module) -> Unit)? = null
-    private val moduleRemovedListeners = mutableListOf<(Module) -> Unit>()
+    @Volatile
+    private var moduleRemovedListeners: List<(Module) -> Unit> = emptyList()
 
     fun addModuleRemovedListener(listener: (Module) -> Unit) {
-        if (!moduleRemovedListeners.contains(listener)) {
-            moduleRemovedListeners.add(listener)
+        val current = moduleRemovedListeners
+        if (!current.contains(listener)) {
+            moduleRemovedListeners = current + listener
         }
     }
 
     fun removeModuleRemovedListener(listener: (Module) -> Unit) {
-        moduleRemovedListeners.remove(listener)
+        val current = moduleRemovedListeners
+        if (current.contains(listener)) {
+            moduleRemovedListeners = current - listener
+        }
+    }
+
+    private fun runOnEngine(action: () -> Unit) {
+        val e = engine
+        if (e != null) {
+            e.post(object : SyntonaCommand {
+                override val isUndoable = false
+                override fun execute() = action()
+                override fun undo() {}
+            })
+        } else {
+            action()
+        }
+    }
+
+    /**
+     * Prunes layout entries for removed modules or dynamically removed jacks.
+     * Must run on the UI thread alongside Compose layout callbacks to avoid Snapshot conflicts.
+     */
+    fun pruneOrphanedLayoutEntries() {
+        val activeModules = modules.toSet()
+        val staleModules = moduleSizes.keys.filter { it !in activeModules }
+        for (m in staleModules) {
+            moduleSizes.remove(m)
+        }
+        val activeJacks = HashSet<Jack>()
+        for (m in activeModules) {
+            activeJacks.addAll(m.inputs)
+            activeJacks.addAll(m.outputs)
+        }
+        for (j in jackOffsets.keys.toList()) {
+            if (j !in activeJacks) jackOffsets.remove(j)
+        }
+        for (j in jackBounds.keys.toList()) {
+            if (j !in activeJacks) jackBounds.remove(j)
+        }
+        for (j in jackMarkerCenters.keys.toList()) {
+            if (j !in activeJacks) jackMarkerCenters.remove(j)
+        }
     }
 
     var onConnectionAddedCallback: ((OutputJack, InputJack) -> Unit)? = null
@@ -209,28 +255,32 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
      */
     fun removeModulesDirectly(modulesToRemove: List<Module>, tearDown: Boolean = true) {
         if (modulesToRemove.isEmpty()) return
+        val listeners = moduleRemovedListeners
         modulesToRemove.forEach { module ->
-            moduleRemovedListeners.forEach { it(module) }
+            listeners.forEach { it(module) }
         }
+        val clearLayoutMapsDirectly = (engine == null)
         modulesToRemove.forEach { module ->
             val connsToRemove = connections.filter { it.output.module === module || it.input.module === module }
             connsToRemove.forEach { conn ->
                 disconnect(conn.output, conn.input)
             }
             if (tearDown) module.teardown()
-            module.inputs.forEach {
-                jackOffsets.remove(it)
-                jackBounds.remove(it)
-                jackMarkerCenters.remove(it)
-            }
-            module.outputs.forEach {
-                jackOffsets.remove(it)
-                jackBounds.remove(it)
-                jackMarkerCenters.remove(it)
+            if (clearLayoutMapsDirectly) {
+                module.inputs.forEach {
+                    jackOffsets.remove(it)
+                    jackBounds.remove(it)
+                    jackMarkerCenters.remove(it)
+                }
+                module.outputs.forEach {
+                    jackOffsets.remove(it)
+                    jackBounds.remove(it)
+                    jackMarkerCenters.remove(it)
+                }
+                moduleSizes.remove(module)
             }
             if (editingModule === module) editingModule = null
             modulePositions.remove(module)
-            moduleSizes.remove(module)
             modules.remove(module)
             onModuleRemovedCallback?.invoke(module)
         }
@@ -814,9 +864,11 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
         if (isShiftPressed) {
             val existing = connections.lastOrNull { it.output == output }
             if (existing != null) {
-                deleteConnection(existing)
-                markChanged()
-                FileState.markDirty()
+                runOnEngine {
+                    deleteConnection(existing)
+                    markChanged()
+                    FileState.markDirty()
+                }
             }
         }
         draggingWireByOutput = output
@@ -828,8 +880,10 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
         val existing = connections.lastOrNull { it.input == input }
         if (existing != null) {
             val output = existing.output
-            deleteConnection(existing)
             draggingWireByOutput = output
+            runOnEngine {
+                deleteConnection(existing)
+            }
         }
     }
 
@@ -839,23 +893,28 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
 
     fun onPointerUp(inputJack: InputJack?) {
         val output = draggingWireByOutput
-        if (output != null) {
-            // Hit test: are we over an input jack?
-            val targetInput = inputJack ?: findInputJackAt(dragPointerPosition)
-            if (targetInput != null) {
+        val targetInput = if (output != null) inputJack ?: findInputJackAt(dragPointerPosition) else null
+        draggingWireByOutput = null
+        if (output != null && targetInput != null) {
+            runOnEngine {
                 connect(output, targetInput)
             }
         }
-        draggingWireByOutput = null
     }
 
     private fun findInputJackAt(offset: Offset): InputJack? {
         val draggingOutput = draggingWireByOutput
+        val activeModules = modules.toSet()
         // The inflated margins of neighboring jacks overlap, so pick the jack nearest the
         // pointer rather than the first one whose margin contains it. A jack the pointer is
         // actually inside has distance zero; ties go to the nearest center.
         val hit = jackBounds.entries
-            .filter { it.key is InputJack && (draggingOutput == null || canConnect(draggingOutput, it.key as InputJack)) }
+            .filter {
+                val input = it.key as? InputJack ?: return@filter false
+                input.module in activeModules &&
+                    input in input.module.inputs &&
+                    (draggingOutput == null || canConnect(draggingOutput, input))
+            }
             .filter { it.value.inflate(8f).contains(offset) }
             .minWithOrNull(
                 compareBy<Map.Entry<Jack, Rect>> { distanceToRect(it.value, offset) }
@@ -865,7 +924,12 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
         if (hit != null) return hit
 
         return jackOffsets.entries
-            .filter { it.key is InputJack && (draggingOutput == null || canConnect(draggingOutput, it.key as InputJack)) }
+            .filter {
+                val input = it.key as? InputJack ?: return@filter false
+                input.module in activeModules &&
+                    input in input.module.inputs &&
+                    (draggingOutput == null || canConnect(draggingOutput, input))
+            }
             .minByOrNull { (it.value - offset).getDistance() }
             ?.takeIf { (it.value - offset).getDistance() < 30f }
             ?.key as? InputJack

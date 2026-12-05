@@ -341,6 +341,9 @@ fun App(
                 .filter { it.startsWith("tutorials/") && (it.endsWith(".json") || it.endsWith(SYNTONA_FILE_SUFFIX)) }
         }
         val syntonaModel = remember { SyntonaModel() }
+        DisposableEffect(syntonaModel) {
+            onDispose { syntonaModel.dispose() }
+        }
         val appDensity = LocalDensity.current.density
 
         val rootPatch = remember {
