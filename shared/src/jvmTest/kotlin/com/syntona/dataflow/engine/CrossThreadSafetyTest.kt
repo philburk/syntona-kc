@@ -11,6 +11,9 @@ import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.modules.AddModule
 import com.syntona.dataflow.modules.FaderModule
 import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.ShowManyModule
+import com.syntona.dataflow.modules.TimelineModule
+import com.syntona.dataflow.modules.TrackType
 import com.syntona.dataflow.score.ScoreModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -193,5 +196,92 @@ class CrossThreadSafetyTest {
 
         model.dispose()
         assertFalse(model.isActive)
+    }
+
+    @Test
+    fun uiWireAndGraphIterationNeverThrowsConcurrentModificationDuringEngineMutations() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val engine = DataFlowEngine(scope)
+        val graphState = GraphState().apply { this.engine = engine }
+        val timeline = TimelineModule()
+        val showMany = ShowManyModule()
+        try {
+            val knobs = List(4) { KnobModule() }
+            val add = AddModule()
+            knobs.forEachIndexed { idx, k -> graphState.addModule(k, Offset(idx * 40f, 0f)) }
+            graphState.addModule(add, Offset(200f, 0f))
+            graphState.addModule(timeline, Offset(0f, 120f))
+            graphState.addModule(showMany, Offset(240f, 120f))
+            val track = timeline.addTrack(TrackType.MESSAGE, "Msg")
+            graphState.selectModule(knobs.first())
+            graphState.selectModule(add)
+
+            val stopReader = AtomicBoolean(false)
+            val readerStarted = CountDownLatch(1)
+            val readerError = AtomicReference<Throwable?>(null)
+
+            val uiReader = Thread({
+                readerStarted.countDown()
+                try {
+                    while (!stopReader.get()) {
+                        val selectedSet = graphState.selectedModules.toSet()
+                        val (highlighted, normal) = graphState.connections.partition { conn ->
+                            conn.output.module in selectedSet || conn.input.module in selectedSet
+                        }
+                        val allCopy = graphState.connections.toList()
+                        highlighted.size + normal.size + allCopy.size
+                        graphState.modules.forEach { mod ->
+                            mod.inputs.forEach { it.name.length }
+                            mod.outputs.forEach { it.name.length }
+                        }
+                        timeline.triggers.any { it.id >= 0 }
+                        timeline.tracks.forEach { tr ->
+                            tr.sections.forEach { sec -> sec.duration }
+                        }
+                        showMany.messages.forEach { it.length }
+                    }
+                } catch (t: Throwable) {
+                    readerError.compareAndSet(null, t)
+                }
+            }, "FakeUiDrawReader")
+            uiReader.start()
+            assertTrue(readerStarted.await(2, TimeUnit.SECONDS))
+
+            val doneSignal = AtomicBoolean(false)
+            engine.post(object : SyntonaCommand {
+                override val isUndoable = false
+                override fun execute() {
+                    repeat(300) { iter ->
+                        val k = knobs[iter % knobs.size]
+                        graphState.connect(k.output, add.inputA)
+                        graphState.connect(k.output, add.inputB)
+                        val trig = timeline.createDetachedTrigger(iter.toDouble())
+                        timeline.attachTrigger(trig)
+                        val sec = track.addSection(iter.toDouble(), 0.5)
+                        showMany.input.receive(Message.FloatValue(ScoreTime(iter.toLong()), iter.toDouble()))
+
+                        graphState.disconnect(k.output, add.inputA)
+                        graphState.disconnect(k.output, add.inputB)
+                        timeline.removeTrigger(trig)
+                        if (sec != null) track.removeSection(sec)
+                    }
+                    doneSignal.set(true)
+                }
+                override fun undo() {}
+            })
+
+            assertTrue(awaitTrue { doneSignal.get() }, "Engine mutation batch should complete")
+            stopReader.set(true)
+            uiReader.join(2_000)
+            assertNull(readerError.get(), "Global-snapshot UI iteration must never throw: ${readerError.get()}")
+        } finally {
+            engine.post(object : SyntonaCommand {
+                override val isUndoable = false
+                override fun execute() { timeline.teardown() }
+                override fun undo() {}
+            })
+            delay(30)
+            scope.cancel()
+        }
     }
 }

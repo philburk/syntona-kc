@@ -1,7 +1,6 @@
 package com.syntona.dataflow.modules
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -129,7 +128,8 @@ abstract class TimelineTrack(
     val isAudible: Boolean
         get() = !isMuted && isSoloActive
 
-    val sections = mutableStateListOf<TrackSection>()
+    var sections by mutableStateOf<List<TrackSection>>(emptyList())
+        private set
     private var nextSectionId = 0
 
     open val inputJack: InputJack? = null
@@ -203,10 +203,10 @@ abstract class TimelineTrack(
 
     private fun insertSorted(section: TrackSection) {
         val insertIndex = sections.indexOfFirst { it.start > section.start }
-        if (insertIndex >= 0) {
-            sections.add(insertIndex, section)
+        sections = if (insertIndex >= 0) {
+            sections.toMutableList().apply { add(insertIndex, section) }
         } else {
-            sections.add(section)
+            sections + section
         }
     }
 
@@ -231,7 +231,8 @@ abstract class TimelineTrack(
     }
 
     fun removeSection(section: TrackSection) {
-        if (!sections.remove(section)) return
+        if (!sections.contains(section)) return
+        sections = sections.filterNot { it == section }
         passOnAudioOwnership(section)
         sectionsChanged()
     }
@@ -272,7 +273,7 @@ abstract class TimelineTrack(
     }
 
     fun clearSections() {
-        sections.clear()
+        sections = emptyList()
         nextSectionId = 0
     }
 
@@ -420,7 +421,7 @@ class PatchTrack(
         get() = patch.graphState.modules.filterIsInstance<InputModule>().find { it.name == "tempo" }
             ?: if (isBeatLine) fallbackTempoMod else null
 
-    private val _mirroredOutputs = mutableStateListOf<OutputJack>()
+    private var _mirroredOutputs by mutableStateOf<List<OutputJack>>(emptyList())
     override val outputJacks: List<OutputJack> get() = _mirroredOutputs
     override val outputJack: OutputJack? get() = _mirroredOutputs.firstOrNull()
 
@@ -478,27 +479,26 @@ class PatchTrack(
                 val base = baseNameFor(module, listOf(""))
                 val jack = timeline.createTrackAudioOutput(base, module.passThrough.output, 0)
                 childOutputLinks[module] = listOf(jack)
-                _mirroredOutputs.add(jack)
+                _mirroredOutputs = _mirroredOutputs + jack
             }
             is AudioOutput2Module -> {
                 val base = baseNameFor(module, listOf("0", "1"))
                 val j0 = timeline.createTrackAudioOutput("${base}0", module.twoInDualOut.output, 0)
                 val j1 = timeline.createTrackAudioOutput("${base}1", module.twoInDualOut.output, 1)
                 childOutputLinks[module] = listOf(j0, j1)
-                _mirroredOutputs.add(j0)
-                _mirroredOutputs.add(j1)
+                _mirroredOutputs = _mirroredOutputs + j0 + j1
             }
             is OutputModule -> {
                 val base = baseNameFor(module, listOf(""))
                 val jack = timeline.createTrackOutput(base)
                 childOutputLinks[module] = listOf(jack)
-                _mirroredOutputs.add(jack)
+                _mirroredOutputs = _mirroredOutputs + jack
             }
             is MidiJackOutModule -> {
                 val base = baseNameFor(module, listOf(""))
                 val jack = timeline.createTrackVoiceOutput(base)
                 childOutputLinks[module] = listOf(jack)
-                _mirroredOutputs.add(jack)
+                _mirroredOutputs = _mirroredOutputs + jack
             }
         }
     }
@@ -580,8 +580,9 @@ class PatchTrack(
 
     internal fun removeOutputForChild(module: Module) {
         val jacks = childOutputLinks.remove(module) ?: return
+        val removedSet = jacks.toSet()
+        _mirroredOutputs = _mirroredOutputs.filterNot { it in removedSet }
         jacks.forEach { jack ->
-            _mirroredOutputs.remove(jack)
             timeline.deleteTrackOutput(jack)
         }
     }
@@ -708,8 +709,8 @@ class PatchTrack(
     }
 
     override fun dispose() {
-        _mirroredOutputs.toList().forEach { timeline.deleteTrackOutput(it) }
-        _mirroredOutputs.clear()
+        _mirroredOutputs.forEach { timeline.deleteTrackOutput(it) }
+        _mirroredOutputs = emptyList()
         childOutputLinks.clear()
         super.dispose()
     }

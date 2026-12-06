@@ -911,7 +911,7 @@ class TimelineTrackTest {
         rootGraph.addModule(timeline, Offset.Zero)
 
         val patchTrack = PatchTrack(1, "Synth", timeline)
-        timeline.tracks.add(patchTrack)
+        timeline.addTrackForTest(patchTrack)
 
         // Add section with 3 repeats: [2..6), [6..10), [10..14)
         patchTrack.addSection(start = 2.0, duration = 4.0, repeats = 3)

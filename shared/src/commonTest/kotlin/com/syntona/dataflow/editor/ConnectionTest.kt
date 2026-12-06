@@ -46,7 +46,7 @@ class ConnectionTest {
         assertTrue(graphState.connections.any { it.output === dataOut && it.input === dataIn })
 
         // Clear connections
-        graphState.connections.clear()
+        graphState.clearConnections()
 
         // 2. SequentialDataOutputJack -> AudioInputJack should fail
         graphState.connect(dataOut, audioIn)
@@ -69,7 +69,7 @@ class ConnectionTest {
         assertEquals(1, graphState.connections.size)
         assertTrue(graphState.connections.any { it.output === audioOut && it.input === audioIn })
 
-        graphState.connections.clear()
+        graphState.clearConnections()
 
         // 7. StandardOutputJack -> AudioInputJack should succeed (acts as scalar control parameter)
         graphState.connect(standardOut, audioIn)

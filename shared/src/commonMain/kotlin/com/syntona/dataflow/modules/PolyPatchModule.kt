@@ -456,7 +456,7 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                 voiceUnitsOf(m).forEach { voice.removeVoiceUnit(it) }
             }
             voice.graphState.removeModulesDirectly(voice.graphState.modules.toList())
-            voice.graphState.connections.clear()
+            voice.graphState.clearConnections()
         }
         val toRemove = auxMixers.filterKeys { it != "out0" && it != "out1" }
         for ((name, mixer) in toRemove) {

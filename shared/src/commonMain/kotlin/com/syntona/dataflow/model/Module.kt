@@ -1,6 +1,5 @@
 package com.syntona.dataflow.model
 
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,10 +43,10 @@ abstract class Module(val type: String) {
     open val isDeletable: Boolean
         get() = !isIntrinsic
 
-    private val _inputs = mutableStateListOf<InputJack>()
+    private var _inputs by mutableStateOf<List<InputJack>>(emptyList())
     val inputs: List<InputJack> get() = _inputs
 
-    private val _outputs = mutableStateListOf<OutputJack>()
+    private var _outputs by mutableStateOf<List<OutputJack>>(emptyList())
     val outputs: List<OutputJack> get() = _outputs
 
     private val processingMessages = mutableSetOf<Message>()
@@ -59,30 +58,30 @@ abstract class Module(val type: String) {
         isExponential: Boolean = isDefaultExponentialName(name)
     ): InputJack {
         val jack = InputJack(name, this, isKickable, isInteger, isExponential)
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
     protected fun addIntegerInput(name: String, isKickable: Boolean = false): IntegerInputJack {
         val jack = IntegerInputJack(name, this, isKickable)
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
     protected fun addBooleanInput(name: String, isKickable: Boolean = false): BooleanInputJack {
         val jack = BooleanInputJack(name, this, isKickable)
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
     protected fun addCommandInput(name: String): CommandJack {
         val jack = CommandJack(name, this)
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
     protected fun <T : InputJack> addCustomInput(jack: T): T {
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
@@ -92,30 +91,30 @@ abstract class Module(val type: String) {
         isExponential: Boolean = isDefaultExponentialName(name)
     ): OutputJack {
         val jack = OutputJack(name, this, isInteger, isExponential)
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 
     protected fun addIntegerOutput(name: String): OutputJack {
         val jack = OutputJack(name, this, isInteger = true)
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 
     protected fun <T : OutputJack> addCustomOutput(jack: T): T {
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 
     protected fun removeInput(jack: InputJack) {
-        _inputs.remove(jack)
+        _inputs = _inputs.filterNot { it === jack }
     }
 
     protected fun removeOutput(jack: OutputJack) {
-        _outputs.remove(jack)
+        _outputs = _outputs.filterNot { it === jack }
     }
 
-    /** Reorders [_outputs] in place to match [ordered], appending any remaining jacks. */
+    /** Reorders [_outputs] to match [ordered], appending any remaining jacks. */
     protected fun reorderOutputs(ordered: List<OutputJack>) {
         if (_outputs.size == ordered.size && _outputs == ordered) return
         val remaining = _outputs.toMutableList()
@@ -127,14 +126,13 @@ abstract class Module(val type: String) {
         }
         nextOrder.addAll(remaining)
         if (_outputs != nextOrder) {
-            _outputs.clear()
-            _outputs.addAll(nextOrder)
+            _outputs = nextOrder
         }
     }
 
     protected fun addCommandOutput(name: String): CommandOutputJack {
         val jack = CommandOutputJack(name, this)
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 
@@ -145,7 +143,7 @@ abstract class Module(val type: String) {
         isExponential: Boolean = isDefaultExponentialName(name)
     ): AudioInputJack {
         val jack = AudioInputJack(name, this, port, partIndex, isExponential)
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
@@ -156,43 +154,43 @@ abstract class Module(val type: String) {
         isExponential: Boolean = isDefaultExponentialName(name)
     ): AudioOutputJack {
         val jack = AudioOutputJack(name, this, port, partIndex, isExponential)
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 
     protected fun addSequentialDataInput(name: String, index: Int = _inputs.size): SequentialDataInputJack {
         val jack = SequentialDataInputJack(name, this)
-        _inputs.add(index, jack)
+        _inputs = _inputs.toMutableList().apply { add(index, jack) }
         return jack
     }
 
     protected fun addSequentialDataOutput(name: String): SequentialDataOutputJack {
         val jack = SequentialDataOutputJack(name, this)
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 
     protected fun addVoiceInput(name: String, isKickable: Boolean = false): VoiceInputJack {
         val jack = VoiceInputJack(name, this, isKickable)
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
     protected fun addVoiceOutput(name: String): VoiceOutputJack {
         val jack = VoiceOutputJack(name, this)
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 
     protected fun addUniversalInput(name: String, isKickable: Boolean = false): UniversalInputJack {
         val jack = UniversalInputJack(name, this, isKickable)
-        _inputs.add(jack)
+        _inputs = _inputs + jack
         return jack
     }
 
     protected fun addUniversalOutput(name: String): UniversalOutputJack {
         val jack = UniversalOutputJack(name, this)
-        _outputs.add(jack)
+        _outputs = _outputs + jack
         return jack
     }
 

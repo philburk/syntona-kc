@@ -12,7 +12,7 @@ class GraphStateJackMarkerTest {
     fun testJackMarkerCentersTrackingAndCleanup() {
         val graphState = GraphState()
         val fader = FaderModule()
-        graphState.modules.add(fader)
+        graphState.addModule(fader, Offset.Zero)
 
         val inJack = fader.inputs.first()
         val outJack = fader.outputs.first()

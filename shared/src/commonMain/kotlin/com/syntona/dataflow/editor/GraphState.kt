@@ -1,7 +1,6 @@
 package com.syntona.dataflow.editor
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -143,7 +142,8 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
 
     fun markChanged() { notifyChanged() }
 
-    val modules = mutableStateListOf<Module>()
+    var modules by mutableStateOf<List<Module>>(emptyList())
+        private set
     val modulePositions = mutableStateMapOf<Module, Offset>()
     val moduleSizes = mutableStateMapOf<Module, Offset>()
 
@@ -196,7 +196,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
         if (module is EngineAware) engine?.let { module.setEngine(it) }
         // After a loaded patch has applied its own values, so an explicit choice still wins.
         if (module is AdoptsRememberedDefaults) module.adoptRememberedDefaults()
-        modules.add(module)
+        modules = modules + module
         modulePositions[module] = position
         notifyChanged()
         onModuleAddedCallback?.invoke(module)
@@ -210,7 +210,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
     internal fun addModuleDirectly(module: Module, position: Offset) {
         onModuleAdded?.invoke(module)
         if (module is EngineAware) engine?.let { module.setEngine(it) }
-        modules.add(module)
+        modules = modules + module
         modulePositions[module] = position
         onModuleAddedCallback?.invoke(module)
     }
@@ -219,7 +219,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
     internal fun connectDirectly(output: OutputJack, input: InputJack) {
         output.connect(input)
         if (connections.none { it.output == output && it.input == input }) {
-            connections.add(UIConnection(output, input))
+            connections = connections + UIConnection(output, input)
         }
         if (output !is AudioOutputJack) {
             val currentValue = when (val m = output.module) {
@@ -281,10 +281,13 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
             }
             if (editingModule === module) editingModule = null
             modulePositions.remove(module)
-            modules.remove(module)
+            modules = modules.filterNot { it === module }
             onModuleRemovedCallback?.invoke(module)
         }
-        selectedModules.removeAll(modulesToRemove)
+        val removedSet = modulesToRemove.toSet()
+        if (selectedModules.any { it in removedSet }) {
+            selectedModules = selectedModules.filterNot { it in removedSet }
+        }
         notifyChanged()
     }
 
@@ -313,7 +316,12 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
      */
     data class UIConnection(val output: OutputJack, val input: InputJack)
 
-    val connections = mutableStateListOf<UIConnection>()
+    var connections by mutableStateOf<List<UIConnection>>(emptyList())
+        private set
+
+    internal fun clearConnections() {
+        connections = emptyList()
+    }
 
     // Current state of a wire being dragged
     var draggingWireByOutput by mutableStateOf<OutputJack?>(null)
@@ -328,7 +336,8 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
     var editingModule by mutableStateOf<Module?>(null)
 
     // Selection state
-    val selectedModules = mutableStateListOf<Module>()
+    var selectedModules by mutableStateOf<List<Module>>(emptyList())
+        private set
     var selectedSectionInfo by mutableStateOf<Triple<TimelineModule, TimelineTrack, TrackSection>?>(null)
     var selectionRectStart by mutableStateOf<Offset?>(null)
     var selectionRectEnd by mutableStateOf<Offset?>(null)
@@ -341,7 +350,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
     var onSelectionMade: (() -> Unit)? = null
 
     fun selectTrackSection(module: TimelineModule, track: TimelineTrack, section: TrackSection) {
-        selectedModules.clear()
+        if (selectedModules.isNotEmpty()) selectedModules = emptyList()
         selectedSectionInfo = Triple(module, track, section)
         onSelectionMade?.invoke()
     }
@@ -353,17 +362,19 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
     fun selectModule(module: Module) {
         selectedSectionInfo = null
         if (!selectedModules.contains(module)) {
-            selectedModules.add(module)
+            selectedModules = selectedModules + module
         }
         onSelectionMade?.invoke()
     }
 
     fun deselectModule(module: Module) {
-        selectedModules.remove(module)
+        if (selectedModules.contains(module)) {
+            selectedModules = selectedModules.filterNot { it == module }
+        }
     }
 
     fun clearSelection() {
-        selectedModules.clear()
+        if (selectedModules.isNotEmpty()) selectedModules = emptyList()
         selectedSectionInfo = null
     }
 
@@ -633,7 +644,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
         if (!canConnect(output, input)) return
         output.connect(input)
         if (connections.none { it.output == output && it.input == input }) {
-            connections.add(UIConnection(output, input))
+            connections = connections + UIConnection(output, input)
         }
         syncRangeFromConnections(output)
         inheritInputModuleName(output, input)
@@ -661,7 +672,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
 
     fun disconnect(output: OutputJack, input: InputJack) {
         output.disconnect(input)
-        connections.removeAll { it.output == output && it.input == input }
+        connections = connections.filterNot { it.output == output && it.input == input }
         syncRangeFromConnections(output)
         notifyChanged()
         onConnectionRemovedCallback?.invoke(output, input)

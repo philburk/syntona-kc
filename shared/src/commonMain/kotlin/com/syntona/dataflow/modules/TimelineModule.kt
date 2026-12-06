@@ -1,7 +1,6 @@
 package com.syntona.dataflow.modules
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.syntona.core.model.ScoreClock
@@ -37,8 +36,14 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
     val stop = addCommandInput("stop")
     val rewind = addCommandInput("rewind")
 
-    val triggers = mutableStateListOf<TimelineTrigger>()
-    val tracks = mutableStateListOf<TimelineTrack>()
+    var triggers by mutableStateOf<List<TimelineTrigger>>(emptyList())
+        private set
+    var tracks by mutableStateOf<List<TimelineTrack>>(emptyList())
+        private set
+
+    internal fun addTrackForTest(track: TimelineTrack) {
+        tracks = tracks + track
+    }
 
     var width by mutableStateOf(320.0)
     var maxTime by mutableStateOf(60.0)
@@ -111,7 +116,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
             TrackType.AUDIO -> AudioTrack(id, trackName, this)
         }
         engine?.let { track.setEngine(it) }
-        tracks.add(track)
+        tracks = tracks + track
         return track
     }
 
@@ -129,7 +134,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
             TrackType.AUDIO -> AudioTrack(id, name, this, inJackName, outJackName)
         }
         engine?.let { track.setEngine(it) }
-        tracks.add(track)
+        tracks = tracks + track
         if (id >= nextTrackId) {
             nextTrackId = id + 1
         }
@@ -138,12 +143,12 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
 
     fun removeTrack(track: TimelineTrack) {
         track.dispose()
-        tracks.remove(track)
+        tracks = tracks.filterNot { it === track }
     }
 
     fun clearTracks() {
-        tracks.toList().forEach { it.dispose() }
-        tracks.clear()
+        tracks.forEach { it.dispose() }
+        tracks = emptyList()
         nextTrackId = 1
     }
 
@@ -414,7 +419,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
             addCustomOutput(trigger.outputJack)
         }
         if (!triggers.contains(trigger)) {
-            triggers.add(trigger)
+            triggers = triggers + trigger
         }
         if (trigger.id >= nextTriggerId) {
             nextTriggerId = trigger.id + 1
@@ -424,7 +429,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
     fun addTriggerDirect(id: Int, time: Double, jackName: String): TimelineTrigger {
         val jack = addCommandOutput(jackName)
         val trigger = TimelineTrigger(id, time, jack)
-        triggers.add(trigger)
+        triggers = triggers + trigger
         if (id >= nextTriggerId) {
             nextTriggerId = id + 1
         }
@@ -432,7 +437,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
     }
 
     fun removeTrigger(trigger: TimelineTrigger) {
-        triggers.remove(trigger)
+        triggers = triggers.filterNot { it === trigger }
         val jack = trigger.outputJack
         removeOutput(jack)
         parentPatch?.graphState?.let { gs ->
@@ -442,8 +447,8 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
     }
 
     fun clearTriggers() {
-        triggers.toList().forEach { removeTrigger(it) }
-        triggers.clear()
+        triggers.forEach { removeTrigger(it) }
+        triggers = emptyList()
         nextTriggerId = 0
     }
 }
