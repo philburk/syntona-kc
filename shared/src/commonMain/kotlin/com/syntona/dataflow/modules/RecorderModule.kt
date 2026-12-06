@@ -92,10 +92,10 @@ class RecorderModule : Module("recorder"), EngineAware {
         sendData()
     }
 
-    /** Sends the recording to "data" and its length, in milliseconds, to "durationMs". */
+    /** Sends the recording's length, in milliseconds, to "durationMs" and the recording to "data". */
     fun sendData(data: SegmentedFloatArray = unit.recording) {
-        dataOutput.send(Message.SequentialDataMessage(ScoreClock.now(), data))
         sendDuration(data)
+        dataOutput.send(Message.SequentialDataMessage(ScoreClock.now(), data))
     }
 
     private fun sendDuration(data: SegmentedFloatArray = unit.recording) {

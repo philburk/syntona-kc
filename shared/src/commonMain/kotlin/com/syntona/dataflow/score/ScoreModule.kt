@@ -1415,7 +1415,8 @@ class ScoreModule : Module("score"), EngineAware {
 
         var anyItemScheduled = false
 
-        for (staff in staffIds) {
+        // Emit bottom instrument voices before top instrument voices at equal timestamps.
+        for (staff in staffIds.asReversed()) {
             val staffMeasures = scoreData.staffMeasures(staff)
             val staffSlots = slotsByStaff[staff].orEmpty()
             val slotByLoc = slotLookupByStaff[staff].orEmpty()
@@ -1724,7 +1725,10 @@ class ScoreModule : Module("score"), EngineAware {
         scheduledEvents.clear()
         noteOffCleanupEvents.forEach { it.cancel() }
         noteOffCleanupEvents.clear()
-        for ((outJack, activeNotes) in soundingNotesByOutput) {
+        val orderedOutputs = outputs.asReversed().filter { it in soundingNotesByOutput } +
+            soundingNotesByOutput.keys.filter { it !in outputs }
+        for (outJack in orderedOutputs) {
+            val activeNotes = soundingNotesByOutput[outJack] ?: continue
             for ((tag, sounding) in activeNotes) {
                 outJack.send(
                     Message.VoiceMessage(

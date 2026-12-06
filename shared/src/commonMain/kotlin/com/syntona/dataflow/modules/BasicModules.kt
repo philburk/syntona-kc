@@ -104,8 +104,8 @@ abstract class StepValueModule(
         val valList = parseSequenceValueList(activeText)
         for (valItem in valList) {
             val msg = Message.FloatValue(triggerTime, valItem)
-            output.send(msg)
             mainOutput.send(msg)
+            output.send(msg)
         }
         output.isHighlighted = true
     }

@@ -51,10 +51,10 @@ class FloatSampleModule : Module("sample") {
     }
 
     fun sendSample() {
-        dataOutput.send(Message.SequentialDataMessage(ScoreClock.now(), sample))
         val rate = if (sample.frameRate > 0.0) sample.frameRate else SynthKSyn.synth.frameRate.toDouble()
         val durationMs = if (rate > 0.0) (sample.numFrames * 1000.0 / rate) else 0.0
         durationOutput.send(Message.FloatValue(ScoreTime.Zero, durationMs))
+        dataOutput.send(Message.SequentialDataMessage(ScoreClock.now(), sample))
     }
 
     fun loadWav(bytes: ByteArray, path: String? = null): Boolean {
