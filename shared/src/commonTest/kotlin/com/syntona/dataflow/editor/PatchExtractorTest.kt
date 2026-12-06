@@ -6,6 +6,8 @@ import com.syntona.dataflow.model.AudioInputJack
 import com.syntona.dataflow.model.AudioOutputJack
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
+import com.syntona.dataflow.model.VoiceInputJack
+import com.syntona.dataflow.model.VoiceOutputJack
 import com.syntona.dataflow.modules.AddModule
 import com.syntona.dataflow.modules.AudioInputModule
 import com.syntona.dataflow.modules.AudioOutputModule
@@ -14,11 +16,15 @@ import com.syntona.dataflow.modules.FloatSampleModule
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KnobModule
 import com.syntona.dataflow.modules.MidiInModule
+import com.syntona.dataflow.modules.MidiJackInModule
+import com.syntona.dataflow.modules.MidiJackOutModule
 import com.syntona.dataflow.modules.MidiOutModule
 import com.syntona.dataflow.modules.MultiplyModule
 import com.syntona.dataflow.modules.OutputModule
+import com.syntona.dataflow.modules.PackNoteModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.SampleReaderModule
+import com.syntona.dataflow.modules.UnpackNoteOnModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -325,45 +331,106 @@ class PatchExtractorTest {
     }
 
     @Test
-    fun testUnsupportedVoiceAndSequentialDataBoundariesAreRejected() {
-        // Voice boundary crossing
-        val voiceGraph = GraphState()
-        val midiIn = MidiInModule()
-        val midiOut = MidiOutModule()
-        voiceGraph.addModule(midiIn, Offset(50f, 100f))
-        voiceGraph.addModule(midiOut, Offset(250f, 100f))
-        voiceGraph.connect(midiIn.output, midiOut.input)
-
-        val voiceMdi = MdiState().apply { activeGraphState = voiceGraph }
-        voiceGraph.selectModule(midiOut)
-        assertFalse(PatchExtractor.canExtract(voiceGraph, listOf(midiOut)))
-        assertFalse(EditActions.canMakePatch(voiceMdi))
-        assertNull(PatchExtractor.extractToPatch(voiceGraph, listOf(midiOut)))
-        assertEquals(listOf<Module>(midiIn, midiOut), voiceGraph.modules.toList())
-        assertEquals(1, voiceGraph.connections.size)
-
-        // Internal Voice connection (both ends selected) is still extractable
-        assertTrue(PatchExtractor.canExtract(voiceGraph, listOf(midiIn, midiOut)))
-
+    fun testUnsupportedSequentialDataBoundariesAreRejected() {
         // SequentialData boundary crossing
         val dataGraph = GraphState()
         val sample = FloatSampleModule()
         val reader = SampleReaderModule()
-        dataGraph.addModule(sample, Offset(50f, 100f))
-        dataGraph.addModule(reader, Offset(250f, 100f))
-        dataGraph.connect(sample.dataOutput, reader.dataInput)
+        try {
+            dataGraph.addModule(sample, Offset(50f, 100f))
+            dataGraph.addModule(reader, Offset(250f, 100f))
+            dataGraph.connect(sample.dataOutput, reader.dataInput)
 
-        val dataMdi = MdiState().apply { activeGraphState = dataGraph }
-        dataGraph.selectModule(reader)
-        assertFalse(PatchExtractor.canExtract(dataGraph, listOf(reader)))
-        assertFalse(EditActions.canMakePatch(dataMdi))
-        assertNull(PatchExtractor.extractToPatch(dataGraph, listOf(reader)))
-        assertEquals(listOf<Module>(sample, reader), dataGraph.modules.toList())
-        assertEquals(1, dataGraph.connections.size)
+            val dataMdi = MdiState().apply { activeGraphState = dataGraph }
+            dataGraph.selectModule(reader)
+            assertFalse(PatchExtractor.canExtract(dataGraph, listOf(reader)))
+            assertFalse(EditActions.canMakePatch(dataMdi))
+            assertNull(PatchExtractor.extractToPatch(dataGraph, listOf(reader)))
+            assertEquals(listOf<Module>(sample, reader), dataGraph.modules.toList())
+            assertEquals(1, dataGraph.connections.size)
+        } finally {
+            reader.teardown()
+        }
+    }
 
-        midiIn.teardown()
-        midiOut.teardown()
-        reader.teardown()
+    @Test
+    fun testExtractWithExternalVoiceConnections() {
+        // 1. Incoming voice boundary: midiIn -> midiOut (extract midiOut)
+        val incomingGraph = GraphState()
+        val midiIn = MidiInModule()
+        val midiOut = MidiOutModule()
+        try {
+            incomingGraph.addModule(midiIn, Offset(50f, 100f))
+            incomingGraph.addModule(midiOut, Offset(250f, 100f))
+            incomingGraph.connect(midiIn.output, midiOut.input)
+
+            assertTrue(PatchExtractor.canExtract(incomingGraph, listOf(midiOut)))
+            val inPatch = PatchExtractor.extractToPatch(incomingGraph, listOf(midiOut))
+            assertNotNull(inPatch)
+            assertEquals(1, inPatch.inputs.size)
+            assertTrue(inPatch.inputs.single() is VoiceInputJack)
+            assertEquals("midiIn", inPatch.inputs.single().name)
+            assertTrue(incomingGraph.connections.any { it.output === midiIn.output && it.input === inPatch.inputs.single() })
+            val innerMidiIn = inPatch.graphState.modules.filterIsInstance<MidiJackInModule>().single()
+            assertEquals("midiIn", innerMidiIn.name)
+            inPatch.teardown()
+        } finally {
+            midiIn.teardown()
+            midiOut.teardown()
+        }
+
+        // 2. Outgoing voice boundary: midiIn -> midiOut (extract midiIn)
+        val outgoingGraph = GraphState()
+        val srcMidiIn = MidiInModule()
+        val dstMidiOut = MidiOutModule()
+        try {
+            outgoingGraph.addModule(srcMidiIn, Offset(50f, 100f))
+            outgoingGraph.addModule(dstMidiOut, Offset(250f, 100f))
+            outgoingGraph.connect(srcMidiIn.output, dstMidiOut.input)
+
+            assertTrue(PatchExtractor.canExtract(outgoingGraph, listOf(srcMidiIn)))
+            val outPatch = PatchExtractor.extractToPatch(outgoingGraph, listOf(srcMidiIn))
+            assertNotNull(outPatch)
+            assertEquals(1, outPatch.outputs.size)
+            assertTrue(outPatch.outputs.single() is VoiceOutputJack)
+            assertEquals("midiOut", outPatch.outputs.single().name)
+            assertTrue(outgoingGraph.connections.any { it.output === outPatch.outputs.single() && it.input === dstMidiOut.input })
+            val innerMidiOut = outPatch.graphState.modules.filterIsInstance<MidiJackOutModule>().single()
+            assertEquals("midiOut", innerMidiOut.name)
+            outPatch.teardown()
+        } finally {
+            srcMidiIn.teardown()
+            dstMidiOut.teardown()
+        }
+
+        // 3. Both incoming and outgoing voice boundaries with end-to-end routing
+        val graph = GraphState()
+        val pack = PackNoteModule()
+        val innerMidiIn = MidiJackInModule()
+        val innerMidiOut = MidiJackOutModule()
+        val passThroughPatch = PatchModule("inner").apply {
+            graphState.addModule(innerMidiIn, Offset(20f, 20f))
+            graphState.addModule(innerMidiOut, Offset(180f, 20f))
+            graphState.connect(innerMidiIn.output, innerMidiOut.input)
+        }
+        val unpack = UnpackNoteOnModule()
+        graph.addModule(pack, Offset(50f, 100f))
+        graph.addModule(passThroughPatch, Offset(200f, 100f))
+        graph.addModule(unpack, Offset(350f, 100f))
+        graph.connect(pack.output, innerMidiIn.patchJack!!)
+        graph.connect(innerMidiOut.patchJack!!, unpack.input)
+
+        val extracted = PatchExtractor.extractToPatch(graph, listOf(passThroughPatch))
+        assertNotNull(extracted)
+        assertEquals(1, extracted.inputs.size)
+        assertEquals(1, extracted.outputs.size)
+        assertTrue(extracted.inputs.single() is VoiceInputJack)
+        assertTrue(extracted.outputs.single() is VoiceOutputJack)
+        assertTrue(extracted.graphState.modules.any { it is MidiJackInModule })
+        assertTrue(extracted.graphState.modules.any { it is MidiJackOutModule })
+
+        pack.pitchIn.setValue(69.0)
+        assertEquals(69.0, unpack.pitch.getValue())
     }
 
     @Test

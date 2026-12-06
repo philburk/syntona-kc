@@ -7,28 +7,19 @@ Bug: default staff is "Synth" but its output jack is "out".
 
 Bug: occasional audio output glitches can be heard. They do not show up in the Captured WAV file.
 
-Score Editor window
-## Staff Notation tutorial
-Overview and Preview Score
-score -> instru -> lineOut, open score, Note Palette, add some notes, play
-Note/Rest shortcuts, more notes, display pitch, selecting, dragging
-Augmented dot notation, overfull
-Build chords, see chord name
-MIDI input, step record
-Edit clef, accidentals, select and transpose, SHIFT
-Tuplets, palette, keyboard shortcuts
-Change to 5:4 time signature
-Add new instrument, piano
-Export if need to print, Fill with Rests, Export MusicXML
+Make a core/patches bundle.
+Move patch, polypatch, input, command and output modules into it.
 
+I want to feed MIDI messages into a patch.
+So add a new kind of input jack module similar to the "input" module but for MIDI VoiceMessages.
+Call it "midiJackIn" and put it in the "music/midi" bundle.
+ALso create an output MIDI jack called "midiJackOut".
 
 Idea from Nick:
 The user might load a csv into Syntona's new csv parser unit. Syntona
 reads the headers and generates a named output port for each. User can
 fill sample data with it, perhaps with a range/scale/normalize option,
 or a new tableN object that the user can clock through.
-
-Add a command input jack. Maybe in a core/patches bundle.
 
 Add drum grid modules, 4x8, 4x16, 8x16, cascadable for 8x32 and syncable for 16x16.
 

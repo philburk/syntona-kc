@@ -16,11 +16,25 @@ import com.syntona.dataflow.modules.AudioSectionData
 import com.syntona.dataflow.modules.AudioTrack
 import com.syntona.dataflow.modules.CommandModule
 import com.syntona.dataflow.modules.InputModule
+import com.syntona.dataflow.modules.MidiJackInModule
+import com.syntona.dataflow.modules.MidiJackOutModule
 import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.TimelineModule
 
 object PatchExtractor {
+
+    private enum class BoundaryKind {
+        CONTROL,
+        AUDIO,
+        VOICE
+    }
+
+    private fun boundaryKind(conn: GraphState.UIConnection): BoundaryKind = when {
+        conn.output is AudioOutputJack -> BoundaryKind.AUDIO
+        conn.output is VoiceOutputJack || conn.input is VoiceInputJack -> BoundaryKind.VOICE
+        else -> BoundaryKind.CONTROL
+    }
 
     /**
      * Returns true if [modulesToExtract] can be safely extracted from [graphState] into a [PatchModule].
@@ -34,9 +48,7 @@ object PatchExtractor {
         val crossesUnsupportedBoundary = graphState.connections.any { conn ->
             val crossesBoundary = (conn.output.module in selectedSet) != (conn.input.module in selectedSet)
             crossesBoundary && (
-                conn.output is VoiceOutputJack ||
-                    conn.input is VoiceInputJack ||
-                    conn.output is SequentialDataOutputJack ||
+                conn.output is SequentialDataOutputJack ||
                     conn.input is SequentialDataInputJack
                 )
         }
@@ -89,10 +101,10 @@ object PatchExtractor {
         val incomingConns = savedConnections.filter { it.output.module !in selectedSet && it.input.module in selectedSet }
         val outgoingConns = savedConnections.filter { it.output.module in selectedSet && it.input.module !in selectedSet }
 
-        // Group incoming connections by target jack and whether source is audio
-        val incomingByJackAndKind = incomingConns.groupBy { Pair(it.input, it.output is AudioOutputJack) }
-        // Group outgoing connections by the source jack inside the selection
-        val outgoingByJack = outgoingConns.groupBy { it.output }
+        // Group incoming connections by target jack and boundary kind
+        val incomingByJackAndKind = incomingConns.groupBy { Pair(it.input, boundaryKind(it)) }
+        // Group outgoing connections by source jack and boundary kind
+        val outgoingByJackAndKind = outgoingConns.groupBy { Pair(it.output, boundaryKind(it)) }
 
         // 3. Serialize selected modules to JSON before modifying the parent graph
         val json = GraphSerializer.serialize(graphState, uniqueModules, density, writeAudioFiles = false)
@@ -132,12 +144,12 @@ object PatchExtractor {
         val genericInputNames = setOf("in", "input", "input0", "value", "ain", "ainput")
 
         for ((key, conns) in incomingByJackAndKind) {
-            val (oldTargetJack, isAudioConn) = key
+            val (oldTargetJack, kind) = key
             val newTargetModule = oldToNewMap[oldTargetJack.module] ?: return abortExtraction()
             val newTargetJack = newTargetModule.inputs.find { it.name == oldTargetJack.name } ?: return abortExtraction()
 
             val preferredName = if (genericInputNames.contains(oldTargetJack.name.lowercase())) {
-                "in"
+                if (kind == BoundaryKind.VOICE) "midiIn" else "in"
             } else {
                 oldTargetJack.name
             }
@@ -146,12 +158,18 @@ object PatchExtractor {
             val targetPos = patch.graphState.modulePositions[newTargetModule] ?: Offset.Zero
             val inModPos = Offset(30f, targetPos.y)
 
-            val patchJack = (if (isAudioConn && newTargetJack is AudioInputJack) {
+            val patchJack = (if (kind == BoundaryKind.AUDIO && newTargetJack is AudioInputJack) {
                 val aInMod = AudioInputModule()
                 aInMod.name = finalName
                 patch.graphState.addModule(aInMod, inModPos)
                 patch.graphState.connect(aInMod.output, newTargetJack)
                 aInMod.patchJack
+            } else if (kind == BoundaryKind.VOICE) {
+                val midiInMod = MidiJackInModule()
+                midiInMod.name = finalName
+                patch.graphState.addModule(midiInMod, inModPos)
+                patch.graphState.connect(midiInMod.output, newTargetJack)
+                midiInMod.patchJack
             } else if (newTargetJack is CommandJack) {
                 val cmdMod = CommandModule()
                 cmdMod.name = finalName
@@ -177,13 +195,13 @@ object PatchExtractor {
         val genericOutputNames = setOf("out", "output", "output0", "aout", "aoutput")
         val rightX = (maxX - minX) + 380f
 
-        for ((oldSourceJack, conns) in outgoingByJack) {
+        for ((key, conns) in outgoingByJackAndKind) {
+            val (oldSourceJack, kind) = key
             val newSourceModule = oldToNewMap[oldSourceJack.module] ?: return abortExtraction()
-            val isAudio = oldSourceJack is AudioOutputJack
             val newSourceJack = newSourceModule.outputs.find { it.name == oldSourceJack.name } ?: return abortExtraction()
 
             val preferredName = if (genericOutputNames.contains(oldSourceJack.name.lowercase())) {
-                "out"
+                if (kind == BoundaryKind.VOICE) "midiOut" else "out"
             } else {
                 oldSourceJack.name
             }
@@ -192,12 +210,18 @@ object PatchExtractor {
             val sourcePos = patch.graphState.modulePositions[newSourceModule] ?: Offset.Zero
             val outModPos = Offset(rightX, sourcePos.y)
 
-            val patchJack = (if (isAudio && newSourceJack is AudioOutputJack) {
+            val patchJack = (if (kind == BoundaryKind.AUDIO && newSourceJack is AudioOutputJack) {
                 val aOutMod = AudioOutputModule()
                 aOutMod.name = finalName
                 patch.graphState.addModule(aOutMod, outModPos)
                 patch.graphState.connect(newSourceJack, aOutMod.input)
                 aOutMod.patchJack
+            } else if (kind == BoundaryKind.VOICE) {
+                val midiOutMod = MidiJackOutModule()
+                midiOutMod.name = finalName
+                patch.graphState.addModule(midiOutMod, outModPos)
+                patch.graphState.connect(newSourceJack, midiOutMod.input)
+                midiOutMod.patchJack
             } else {
                 val outMod = OutputModule()
                 outMod.name = finalName

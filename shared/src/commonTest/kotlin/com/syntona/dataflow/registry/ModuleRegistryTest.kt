@@ -1,6 +1,8 @@
 package com.syntona.dataflow.registry
 
 import com.syntona.dataflow.modules.MidiInModule
+import com.syntona.dataflow.modules.MidiJackInModule
+import com.syntona.dataflow.modules.MidiJackOutModule
 import com.syntona.dataflow.modules.MidiOutModule
 import com.syntona.dataflow.modules.MatchNoteOn4Module
 import com.syntona.dataflow.modules.MatchNoteOn8Module
@@ -17,6 +19,8 @@ class ModuleRegistryTest {
     fun testMidiBundlePathResolution() {
         assertEquals("music.midi.midiIn", ModuleRegistry.getBundlePath("midiIn"))
         assertEquals("music.midi.midiOut", ModuleRegistry.getBundlePath("midiOut"))
+        assertEquals("music.midi.midiJackIn", ModuleRegistry.getBundlePath("midiJackIn"))
+        assertEquals("music.midi.midiJackOut", ModuleRegistry.getBundlePath("midiJackOut"))
         assertEquals("music.midi.packBend", ModuleRegistry.getBundlePath("packBend"))
         assertEquals("music.midi.packNote", ModuleRegistry.getBundlePath("packNote"))
         assertEquals("music.midi.matchControl", ModuleRegistry.getBundlePath("matchControl"))
@@ -36,6 +40,14 @@ class ModuleRegistryTest {
         val midiOutCreator = ModuleRegistry.findCreator("music.midi.midiOut")
         assertNotNull(midiOutCreator)
         assertTrue(midiOutCreator() is MidiOutModule)
+
+        val midiJackInCreator = ModuleRegistry.findCreator("music.midi.midiJackIn")
+        assertNotNull(midiJackInCreator)
+        assertTrue(midiJackInCreator() is MidiJackInModule)
+
+        val midiJackOutCreator = ModuleRegistry.findCreator("music.midi.midiJackOut")
+        assertNotNull(midiJackOutCreator)
+        assertTrue(midiJackOutCreator() is MidiJackOutModule)
 
         val note4Creator = ModuleRegistry.findCreator("music.midi.matchNoteOn4")
         assertNotNull(note4Creator)

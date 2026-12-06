@@ -12,6 +12,8 @@ import com.syntona.dataflow.model.InputJack
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.model.OutputJack
+import com.syntona.dataflow.model.VoiceInputJack
+import com.syntona.dataflow.model.VoiceOutputJack
 import com.syntona.SYNTONA_FILE_SUFFIX
 
 open class PatchModule(name: String = "patch", type: String = "patch") : Module(type), EngineAware {
@@ -24,6 +26,8 @@ open class PatchModule(name: String = "patch", type: String = "patch") : Module(
     protected val inputLinks = mutableMapOf<InputJack, InputModule>()
     protected val commandLinks = mutableMapOf<InputJack, CommandModule>()
     protected val outputLinks = mutableMapOf<OutputJack, OutputModule>()
+    protected val midiInputLinks = mutableMapOf<VoiceInputJack, MidiJackInModule>()
+    protected val midiOutputLinks = mutableMapOf<VoiceOutputJack, MidiJackOutModule>()
     protected val audioInputLinks = mutableMapOf<AudioInputJack, AudioInputModule>()
     protected val audioOutputLinks = mutableMapOf<AudioOutputJack, AudioOutputModule>()
     protected val audioOutput2Links = mutableMapOf<AudioOutputJack, AudioOutput2Module>()
@@ -170,6 +174,34 @@ open class PatchModule(name: String = "patch", type: String = "patch") : Module(
                 module.patchJack = jack
                 module.name = proposedName
             }
+            is MidiJackInModule -> {
+                val proposedName = if (module.name == "midiJackIn") {
+                    var n = midiInputLinks.size + 1
+                    while (inputs.any { it.name == "midiIn$n" }) n++
+                    "midiIn$n"
+                } else {
+                    module.name
+                }
+                val jack = addVoiceInput(proposedName)
+                midiInputLinks[jack] = module
+                module.patch = this
+                module.patchJack = jack
+                module.name = proposedName
+            }
+            is MidiJackOutModule -> {
+                val proposedName = if (module.name == "midiJackOut") {
+                    var n = midiOutputLinks.size + 1
+                    while (outputs.any { it.name == "midiOut$n" }) n++
+                    "midiOut$n"
+                } else {
+                    module.name
+                }
+                val jack = addVoiceOutput(proposedName)
+                midiOutputLinks[jack] = module
+                module.patch = this
+                module.patchJack = jack
+                module.name = proposedName
+            }
             is AudioInputModule -> {
                 val isUnnamed = module.name == "input~" || module.name == "aInput"
                 val proposedName = if (isUnnamed) "aIn${audioInputLinks.size + 1}" else module.name
@@ -246,6 +278,38 @@ open class PatchModule(name: String = "patch", type: String = "patch") : Module(
                     outputLinks.remove(jack)
                 }
             }
+            is MidiJackInModule -> {
+                val jack = module.patchJack
+                if (jack != null) {
+                    parentPatch?.graphState?.let { parentGs ->
+                        parentGs.jackOffsets.remove(jack)
+                        parentGs.jackBounds.remove(jack)
+                        parentGs.jackMarkerCenters.remove(jack)
+                        val conns = parentGs.connections.filter { it.input === jack }
+                        conns.forEach { parentGs.disconnect(it.output, it.input) }
+                    }
+                    removeInput(jack)
+                    midiInputLinks.remove(jack)
+                    module.patchJack = null
+                }
+                module.patch = null
+            }
+            is MidiJackOutModule -> {
+                val jack = module.patchJack
+                if (jack != null) {
+                    parentPatch?.graphState?.let { parentGs ->
+                        parentGs.jackOffsets.remove(jack)
+                        parentGs.jackBounds.remove(jack)
+                        parentGs.jackMarkerCenters.remove(jack)
+                        val conns = parentGs.connections.filter { it.output === jack }
+                        conns.forEach { parentGs.disconnect(it.output, it.input) }
+                    }
+                    removeOutput(jack)
+                    midiOutputLinks.remove(jack)
+                    module.patchJack = null
+                }
+                module.patch = null
+            }
             is AudioInputModule -> {
                 val jack = module.patchJack
                 if (jack != null) {
@@ -304,15 +368,26 @@ open class PatchModule(name: String = "patch", type: String = "patch") : Module(
     }
 
     override fun onMessageReceived(jack: InputJack, msg: Message) {
-        // Forward incoming messages to the matching InputModule or CommandModule inside the patch
+        // Forward incoming messages to the matching InputModule, CommandModule, or MidiJackInModule inside the patch
         inputLinks[jack]?.receive(msg)
         commandLinks[jack]?.receive(msg)
+        if (jack is VoiceInputJack) {
+            midiInputLinks[jack]?.receive(msg)
+        }
         super.onMessageReceived(jack, msg)
     }
 
     // Called by OutputModule when it receives a message — routes to the patch's OutputJack
     internal open fun receiveFromOutputModule(outputModule: OutputModule, msg: Message) {
         outputLinks.entries.find { it.value === outputModule }?.key?.send(msg)
+    }
+
+    // Called by MidiJackOutModule when it receives a VoiceMessage — routes to the patch's VoiceOutputJack
+    internal open fun receiveFromMidiJackOutModule(outputModule: MidiJackOutModule, msg: Message.VoiceMessage) {
+        val jack = outputModule.patchJack
+        if (jack != null && midiOutputLinks[jack] === outputModule) {
+            jack.send(msg)
+        }
     }
 
     override fun execute(triggerMessage: Message) {}

@@ -31,6 +31,8 @@ import com.syntona.dataflow.modules.DEFAULT_KEY_OFFSET
 import com.syntona.dataflow.modules.MIN_KEY_OFFSET
 import com.syntona.dataflow.modules.MAX_KEY_OFFSET
 import com.syntona.dataflow.modules.MidiInModule
+import com.syntona.dataflow.modules.MidiJackInModule
+import com.syntona.dataflow.modules.MidiJackOutModule
 import com.syntona.dataflow.modules.MidiOutModule
 import com.syntona.dataflow.modules.LEGACY_KEY_BASE_PITCH
 import com.syntona.dataflow.modules.MAX_KEY_OCTAVE
@@ -1249,7 +1251,9 @@ object GraphSerializer {
                     module is OutputModule ||
                     module is AudioOutputModule ||
                     module is AudioOutput2Module ||
-                    module is CommandModule
+                    module is CommandModule ||
+                    module is MidiJackInModule ||
+                    module is MidiJackOutModule
                 module.name = if (!isPatchPortModule && rawName == rawShortType) {
                     ModuleRegistry.resolveLegacyModuleName(rawName)
                 } else {

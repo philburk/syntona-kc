@@ -160,6 +160,8 @@ object ModuleRegistry {
         "unpackProgram" to "unpack program change number from voice messages",
         "midiIn" to "receive MIDI messages from an external hardware device",
         "midiOut" to "send voice messages to an external MIDI hardware device",
+        "midiJackIn" to "add a MIDI voice input jack to a patch",
+        "midiJackOut" to "add a MIDI voice output jack to a patch",
 
         // ==========================================
         // Music -> Compose
@@ -406,6 +408,8 @@ object ModuleRegistry {
         val midi = getOrCreateBundle(music, "midi")
         midi.modules.add(ModuleEntry("midiIn", "tutorials/06_midi/01_midi_input.json") { MidiInModule() })
         midi.modules.add(ModuleEntry("midiOut", "tutorials/06_midi/04_midiOut.json") { MidiOutModule() })
+        midi.modules.add(ModuleEntry("midiJackIn") { MidiJackInModule() })
+        midi.modules.add(ModuleEntry("midiJackOut") { MidiJackOutModule() })
         midi.modules.add(ModuleEntry("matchControl", "examples/matchControl.json") { MatchControlModule() })
         midi.modules.add(ModuleEntry("matchControl4") { MatchControl4Module() })
         midi.modules.add(ModuleEntry("matchControl8") { MatchControl8Module() })

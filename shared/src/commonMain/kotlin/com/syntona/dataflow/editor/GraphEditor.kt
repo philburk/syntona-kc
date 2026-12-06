@@ -123,6 +123,8 @@ import com.syntona.dataflow.modules.FloatSampleModule
 import com.syntona.dataflow.modules.SamplePlayerModule
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.MidiJackInModule
+import com.syntona.dataflow.modules.MidiJackOutModule
 import com.syntona.dataflow.modules.XyPadModule
 import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.PatchModule
@@ -455,6 +457,8 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                             is InputModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
                             is CommandModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
                             is OutputModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                            is MidiJackInModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                            is MidiJackOutModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
                             is AudioInputModule -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
                             is AudioOutputModule -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
                             is AudioOutput2Module -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)

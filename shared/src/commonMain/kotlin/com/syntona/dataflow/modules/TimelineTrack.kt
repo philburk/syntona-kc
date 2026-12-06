@@ -364,6 +364,11 @@ class TrackPatchModule(name: String, val track: PatchTrack) : PatchModule(name, 
         super.receiveFromOutputModule(outputModule, msg)
         track.onReceiveFromOutputModule(outputModule, msg)
     }
+
+    override fun receiveFromMidiJackOutModule(outputModule: MidiJackOutModule, msg: Message.VoiceMessage) {
+        super.receiveFromMidiJackOutModule(outputModule, msg)
+        track.onReceiveFromMidiJackOutModule(outputModule, msg)
+    }
 }
 
 class PatchTrack(
@@ -489,6 +494,12 @@ class PatchTrack(
                 childOutputLinks[module] = listOf(jack)
                 _mirroredOutputs.add(jack)
             }
+            is MidiJackOutModule -> {
+                val base = baseNameFor(module, listOf(""))
+                val jack = timeline.createTrackVoiceOutput(base)
+                childOutputLinks[module] = listOf(jack)
+                _mirroredOutputs.add(jack)
+            }
         }
     }
 
@@ -520,7 +531,7 @@ class PatchTrack(
     private fun hasDefaultName(module: Module): Boolean {
         val name = module.name
         return name.isBlank() || name == module.type || name == "aOutput" ||
-                Regex("^(out|aOut)\\d+$").matches(name)
+                Regex("^(out|aOut|midiOut)\\d+$").matches(name)
     }
 
     /** Renames the jacks of [module] after it was renamed, keeping the patch and timeline in step. */
@@ -576,6 +587,12 @@ class PatchTrack(
     }
 
     internal fun onReceiveFromOutputModule(outputModule: OutputModule, msg: Message) {
+        if (isAudible) {
+            childOutputLinks[outputModule]?.firstOrNull()?.send(msg)
+        }
+    }
+
+    internal fun onReceiveFromMidiJackOutModule(outputModule: MidiJackOutModule, msg: Message.VoiceMessage) {
         if (isAudible) {
             childOutputLinks[outputModule]?.firstOrNull()?.send(msg)
         }

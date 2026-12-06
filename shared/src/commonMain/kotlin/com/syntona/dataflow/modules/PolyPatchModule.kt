@@ -142,6 +142,12 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                 return
             }
         }
+        if (module is MidiJackInModule) {
+            module.patch = this
+            if (isSpecialVoiceInput(module.name)) {
+                return
+            }
+        }
         super.onChildModuleAdded(module)
     }
 
@@ -388,6 +394,15 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                 for (voice in voices) {
                     val voiceCmdMod = voice.templateToVoiceMap[cmdMod] as? CommandModule
                     voiceCmdMod?.receive(msg)
+                }
+            }
+            if (jack is VoiceInputJack) {
+                val midiInMod = midiInputLinks[jack]
+                if (midiInMod != null) {
+                    for (voice in voices) {
+                        val voiceMidiIn = voice.templateToVoiceMap[midiInMod] as? MidiJackInModule
+                        voiceMidiIn?.receive(msg)
+                    }
                 }
             }
         }
@@ -846,6 +861,12 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
             }
             is OutputModule -> {
                 OutputModule().apply { name = templateModule.name }
+            }
+            is MidiJackInModule -> {
+                MidiJackInModule().apply { name = templateModule.name }
+            }
+            is MidiJackOutModule -> {
+                MidiJackOutModule().apply { name = templateModule.name }
             }
             is EnvSegModule -> {
                 EnvSegModule().apply {
