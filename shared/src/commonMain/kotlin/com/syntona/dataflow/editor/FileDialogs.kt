@@ -43,6 +43,15 @@ expect fun readFileDirect(path: String): String?
 /** Read recent patch file from disk asynchronously or synchronously. Returns null if error or unsupported. */
 expect fun readRecentPatchFile(path: String, onResult: (content: String?) -> Unit)
 
+/**
+ * Filters [paths] to those recent patch files that still exist and can be accessed on this
+ * platform, passing the surviving paths (in original order) to [onResult].
+ */
+expect fun filterExistingRecentPatchFiles(
+    paths: List<String>,
+    onResult: (existingPaths: List<String>) -> Unit
+)
+
 /** Read binary content from [path] without showing a dialog. Returns null if error or unsupported. */
 expect fun readBinaryFileDirect(path: String): ByteArray?
 

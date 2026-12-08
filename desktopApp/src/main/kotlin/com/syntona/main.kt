@@ -75,6 +75,7 @@ fun main() {
         }
 
         LaunchedEffect(Unit) {
+            com.syntona.storage.RecentPatchesStore.pruneMissingPatches()
             com.syntona.dataflow.registry.HelpRegistry.loadHelpFilesIndex()
             com.syntona.dataflow.registry.InstrumentRegistry.loadInstrumentsIndex()
             com.syntona.dataflow.registry.SoundRegistry.loadSoundsIndex()
@@ -112,6 +113,48 @@ fun main() {
         }
 
         mdiState?.let { state ->
+            DisposableEffect(window) {
+                var disposed = false
+                val focusListener = object : java.awt.event.WindowAdapter() {
+                    override fun windowGainedFocus(e: java.awt.event.WindowEvent?) {
+                        com.syntona.storage.RecentPatchesStore.pruneMissingPatches()
+                    }
+                }
+                window.addWindowFocusListener(focusListener)
+
+                val attachedMenus = mutableListOf<javax.swing.JMenu>()
+                val menuListener = object : javax.swing.event.MenuListener {
+                    override fun menuSelected(e: javax.swing.event.MenuEvent?) {
+                        com.syntona.storage.RecentPatchesStore.pruneMissingPatches()
+                    }
+                    override fun menuDeselected(e: javax.swing.event.MenuEvent?) {}
+                    override fun menuCanceled(e: javax.swing.event.MenuEvent?) {}
+                }
+                javax.swing.SwingUtilities.invokeLater {
+                    if (disposed) return@invokeLater
+                    val menuBar = window.jMenuBar ?: return@invokeLater
+                    for (i in 0 until menuBar.menuCount) {
+                        val topMenu = menuBar.getMenu(i) ?: continue
+                        if (topMenu.text == "File") {
+                            topMenu.addMenuListener(menuListener)
+                            attachedMenus.add(topMenu)
+                            for (j in 0 until topMenu.itemCount) {
+                                val subMenu = topMenu.getItem(j) as? javax.swing.JMenu
+                                if (subMenu?.text == "Recent Patches") {
+                                    subMenu.addMenuListener(menuListener)
+                                    attachedMenus.add(subMenu)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                onDispose {
+                    disposed = true
+                    window.removeWindowFocusListener(focusListener)
+                    attachedMenus.forEach { it.removeMenuListener(menuListener) }
+                }
+            }
             MenuBar {
                 Menu("File") {
                     val gs = state.rootGraphState ?: state.activeGraphState
@@ -154,6 +197,7 @@ fun main() {
                     }
                     Menu("Recent Patches") {
                         val recents = com.syntona.storage.RecentPatchesStore.recentPatches
+                            .filter { com.syntona.dataflow.editor.recentPatchFileExists(it) }
                         if (recents.isEmpty()) {
                             Item("No Recent Patches", enabled = false) {}
                         } else {

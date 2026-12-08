@@ -125,4 +125,52 @@ class RecentPatchesStoreTest {
 
         RecentPatchesStore.clear()
     }
+
+    @Test
+    fun testPruneMissingPatchesRemovesDeletedAndPersists() {
+        RecentPatchesStore.addRecentPatch("/Users/phil/Documents/patch_1.sntn", settings)
+        RecentPatchesStore.addRecentPatch("/Users/phil/Documents/patch_2.sntn", settings)
+        RecentPatchesStore.addRecentPatch("/Users/phil/Documents/patch_3.sntn", settings)
+
+        RecentPatchesStore.pruneMissingPatches(
+            settings = settings,
+            filterExisting = { paths, cb -> cb(paths.filter { it.endsWith("patch_2.sntn") }) }
+        )
+
+        assertEquals(
+            listOf("/Users/phil/Documents/patch_2.sntn"),
+            RecentPatchesStore.recentPatches.toList()
+        )
+
+        val reloadedStore = SettingsStore("testSettings", backend)
+        RecentPatchesStore.reload(reloadedStore)
+        assertEquals(
+            listOf("/Users/phil/Documents/patch_2.sntn"),
+            RecentPatchesStore.recentPatches.toList()
+        )
+    }
+
+    @Test
+    fun testPruneMissingPatchesPreservesNewlyAddedWhileAsyncInFlight() {
+        RecentPatchesStore.addRecentPatch("/Users/phil/Documents/patch_1.sntn", settings)
+        RecentPatchesStore.addRecentPatch("/Users/phil/Documents/patch_2.sntn", settings)
+
+        var pendingCallback: ((List<String>) -> Unit)? = null
+        RecentPatchesStore.pruneMissingPatches(
+            settings = settings,
+            filterExisting = { _, cb -> pendingCallback = cb }
+        )
+
+        RecentPatchesStore.addRecentPatch("/Users/phil/Documents/patch_new.sntn", settings)
+
+        pendingCallback?.invoke(listOf("/Users/phil/Documents/patch_2.sntn"))
+
+        assertEquals(
+            listOf(
+                "/Users/phil/Documents/patch_new.sntn",
+                "/Users/phil/Documents/patch_2.sntn"
+            ),
+            RecentPatchesStore.recentPatches.toList()
+        )
+    }
 }

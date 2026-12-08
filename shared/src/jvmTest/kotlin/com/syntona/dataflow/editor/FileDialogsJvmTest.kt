@@ -348,4 +348,73 @@ class FileDialogsJvmTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun testFilterExistingRecentPatchFilesAndPruneMissing() {
+        val tempRoot = Files.createTempDirectory("syntona-recents").toFile()
+        val settings = SettingsStore("test_recents", com.syntona.storage.InMemorySettingsBackend())
+        val previousRecents = com.syntona.storage.RecentPatchesStore.recentPatches.toList()
+        try {
+            val fileA = File(tempRoot, "a.sntn").apply { writeText("{}") }
+            val fileB = File(tempRoot, "b.sntn").apply { writeText("{}") }
+
+            assertTrue(recentPatchFileExists(fileA.absolutePath))
+            assertTrue(recentPatchFileExists(fileB.absolutePath))
+
+            var filteredResult: List<String>? = null
+            filterExistingRecentPatchFiles(listOf(fileA.absolutePath, fileB.absolutePath)) {
+                filteredResult = it
+            }
+            assertEquals(listOf(fileA.absolutePath, fileB.absolutePath), filteredResult)
+
+            com.syntona.storage.RecentPatchesStore.clear(settings)
+            com.syntona.storage.RecentPatchesStore.addRecentPatch(fileA.absolutePath, settings)
+            com.syntona.storage.RecentPatchesStore.addRecentPatch(fileB.absolutePath, settings)
+
+            assertTrue(fileA.delete())
+            assertFalse(recentPatchFileExists(fileA.absolutePath))
+
+            com.syntona.storage.RecentPatchesStore.pruneMissingPatches(settings)
+            assertEquals(
+                listOf(fileB.absolutePath),
+                com.syntona.storage.RecentPatchesStore.recentPatches.toList()
+            )
+        } finally {
+            com.syntona.storage.RecentPatchesStore.clear(settings)
+            com.syntona.storage.RecentPatchesStore.clear()
+            previousRecents.asReversed().forEach {
+                com.syntona.storage.RecentPatchesStore.addRecentPatch(it)
+            }
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testOpenRecentPatchRemovesMissingAndInvalidFiles() {
+        val tempRoot = Files.createTempDirectory("syntona-open-recent").toFile()
+        val previousRecents = com.syntona.storage.RecentPatchesStore.recentPatches.toList()
+        try {
+            val brokenFile = File(tempRoot, "broken.sntn").apply { writeText("not valid json {{{") }
+            val gonePath = File(tempRoot, "gone.sntn").absolutePath
+
+            com.syntona.storage.RecentPatchesStore.clear()
+            com.syntona.storage.RecentPatchesStore.addRecentPatch(brokenFile.absolutePath)
+            com.syntona.storage.RecentPatchesStore.addRecentPatch(gonePath)
+
+            val mdiState = MdiState()
+            com.syntona.openRecentPatch(gonePath, mdiState, null, 1f)
+            assertFalse(com.syntona.storage.RecentPatchesStore.recentPatches.contains(gonePath))
+            assertTrue(com.syntona.storage.RecentPatchesStore.recentPatches.contains(brokenFile.absolutePath))
+
+            com.syntona.openRecentPatch(brokenFile.absolutePath, mdiState, null, 1f)
+            assertFalse(com.syntona.storage.RecentPatchesStore.recentPatches.contains(brokenFile.absolutePath))
+            assertTrue(com.syntona.storage.RecentPatchesStore.recentPatches.isEmpty())
+        } finally {
+            com.syntona.storage.RecentPatchesStore.clear()
+            previousRecents.asReversed().forEach {
+                com.syntona.storage.RecentPatchesStore.addRecentPatch(it)
+            }
+            tempRoot.deleteRecursively()
+        }
+    }
 }

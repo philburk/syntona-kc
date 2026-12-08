@@ -258,6 +258,75 @@ private external fun jsSaveFileDirect(content: String, filename: String)
 
 @JsFun("""(path, callback) => {
     var key = path.split('/').pop().split('\\').pop();
+
+    function deleteStaleHandle(k) {
+        try {
+            if (typeof window !== 'undefined' && window._syntona_file_handles) {
+                delete window._syntona_file_handles[k];
+            }
+            var req = indexedDB.open("syntona_fs", 1);
+            req.onupgradeneeded = function(e) {
+                var db = e.target.result;
+                if (!db.objectStoreNames.contains("file_handles")) {
+                    db.createObjectStore("file_handles");
+                }
+            };
+            req.onsuccess = function(e) {
+                var db = e.target.result;
+                if (!db.objectStoreNames.contains("file_handles")) {
+                    db.close();
+                    return;
+                }
+                try {
+                    var tx = db.transaction("file_handles", "readwrite");
+                    tx.objectStore("file_handles").delete(k);
+                    tx.oncomplete = function() { db.close(); };
+                    tx.onerror = function() { db.close(); };
+                    tx.onabort = function() { db.close(); };
+                } catch (txErr) {
+                    db.close();
+                }
+            };
+        } catch (err) {
+            console.warn("Failed to remove stale file handle:", k, err);
+        }
+    }
+
+    async function readFromHandle(handle) {
+        if (!handle) {
+            callback(null);
+            return;
+        }
+        try {
+            var perm = await handle.queryPermission({ mode: 'read' });
+            if (perm !== 'granted') {
+                perm = await handle.requestPermission({ mode: 'read' });
+            }
+            if (perm !== 'granted') {
+                console.warn("Permission denied by user to read file from disk:", key);
+                callback(null);
+                return;
+            }
+            var file = await handle.getFile();
+            var text = await file.text();
+            callback(text);
+        } catch (err) {
+            console.error("Error reading file directly from disk:", key, err);
+            if (err && err.name === 'NotFoundError') {
+                deleteStaleHandle(key);
+            }
+            callback(null);
+        }
+    }
+
+    var memHandle = (typeof window !== 'undefined' && window._syntona_file_handles)
+        ? window._syntona_file_handles[key]
+        : null;
+    if (memHandle) {
+        readFromHandle(memHandle);
+        return;
+    }
+
     try {
         var req = indexedDB.open("syntona_fs", 1);
         req.onupgradeneeded = function(e) {
@@ -269,41 +338,43 @@ private external fun jsSaveFileDirect(content: String, filename: String)
         req.onsuccess = function(e) {
             var db = e.target.result;
             if (!db.objectStoreNames.contains("file_handles")) {
+                db.close();
                 console.warn("No file_handles store found in IndexedDB");
                 callback(null);
                 return;
             }
-            var tx = db.transaction("file_handles", "readonly");
-            var getReq = tx.objectStore("file_handles").get(key);
-            getReq.onsuccess = async function() {
-                var handle = getReq.result;
-                if (!handle) {
-                    console.warn("No FileSystemFileHandle found in IndexedDB for:", key);
-                    callback(null);
-                    return;
-                }
-                try {
-                    var perm = await handle.queryPermission({ mode: 'read' });
-                    if (perm !== 'granted') {
-                        perm = await handle.requestPermission({ mode: 'read' });
-                    }
-                    if (perm !== 'granted') {
-                        console.warn("Permission denied by user to read file from disk:", key);
+            try {
+                var tx = db.transaction("file_handles", "readonly");
+                var getReq = tx.objectStore("file_handles").get(key);
+                var handle = null;
+                getReq.onsuccess = function() {
+                    handle = getReq.result || null;
+                };
+                tx.oncomplete = function() {
+                    db.close();
+                    if (!handle) {
+                        console.warn("No FileSystemFileHandle found in IndexedDB for:", key);
                         callback(null);
                         return;
                     }
-                    var file = await handle.getFile();
-                    var text = await file.text();
-                    callback(text);
-                } catch (err) {
-                    console.error("Error reading file directly from disk:", key, err);
+                    window._syntona_file_handles = window._syntona_file_handles || {};
+                    window._syntona_file_handles[key] = handle;
+                    readFromHandle(handle);
+                };
+                tx.onerror = function(err) {
+                    db.close();
+                    console.error("IndexedDB transaction error for key:", key, err);
                     callback(null);
-                }
-            };
-            getReq.onerror = function(err) {
-                console.error("IndexedDB get error for key:", key, err);
+                };
+                tx.onabort = function() {
+                    db.close();
+                    callback(null);
+                };
+            } catch (txErr) {
+                db.close();
+                console.error("IndexedDB transaction failed for key:", key, txErr);
                 callback(null);
-            };
+            }
         };
         req.onerror = function(err) {
             console.error("IndexedDB open error:", err);
@@ -315,6 +386,147 @@ private external fun jsSaveFileDirect(content: String, filename: String)
     }
 }""")
 private external fun jsReadRecentFileFromDisk(path: String, callback: (String?) -> Unit)
+
+@JsFun("""(pathsNewlineSeparated, callback) => {
+    var paths = pathsNewlineSeparated.split('\n').filter(Boolean);
+    if (paths.length === 0) {
+        callback('');
+        return;
+    }
+    var keys = paths.map(function(p) { return p.split('/').pop().split('\\').pop(); });
+    var handleByIndex = new Array(paths.length);
+    var missingIndices = [];
+    var memMap = (typeof window !== 'undefined' && window._syntona_file_handles)
+        ? window._syntona_file_handles
+        : null;
+    for (var i = 0; i < keys.length; i++) {
+        if (memMap && memMap[keys[i]]) {
+            handleByIndex[i] = memMap[keys[i]];
+        } else {
+            missingIndices.push(i);
+        }
+    }
+
+    function deleteStaleHandles(staleKeys) {
+        if (!staleKeys || staleKeys.length === 0) return;
+        try {
+            if (typeof window !== 'undefined' && window._syntona_file_handles) {
+                staleKeys.forEach(function(k) { delete window._syntona_file_handles[k]; });
+            }
+            var req = indexedDB.open("syntona_fs", 1);
+            req.onupgradeneeded = function(e) {
+                var db = e.target.result;
+                if (!db.objectStoreNames.contains("file_handles")) {
+                    db.createObjectStore("file_handles");
+                }
+            };
+            req.onsuccess = function(e) {
+                var db = e.target.result;
+                if (!db.objectStoreNames.contains("file_handles")) {
+                    db.close();
+                    return;
+                }
+                try {
+                    var tx = db.transaction("file_handles", "readwrite");
+                    var store = tx.objectStore("file_handles");
+                    staleKeys.forEach(function(k) { store.delete(k); });
+                    tx.oncomplete = function() { db.close(); };
+                    tx.onerror = function() { db.close(); };
+                    tx.onabort = function() { db.close(); };
+                } catch (txErr) {
+                    db.close();
+                }
+            };
+        } catch (err) {
+            console.warn("Failed to delete stale handles from IndexedDB:", err);
+        }
+    }
+
+    async function evaluateHandles(handles) {
+        var staleKeys = [];
+        var keep = await Promise.all(handles.map(async function(handle, i) {
+            if (!handle) return false;
+            try {
+                var perm = await handle.queryPermission({ mode: 'read' });
+                if (perm === 'granted') {
+                    try {
+                        await handle.getFile();
+                        return true;
+                    } catch (fileErr) {
+                        staleKeys.push(keys[i]);
+                        return false;
+                    }
+                }
+                if (perm === 'prompt') {
+                    return true;
+                }
+                return false;
+            } catch (err) {
+                return false;
+            }
+        }));
+        if (staleKeys.length > 0) {
+            deleteStaleHandles(staleKeys);
+        }
+        callback(paths.filter(function(_, i) { return keep[i]; }).join('\n'));
+    }
+
+    if (missingIndices.length === 0) {
+        evaluateHandles(handleByIndex);
+        return;
+    }
+
+    try {
+        var req = indexedDB.open("syntona_fs", 1);
+        req.onupgradeneeded = function(e) {
+            var db = e.target.result;
+            if (!db.objectStoreNames.contains("file_handles")) {
+                db.createObjectStore("file_handles");
+            }
+        };
+        req.onsuccess = function(e) {
+            var db = e.target.result;
+            if (!db.objectStoreNames.contains("file_handles")) {
+                db.close();
+                evaluateHandles(handleByIndex);
+                return;
+            }
+            try {
+                var tx = db.transaction("file_handles", "readonly");
+                var store = tx.objectStore("file_handles");
+                missingIndices.forEach(function(idx) {
+                    var getReq = store.get(keys[idx]);
+                    getReq.onsuccess = function() {
+                        if (getReq.result) {
+                            handleByIndex[idx] = getReq.result;
+                            window._syntona_file_handles = window._syntona_file_handles || {};
+                            window._syntona_file_handles[keys[idx]] = getReq.result;
+                        }
+                    };
+                });
+                tx.oncomplete = function() {
+                    db.close();
+                    evaluateHandles(handleByIndex);
+                };
+                tx.onerror = function() {
+                    db.close();
+                    callback(pathsNewlineSeparated);
+                };
+                tx.onabort = function() {
+                    db.close();
+                    callback(pathsNewlineSeparated);
+                };
+            } catch (txErr) {
+                db.close();
+                evaluateHandles(handleByIndex);
+            }
+        };
+        req.onerror = function() { evaluateHandles(handleByIndex); };
+    } catch (err) {
+        evaluateHandles(handleByIndex);
+    }
+}""")
+private external fun jsFilterExistingRecentFiles(pathsNewlineSeparated: String, callback: (String) -> Unit)
 
 actual fun showOpenFileDialog(onResult: (path: String, content: String) -> Unit) {
     jsOpenFilePicker(onResult)
@@ -484,6 +696,19 @@ actual fun saveResourceFileDirect(relativePath: String, content: String) {}
 
 actual fun readRecentPatchFile(path: String, onResult: (content: String?) -> Unit) {
     jsReadRecentFileFromDisk(path, onResult)
+}
+
+actual fun filterExistingRecentPatchFiles(
+    paths: List<String>,
+    onResult: (existingPaths: List<String>) -> Unit
+) {
+    if (paths.isEmpty()) {
+        onResult(emptyList())
+        return
+    }
+    jsFilterExistingRecentFiles(paths.joinToString("\n")) { filtered ->
+        onResult(filtered.lineSequence().filter { it.isNotEmpty() }.toList())
+    }
 }
 
 private val binaryFileCache = mutableMapOf<String, ByteArray>()

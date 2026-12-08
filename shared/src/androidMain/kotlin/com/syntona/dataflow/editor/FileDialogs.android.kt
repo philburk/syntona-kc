@@ -42,6 +42,13 @@ actual fun readRecentPatchFile(path: String, onResult: (content: String?) -> Uni
     onResult(readFileDirect(path))
 }
 
+actual fun filterExistingRecentPatchFiles(
+    paths: List<String>,
+    onResult: (existingPaths: List<String>) -> Unit
+) {
+    onResult(emptyList())
+}
+
 actual fun readBinaryFileDirect(path: String): ByteArray? = null
 
 actual fun readResourceFileDirect(relativePath: String): String? {

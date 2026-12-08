@@ -424,6 +424,15 @@ actual fun readRecentPatchFile(path: String, onResult: (content: String?) -> Uni
     onResult(readFileDirect(path))
 }
 
+fun recentPatchFileExists(path: String): Boolean = resolveReadableFile(path) != null
+
+actual fun filterExistingRecentPatchFiles(
+    paths: List<String>,
+    onResult: (existingPaths: List<String>) -> Unit
+) {
+    onResult(paths.filter { recentPatchFileExists(it) })
+}
+
 actual fun readBinaryFileDirect(path: String): ByteArray? {
     val file = resolveReadableFile(path) ?: return null
     return try { file.readBytes() } catch (_: Exception) { null }

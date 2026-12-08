@@ -1,6 +1,7 @@
 package com.syntona.storage
 
 import androidx.compose.runtime.mutableStateListOf
+import com.syntona.dataflow.editor.filterExistingRecentPatchFiles
 import com.syntona.dataflow.editor.resourceRelativePath
 
 /**
@@ -55,6 +56,27 @@ object RecentPatchesStore {
         ensureLoaded(settings)
         if (recentPatches.removeAll { it == path }) {
             save(settings)
+        }
+    }
+
+    fun pruneMissingPatches(
+        settings: SettingsStore = SettingsStore.default,
+        filterExisting: (List<String>, (List<String>) -> Unit) -> Unit = ::filterExistingRecentPatchFiles,
+        onDone: (() -> Unit)? = null
+    ) {
+        ensureLoaded(settings)
+        val snapshot = recentPatches.toList()
+        if (snapshot.isEmpty()) {
+            onDone?.invoke()
+            return
+        }
+        filterExisting(snapshot) { existing ->
+            val existingSet = existing.toSet()
+            val missing = snapshot.filterTo(HashSet()) { it !in existingSet }
+            if (missing.isNotEmpty() && recentPatches.removeAll { it in missing }) {
+                save(settings)
+            }
+            onDone?.invoke()
         }
     }
 

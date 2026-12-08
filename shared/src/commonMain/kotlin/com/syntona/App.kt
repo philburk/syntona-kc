@@ -245,11 +245,27 @@ fun openRecentPatch(
     com.syntona.dataflow.editor.readRecentPatchFile(path) { content ->
         if (content == null) {
             println("Unable to load recent patch '$path': file could not be read from disk.")
+            com.syntona.storage.RecentPatchesStore.removeRecentPatch(path)
+            return@readRecentPatchFile
+        }
+        val isValidJson = try {
+            JsonParser(content).parse() is JsonValue.Obj
+        } catch (_: Exception) {
+            false
+        }
+        if (!isValidJson) {
+            println("Unable to load recent patch '$path': file is not a valid patch.")
+            com.syntona.storage.RecentPatchesStore.removeRecentPatch(path)
             return@readRecentPatchFile
         }
         val current = FileState.activeDocument
         fun openInto(into: DocumentState) {
-            loadIntoDocument(mdiState, into, path, content, density)
+            try {
+                loadIntoDocument(mdiState, into, path, content, density)
+            } catch (e: Exception) {
+                println("Unable to load recent patch '$path': ${e.message}")
+                com.syntona.storage.RecentPatchesStore.removeRecentPatch(path)
+            }
         }
         FileState.requestIfDirty(
             openInNewWindow = {
@@ -632,7 +648,10 @@ fun App(
                                      }
                                      var fileExpanded by remember { mutableStateOf(false) }
                                      Box {
-                                         Button(onClick = { fileExpanded = true }) { Text("File") }
+                                         Button(onClick = {
+                                              com.syntona.storage.RecentPatchesStore.pruneMissingPatches()
+                                              fileExpanded = true
+                                          }) { Text("File") }
                                          DropdownMenu(
                                              expanded = fileExpanded,
                                              onDismissRequest = { fileExpanded = false }
@@ -684,6 +703,16 @@ fun App(
                                               )
                                                var recentExpanded by remember { mutableStateOf(false) }
                                                val recents = com.syntona.storage.RecentPatchesStore.recentPatches
+                                               LaunchedEffect(recentExpanded) {
+                                                   if (recentExpanded) {
+                                                       com.syntona.storage.RecentPatchesStore.pruneMissingPatches()
+                                                   }
+                                               }
+                                               LaunchedEffect(recents.isEmpty()) {
+                                                   if (recents.isEmpty()) {
+                                                       recentExpanded = false
+                                                   }
+                                               }
                                                var recentItemWidth by remember { mutableStateOf(0) }
                                                val localDensity = androidx.compose.ui.platform.LocalDensity.current
                                                val recentItemWidthDp = remember(recentItemWidth, localDensity) {

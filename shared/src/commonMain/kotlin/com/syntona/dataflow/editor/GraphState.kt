@@ -625,10 +625,10 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
             return output !is AudioOutputJack && output !is SequentialDataOutputJack
         }
 
-        // Universal output can connect to Event input, Voice input, or Universal input,
-        // but not SequentialData or Audio
+        // Universal output can connect to Event input, Audio input (for parameter control),
+        // Voice input, or Universal input, but not SequentialData
         if (output is UniversalOutputJack) {
-            return input !is SequentialDataInputJack && input !is AudioInputJack
+            return input !is SequentialDataInputJack
         }
 
         // Voice output can ONLY connect to Voice input (or Universal input handled above)
