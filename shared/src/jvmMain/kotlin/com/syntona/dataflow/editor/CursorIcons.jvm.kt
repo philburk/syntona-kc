@@ -9,7 +9,6 @@ import java.awt.Graphics2D
 import java.awt.Point
 import java.awt.RenderingHints
 import java.awt.Toolkit
-import java.awt.geom.AffineTransform
 import java.awt.geom.Ellipse2D
 import java.awt.geom.GeneralPath
 import java.awt.image.BufferedImage
@@ -30,7 +29,13 @@ private data class CursorCacheKey(
     val tupletText: String? = null,
 )
 
-private val scoreCursorCache = mutableMapOf<CursorCacheKey, PointerIcon>()
+private const val MAX_CURSOR_CACHE_SIZE = 128
+
+private fun <K, V> boundedCursorCache(): MutableMap<K, V> = object : LinkedHashMap<K, V>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean = size > MAX_CURSOR_CACHE_SIZE
+}
+
+private val scoreCursorCache = boundedCursorCache<CursorCacheKey, PointerIcon>()
 
 actual fun scoreSymbolCursor(
     duration: NoteDuration,
@@ -40,13 +45,17 @@ actual fun scoreSymbolCursor(
     tupletText: String?,
 ): PointerIcon {
     val key = CursorCacheKey(duration, isRest, isDotted, isDarkMode, tupletText)
-    scoreCursorCache[key]?.let { return it }
+    synchronized(scoreCursorCache) {
+        scoreCursorCache[key]?.let { return it }
+    }
     val created = try {
         buildJvmScoreCursor(duration, isRest, isDotted, isDarkMode, tupletText)
     } catch (_: Throwable) {
         crosshairCursor()
     }
-    scoreCursorCache[key] = created
+    synchronized(scoreCursorCache) {
+        scoreCursorCache[key] = created
+    }
     return created
 }
 
@@ -64,21 +73,24 @@ private fun buildJvmScoreCursor(
     val h = best.height.coerceAtLeast(size)
     val image = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
     val g = image.createGraphics()
-    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-    g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-    g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+    try {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
 
-    val fg = if (isDarkMode) Color(0xF8, 0xFA, 0xFC) else Color(0x11, 0x18, 0x27)
-    val halo = if (isDarkMode) Color(0x0F, 0x17, 0x2A, 210) else Color(0xFF, 0xFF, 0xFF, 225)
-    val tupletFg = if (isDarkMode) Color(0xFF, 0x98, 0x00) else Color(0xE6, 0x51, 0x00)
+        val fg = if (isDarkMode) Color(0xF8, 0xFA, 0xFC) else Color(0x11, 0x18, 0x27)
+        val halo = if (isDarkMode) Color(0x0F, 0x17, 0x2A, 210) else Color(0xFF, 0xFF, 0xFF, 225)
+        val tupletFg = if (isDarkMode) Color(0xFF, 0x98, 0x00) else Color(0xE6, 0x51, 0x00)
 
-    // Draw a subtle contrasting halo first, then crisp foreground
-    drawCursorSymbol(g, duration, isRest, isDotted, halo, haloExpand = 2.2f)
-    drawCursorSymbol(g, duration, isRest, isDotted, fg, haloExpand = 0f)
-    if (!tupletText.isNullOrEmpty()) {
-        drawCursorTupletBadge(g, tupletText, tupletFg, halo)
+        // Draw a subtle contrasting halo first, then crisp foreground
+        drawCursorSymbol(g, duration, isRest, isDotted, halo, haloExpand = 2.2f)
+        drawCursorSymbol(g, duration, isRest, isDotted, fg, haloExpand = 0f)
+        if (!tupletText.isNullOrEmpty()) {
+            drawCursorTupletBadge(g, tupletText, tupletFg, halo)
+        }
+    } finally {
+        g.dispose()
     }
-    g.dispose()
 
     val (rawHotX, rawHotY) = if (isRest) 16 to 16 else 10 to 23
     val hotSpot = Point(rawHotX.coerceIn(0, w - 1), rawHotY.coerceIn(0, h - 1))
@@ -216,8 +228,6 @@ private fun drawCursorSymbol(
         val r = 2.0 + haloExpand * 0.45
         g.fill(Ellipse2D.Double(dotX - r, dotY - r, r * 2, r * 2))
     }
-    // Reset transform in case caller inspects it
-    val _t = AffineTransform()
 }
 
 private data class DynamicCursorCacheKey(
@@ -225,50 +235,61 @@ private data class DynamicCursorCacheKey(
     val isDarkMode: Boolean,
 )
 
-private val dynamicCursorCache = mutableMapOf<DynamicCursorCacheKey, PointerIcon>()
+private val dynamicCursorCache = boundedCursorCache<DynamicCursorCacheKey, PointerIcon>()
 
 actual fun scoreDynamicCursor(
     label: String,
     isDarkMode: Boolean,
 ): PointerIcon {
     val key = DynamicCursorCacheKey(label, isDarkMode)
-    dynamicCursorCache[key]?.let { return it }
+    synchronized(dynamicCursorCache) {
+        dynamicCursorCache[key]?.let { return it }
+    }
 
-    val width = 36
-    val height = 28
-    val img = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
-    val g = img.createGraphics()
-    try {
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-        val fontSize = when {
-            label.length >= 4 -> 12
-            label.length == 3 -> 14
-            else -> 16
-        }
-        g.font = java.awt.Font("Serif", java.awt.Font.BOLD or java.awt.Font.ITALIC, fontSize)
-        val fm = g.fontMetrics
-        val textW = fm.stringWidth(label)
-        val textX = ((width - textW) * 0.5f).toInt().coerceAtLeast(2)
-        val textY = ((height - fm.height) * 0.5f + fm.ascent).toInt()
-        val haloColor = if (isDarkMode) Color(15, 23, 42, 235) else Color(255, 255, 255, 235)
-        val inkColor = if (isDarkMode) Color(248, 250, 252, 255) else Color(17, 24, 39, 255)
-        g.color = haloColor
-        for (dx in -1..1) {
-            for (dy in -1..1) {
-                if (dx != 0 || dy != 0) {
-                    g.drawString(label, textX + dx, textY + dy)
+    val created = try {
+        val toolkit = Toolkit.getDefaultToolkit()
+        val best = toolkit.getBestCursorSize(36, 28)
+        val width = best.width.coerceAtLeast(36)
+        val height = best.height.coerceAtLeast(28)
+        val img = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        try {
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            val fontSize = when {
+                label.length >= 4 -> 12
+                label.length == 3 -> 14
+                else -> 16
+            }
+            g.font = java.awt.Font("Serif", java.awt.Font.BOLD or java.awt.Font.ITALIC, fontSize)
+            val fm = g.fontMetrics
+            val textW = fm.stringWidth(label)
+            val textX = ((width - textW) * 0.5f).toInt().coerceAtLeast(2)
+            val textY = ((height - fm.height) * 0.5f + fm.ascent).toInt()
+            val haloColor = if (isDarkMode) Color(15, 23, 42, 235) else Color(255, 255, 255, 235)
+            val inkColor = if (isDarkMode) Color(248, 250, 252, 255) else Color(17, 24, 39, 255)
+            g.color = haloColor
+            for (dx in -1..1) {
+                for (dy in -1..1) {
+                    if (dx != 0 || dy != 0) {
+                        g.drawString(label, textX + dx, textY + dy)
+                    }
                 }
             }
+            g.color = inkColor
+            g.drawString(label, textX, textY)
+        } finally {
+            g.dispose()
         }
-        g.color = inkColor
-        g.drawString(label, textX, textY)
-    } finally {
-        g.dispose()
+        val hotSpot = Point((width / 2).coerceIn(0, width - 1), (height / 2).coerceIn(0, height - 1))
+        val cursor = toolkit.createCustomCursor(img, hotSpot, "score-dynamic-$label")
+        PointerIcon(cursor)
+    } catch (_: Throwable) {
+        crosshairCursor()
     }
-    val cursor = Toolkit.getDefaultToolkit().createCustomCursor(img, Point(width / 2, height / 2), "score-dynamic-$label")
-    val created = PointerIcon(cursor)
-    dynamicCursorCache[key] = created
+    synchronized(dynamicCursorCache) {
+        dynamicCursorCache[key] = created
+    }
     return created
 }
 

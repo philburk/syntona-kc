@@ -417,4 +417,21 @@ class FileDialogsJvmTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun testDirectSavesHandleIoErrorsWithoutUncaughtException() {
+        val tempRoot = Files.createTempDirectory("syntona-io-error").toFile()
+        try {
+            val blockingDir = File(tempRoot, "occupied").apply { mkdirs() }
+            // Attempting to write to a path that already exists as a directory fails with IOException;
+            // neither helper should crash with an uncaught exception.
+            saveFileDirect(blockingDir.absolutePath, "{\"ok\":true}")
+            assertTrue(blockingDir.isDirectory)
+
+            val saved = saveResourceFileDirectUnder(tempRoot, "occupied", "{\"ok\":true}")
+            assertNull(saved, "saveResourceFileDirectUnder should return null when write fails")
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

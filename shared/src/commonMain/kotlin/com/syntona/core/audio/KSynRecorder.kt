@@ -52,7 +52,10 @@ private class WavFileSampleWriter(
     private val writer = WavFileWriter(filePath, sampleRate)
 
     override fun writeSamples(samples: FloatArray, count: Int) {
-        writer.writeSamples(samples, count)
+        val alignedCount = count and 1.inv()
+        if (alignedCount > 0) {
+            writer.writeSamples(samples, alignedCount)
+        }
     }
 
     override fun close() {
@@ -183,12 +186,13 @@ internal class KSynRecorderController(
 
             while (currentCoroutineContext().isActive && !session.stopRequested) {
                 val available = fifo.available()
-                if (available > 0) {
-                    val countToRead = minOf(available, readBuffer.size)
+                if (available >= 2) {
+                    val countToRead = minOf(available, readBuffer.size) and 1.inv()
                     val readCount = fifo.read(readBuffer, 0, countToRead)
-                    if (readCount > 0) {
-                        writer.writeSamples(readBuffer, readCount)
-                        totalSamplesWritten += readCount
+                    val alignedRead = readCount and 1.inv()
+                    if (alignedRead > 0) {
+                        writer.writeSamples(readBuffer, alignedRead)
+                        totalSamplesWritten += alignedRead
                         sink.isActive = true
 
                         val nextDuration = formatDuration(((totalSamplesWritten / 2.0) / sampleRate * 1000).toLong())
@@ -241,13 +245,14 @@ internal class KSynRecorderController(
                         var drainedSamples = 0L
                         while (drainedSamples < maxDrainSamples) {
                             val remaining = fifo.available()
-                            if (remaining <= 0) break
-                            val countToRead = minOf(remaining, readBuffer.size)
+                            if (remaining < 2) break
+                            val countToRead = minOf(remaining, readBuffer.size) and 1.inv()
                             val readCount = fifo.read(readBuffer, 0, countToRead)
-                            if (readCount <= 0) break
-                            activeWriter.writeSamples(readBuffer, readCount)
-                            totalSamplesWritten += readCount
-                            drainedSamples += readCount
+                            val alignedRead = readCount and 1.inv()
+                            if (alignedRead <= 0) break
+                            activeWriter.writeSamples(readBuffer, alignedRead)
+                            totalSamplesWritten += alignedRead
+                            drainedSamples += alignedRead
                         }
                     } catch (e: Exception) {
                         println("Error draining recording samples: ${e.message}")

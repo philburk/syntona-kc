@@ -4,9 +4,48 @@ import com.syntona.DEFAULT_PATCH_FILENAME
 import com.syntona.SYNTONA_FILE_EXTENSION
 import com.syntona.SYNTONA_FILE_SUFFIX
 import com.syntona.storage.SettingsStore
+import java.awt.GraphicsEnvironment
 import java.io.File
 import javax.swing.JFileChooser
+import javax.swing.JOptionPane
+import javax.swing.SwingUtilities
 import javax.swing.filechooser.FileNameExtensionFilter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+private val fileIoScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+private fun runOnEdt(action: () -> Unit) {
+    if (SwingUtilities.isEventDispatchThread()) {
+        action()
+    } else {
+        SwingUtilities.invokeLater(action)
+    }
+}
+
+private fun reportIoError(title: String, message: String) {
+    System.err.println("$title: $message")
+    if (!GraphicsEnvironment.isHeadless()) {
+        runOnEdt {
+            JOptionPane.showMessageDialog(null, message, title, JOptionPane.ERROR_MESSAGE)
+        }
+    }
+}
+
+private fun confirmOverwriteIfExists(file: File, title: String = "Confirm Save"): Boolean {
+    if (!file.exists()) return true
+    if (GraphicsEnvironment.isHeadless()) return true
+    val response = JOptionPane.showConfirmDialog(
+        null,
+        "${file.name} already exists. Do you want to replace it?",
+        title,
+        JOptionPane.YES_NO_OPTION,
+        JOptionPane.WARNING_MESSAGE
+    )
+    return response == JOptionPane.YES_OPTION
+}
 
 /** Root of the bundled resource files in the source tree, when running from a dev checkout. */
 private val resourceRootDirectory: File? = File(
@@ -185,9 +224,16 @@ actual fun showOpenFileDialog(onResult: (path: String, content: String) -> Unit)
         currentDirectory = lastDocumentDirectory
     }
     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-        val file = chooser.selectedFile
-        updateLastDocumentDirectory(file.parentFile)
-        onResult(file.absolutePath, file.readText())
+        val file = chooser.selectedFile ?: return
+        file.parentFile?.let { updateLastDocumentDirectory(it) }
+        fileIoScope.launch {
+            try {
+                val content = file.readText()
+                runOnEdt { onResult(file.absolutePath, content) }
+            } catch (e: Exception) {
+                reportIoError("Open Patch Failed", "Could not read '${file.name}': ${e.message ?: e::class.simpleName}")
+            }
+        }
     }
 }
 
@@ -207,9 +253,16 @@ actual fun showOpenTextFileDialog(
         currentDirectory = lastDocumentDirectory
     }
     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-        val file = chooser.selectedFile
-        updateLastDocumentDirectory(file.parentFile)
-        onResult(file.absolutePath, file.readText())
+        val file = chooser.selectedFile ?: return
+        file.parentFile?.let { updateLastDocumentDirectory(it) }
+        fileIoScope.launch {
+            try {
+                val content = file.readText()
+                runOnEdt { onResult(file.absolutePath, content) }
+            } catch (e: Exception) {
+                reportIoError("Open File Failed", "Could not read '${file.name}': ${e.message ?: e::class.simpleName}")
+            }
+        }
     }
 }
 
@@ -226,13 +279,22 @@ actual fun showSaveFileDialog(
         selectedFile = File(lastDocumentDirectory, defaultName)
     }
     if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+        val chosen = chooser.selectedFile ?: return
         // Documents default to .sntn, but a name the user has already given a patch extension to
         // is kept as typed rather than doubled up.
-        val file = File(withPatchExtension(chooser.selectedFile.path, SYNTONA_FILE_SUFFIX))
+        val file = File(withPatchExtension(chosen.path, SYNTONA_FILE_SUFFIX))
         file.parentFile?.let { updateLastDocumentDirectory(it) }
+        if (!confirmOverwriteIfExists(file)) return
         val content = buildContent(file.absolutePath)
-        file.writeText(content)
-        onSaved(file.absolutePath, content)
+        fileIoScope.launch {
+            try {
+                file.parentFile?.mkdirs()
+                file.writeText(content)
+                runOnEdt { onSaved(file.absolutePath, content) }
+            } catch (e: Exception) {
+                reportIoError("Save Patch Failed", "Could not write '${file.name}': ${e.message ?: e::class.simpleName}")
+            }
+        }
     }
 }
 
@@ -257,24 +319,14 @@ actual fun showExportSourceFileDialog(
         selectedFile = File(lastDocumentDirectory, initialName)
     }
     if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-        val path = chooser.selectedFile.path
+        val chosen = chooser.selectedFile ?: return
+        val path = chosen.path
         val hasAcceptedExt = path.endsWith(".$cleanExt", ignoreCase = true) ||
             (isMusicXml && path.endsWith(".xml", ignoreCase = true))
         val fullPath = if (hasAcceptedExt) path else "$path.$cleanExt"
         val file = File(fullPath)
-        updateLastDocumentDirectory(file.parentFile)
-        if (file.exists()) {
-            val response = javax.swing.JOptionPane.showConfirmDialog(
-                null,
-                "${file.name} already exists. Do you want to replace it?",
-                "Confirm Save",
-                javax.swing.JOptionPane.YES_NO_OPTION,
-                javax.swing.JOptionPane.WARNING_MESSAGE
-            )
-            if (response != javax.swing.JOptionPane.YES_OPTION) {
-                return
-            }
-        }
+        file.parentFile?.let { updateLastDocumentDirectory(it) }
+        if (!confirmOverwriteIfExists(file)) return
         onChosen(file.absolutePath)
     }
 }
@@ -299,50 +351,79 @@ actual fun showSaveAsResourceFileDialog(content: String, defaultName: String, on
         selectedFile = File(dir, defaultResourceFileName(defaultName))
     }
     if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+        val chosen = chooser.selectedFile ?: return
         // Forced, not merely defaulted: picking an existing .sntn from the file list fills the
         // name field with it, which is the easiest way to put one here by accident.
-        val file = File(asResourcePath(chooser.selectedFile.path))
-        lastResourceDirectory = file.parentFile
-        file.writeText(content)
-        onSaved(file.absolutePath)
+        val file = File(asResourcePath(chosen.path))
+        if (!confirmOverwriteIfExists(file)) return
+        file.parentFile?.let { lastResourceDirectory = it }
+        fileIoScope.launch {
+            try {
+                file.parentFile?.mkdirs()
+                file.writeText(content)
+                runOnEdt { onSaved(file.absolutePath) }
+            } catch (e: Exception) {
+                reportIoError("Save Resource Failed", "Could not write '${file.name}': ${e.message ?: e::class.simpleName}")
+            }
+        }
     }
 }
 
 actual fun saveFileDirect(path: String, content: String) {
-    val file = File(path)
-    file.parentFile?.mkdirs()
-    file.writeText(content)
-    val parent = file.parentFile
-    if (parent != null) {
-        val resourceDir = lastResourceDirectory
-        val isUnderResourceDir = if (resourceDir != null) {
-            try {
-                file.canonicalFile.toPath().startsWith(resourceDir.canonicalFile.toPath())
-            } catch (_: Exception) {
-                false
+    val writeDirect = {
+        val file = File(path)
+        try {
+            file.parentFile?.mkdirs()
+            file.writeText(content)
+            val parent = file.parentFile
+            if (parent != null) {
+                val resourceDir = lastResourceDirectory
+                val isUnderResourceDir = if (resourceDir != null) {
+                    try {
+                        file.canonicalFile.toPath().startsWith(resourceDir.canonicalFile.toPath())
+                    } catch (_: Exception) {
+                        false
+                    }
+                } else {
+                    false
+                }
+                if (isUnderResourceDir) {
+                    lastResourceDirectory = parent
+                } else {
+                    updateLastDocumentDirectory(parent)
+                }
             }
-        } else {
-            false
+        } catch (e: Exception) {
+            reportIoError("Save File Failed", "Could not write '${file.name}': ${e.message ?: e::class.simpleName}")
         }
-        if (isUnderResourceDir) {
-            lastResourceDirectory = parent
-        } else {
-            updateLastDocumentDirectory(parent)
-        }
+    }
+    if (SwingUtilities.isEventDispatchThread()) {
+        fileIoScope.launch { writeDirect() }
+    } else {
+        writeDirect()
     }
 }
 
 internal fun saveResourceFileDirectUnder(root: File?, relativePath: String, content: String): File? {
     if (root == null) return null
     val file = resolveContainedFile(root, relativePath) ?: return null
-    file.parentFile?.mkdirs()
-    file.writeText(content)
-    return file
+    return try {
+        file.parentFile?.mkdirs()
+        file.writeText(content)
+        file
+    } catch (e: Exception) {
+        reportIoError("Save Resource Failed", "Could not write '${file.name}': ${e.message ?: e::class.simpleName}")
+        null
+    }
 }
 
 actual fun saveResourceFileDirect(relativePath: String, content: String) {
     val root = resourceRootDirectory ?: lastResourceDirectory
-    saveResourceFileDirectUnder(root, relativePath, content)
+    if (SwingUtilities.isEventDispatchThread()) {
+        fileIoScope.launch { saveResourceFileDirectUnder(root, relativePath, content) }
+    } else {
+        saveResourceFileDirectUnder(root, relativePath, content)
+    }
 }
 
 actual fun chooseWavRecordFile(defaultName: String, onSelected: (path: String) -> Unit) {
@@ -354,23 +435,11 @@ actual fun chooseWavRecordFile(defaultName: String, onSelected: (path: String) -
         selectedFile = File(lastWavDirectory, defaultName)
     }
     if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-        var file = chooser.selectedFile
-        if (!file.name.endsWith(".wav")) file = File(file.path + ".wav")
-        updateLastWavDirectory(file.parentFile)
-
-        if (file.exists()) {
-            val response = javax.swing.JOptionPane.showConfirmDialog(
-                null,
-                "${file.name} already exists. Do you want to replace it?",
-                "Confirm Save As",
-                javax.swing.JOptionPane.YES_NO_OPTION,
-                javax.swing.JOptionPane.WARNING_MESSAGE
-            )
-            if (response != javax.swing.JOptionPane.YES_OPTION) {
-                return
-            }
-        }
-
+        val chosen = chooser.selectedFile ?: return
+        var file = chosen
+        if (!file.name.endsWith(".wav", ignoreCase = true)) file = File(file.path + ".wav")
+        file.parentFile?.let { updateLastWavDirectory(it) }
+        if (!confirmOverwriteIfExists(file, title = "Confirm Save As")) return
         onSelected(file.absolutePath)
     }
 }
@@ -383,8 +452,8 @@ actual fun chooseWavOpenFile(onSelected: (path: String) -> Unit) {
         currentDirectory = lastWavDirectory
     }
     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-        val file = chooser.selectedFile
-        updateLastWavDirectory(file.parentFile)
+        val file = chooser.selectedFile ?: return
+        file.parentFile?.let { updateLastWavDirectory(it) }
         onSelected(file.absolutePath)
     }
 }
@@ -421,7 +490,14 @@ actual fun readFileDirect(path: String): String? {
 }
 
 actual fun readRecentPatchFile(path: String, onResult: (content: String?) -> Unit) {
-    onResult(readFileDirect(path))
+    if (SwingUtilities.isEventDispatchThread()) {
+        fileIoScope.launch {
+            val content = readFileDirect(path)
+            runOnEdt { onResult(content) }
+        }
+    } else {
+        onResult(readFileDirect(path))
+    }
 }
 
 fun recentPatchFileExists(path: String): Boolean = resolveReadableFile(path) != null
@@ -430,7 +506,14 @@ actual fun filterExistingRecentPatchFiles(
     paths: List<String>,
     onResult: (existingPaths: List<String>) -> Unit
 ) {
-    onResult(paths.filter { recentPatchFileExists(it) })
+    if (SwingUtilities.isEventDispatchThread()) {
+        fileIoScope.launch {
+            val existing = paths.filter { recentPatchFileExists(it) }
+            runOnEdt { onResult(existing) }
+        }
+    } else {
+        onResult(paths.filter { recentPatchFileExists(it) })
+    }
 }
 
 actual fun readBinaryFileDirect(path: String): ByteArray? {

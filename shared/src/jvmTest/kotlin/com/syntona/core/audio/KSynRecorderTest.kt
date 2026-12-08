@@ -362,4 +362,53 @@ class KSynRecorderTest {
             testScope.cancel()
         }
     }
+
+    @Test
+    fun oddSampleCountInFifoWritesOnlyStereoAlignedEvenSampleCounts() = runBlocking {
+        val testScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val sinkRef = AtomicReference<RecordingSink?>(null)
+        val writtenCounts = mutableListOf<Int>()
+        val totalWritten = AtomicInteger(0)
+
+        val controller = KSynRecorderController(
+            sampleRateProvider = { 48000 },
+            attachSink = { sink -> sinkRef.set(sink) },
+            detachSink = { sink -> sinkRef.compareAndSet(sink, null) },
+            writerFactory = { _, _ ->
+                object : RecordingSampleWriter {
+                    override fun writeSamples(samples: FloatArray, count: Int) {
+                        synchronized(writtenCounts) { writtenCounts.add(count) }
+                        totalWritten.addAndGet(count)
+                    }
+
+                    override fun close() {}
+                }
+            },
+            scope = testScope,
+            fifoCapacitySamples = 256,
+            pollDelayMs = 5L
+        )
+
+        try {
+            assertTrue(controller.startRecording("odd_samples.wav"))
+            val sink = withTimeout(2000L) {
+                while (sinkRef.get() == null) delay(2)
+                sinkRef.get()!!
+            }
+
+            // Push an odd number of samples (65) into the FIFO.
+            sink.writeFromAudioThread(FloatArray(65) { 0.25f })
+            withTimeout(2000L) {
+                while (totalWritten.get() < 64) delay(2)
+            }
+
+            controller.stopRecordingAndJoin()
+            assertEquals(64, totalWritten.get(), "Odd trailing sample must not be written to stereo WAV")
+            synchronized(writtenCounts) {
+                assertTrue(writtenCounts.all { it % 2 == 0 }, "Every writeSamples chunk must be stereo-aligned, got $writtenCounts")
+            }
+        } finally {
+            testScope.cancel()
+        }
+    }
 }

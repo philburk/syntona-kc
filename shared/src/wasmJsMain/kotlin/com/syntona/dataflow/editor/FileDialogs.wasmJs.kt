@@ -3,21 +3,30 @@
 package com.syntona.dataflow.editor
 
 import com.syntona.SYNTONA_FILE_SUFFIX
+import org.khronos.webgl.Int32Array
 import org.khronos.webgl.Int8Array
 import org.khronos.webgl.get
+import org.khronos.webgl.set
 
 @JsFun("""(callback) => {
     function fallbackInput() {
         var input = document.createElement('input');
         input.type = 'file';
         input.accept = '.sntn,.json';
+        input.style.display = 'none';
+        function cleanup() {
+            if (input.parentNode) input.parentNode.removeChild(input);
+        }
+        input.oncancel = cleanup;
         input.onchange = function(e) {
             var file = e.target.files[0];
+            cleanup();
             if (!file) return;
             var reader = new FileReader();
             reader.onload = function(ev) { callback(file.name, ev.target.result); };
             reader.readAsText(file);
         };
+        document.body.appendChild(input);
         input.click();
     }
 
@@ -538,21 +547,42 @@ actual fun showOpenFileDialog(onResult: (path: String, content: String) -> Unit)
         var input = document.createElement('input');
         input.type = 'file';
         if (exts.length > 0) input.accept = exts.join(',');
+        input.style.display = 'none';
+        function cleanup() {
+            if (input.parentNode) input.parentNode.removeChild(input);
+        }
+        input.oncancel = cleanup;
         input.onchange = function(e) {
             var file = e.target.files[0];
+            cleanup();
             if (!file) return;
             var reader = new FileReader();
             reader.onload = function(ev) { callback(file.name, ev.target.result); };
             reader.readAsText(file);
         };
+        document.body.appendChild(input);
         input.click();
     }
 
     if (typeof window !== 'undefined' && window.showOpenFilePicker && exts.length > 0) {
+        var acceptTypes = {};
+        for (var i = 0; i < exts.length; i++) {
+            var ext = exts[i].toLowerCase();
+            var mime = 'text/plain';
+            if (ext === '.xml' || ext === '.musicxml') {
+                mime = 'application/xml';
+            } else if (ext === '.json' || ext === '.sntn') {
+                mime = 'application/json';
+            } else if (ext === '.csv') {
+                mime = 'text/csv';
+            }
+            if (!acceptTypes[mime]) acceptTypes[mime] = [];
+            acceptTypes[mime].push(exts[i]);
+        }
         window.showOpenFilePicker({
             types: [{
                 description: filterDescription,
-                accept: { 'text/xml': exts }
+                accept: acceptTypes
             }],
             multiple: false
         }).then(async function(handles) {
@@ -640,15 +670,32 @@ actual fun showSaveFileDialog(
                 };
                 req.onsuccess = function(e) {
                     var db = e.target.result;
-                    var tx = db.transaction("file_handles", "readwrite");
-                    tx.objectStore("file_handles").put(handle, handle.name);
-                    tx.oncomplete = function() {
+                    if (!db.objectStoreNames.contains("file_handles")) {
+                        db.close();
                         callback(handle.name);
-                    };
-                    tx.onerror = function(err) {
-                        console.warn("Failed to store export handle in IndexedDB:", err);
+                        return;
+                    }
+                    try {
+                        var tx = db.transaction("file_handles", "readwrite");
+                        tx.objectStore("file_handles").put(handle, handle.name);
+                        tx.oncomplete = function() {
+                            db.close();
+                            callback(handle.name);
+                        };
+                        tx.onerror = function(err) {
+                            db.close();
+                            console.warn("Failed to store export handle in IndexedDB:", err);
+                            callback(handle.name);
+                        };
+                        tx.onabort = function() {
+                            db.close();
+                            callback(handle.name);
+                        };
+                    } catch (txErr) {
+                        db.close();
+                        console.warn("Failed to store export handle in IndexedDB:", txErr);
                         callback(handle.name);
-                    };
+                    }
                 };
                 req.onerror = function(err) {
                     console.warn("Failed to open IndexedDB for export:", err);
@@ -711,12 +758,32 @@ actual fun filterExistingRecentPatchFiles(
     }
 }
 
-private val binaryFileCache = mutableMapOf<String, ByteArray>()
+private const val MAX_BINARY_CACHE_ENTRIES = 16
+private const val MAX_BINARY_CACHE_BYTES = 32L * 1024L * 1024L
+
+private val binaryFileCache = LinkedHashMap<String, ByteArray>()
+private var binaryFileCacheBytes = 0L
+
+private fun normalizeBinaryCacheKey(path: String): String = path.replace('\\', '/')
 
 fun cacheBinaryFile(path: String, bytes: ByteArray) {
-    binaryFileCache[path] = bytes
-    val key = path.substringAfterLast('/').substringAfterLast('\\')
-    binaryFileCache[key] = bytes
+    val key = normalizeBinaryCacheKey(path)
+    binaryFileCache.remove(key)?.let { prev ->
+        binaryFileCacheBytes -= prev.size.toLong()
+    }
+    while (binaryFileCache.isNotEmpty() &&
+        (binaryFileCache.size >= MAX_BINARY_CACHE_ENTRIES || binaryFileCacheBytes + bytes.size > MAX_BINARY_CACHE_BYTES)
+    ) {
+        val eldestKey = binaryFileCache.keys.first()
+        val eldest = binaryFileCache.remove(eldestKey)
+        if (eldest != null) {
+            binaryFileCacheBytes -= eldest.size.toLong()
+        }
+    }
+    if (bytes.size.toLong() <= MAX_BINARY_CACHE_BYTES) {
+        binaryFileCache[key] = bytes
+        binaryFileCacheBytes += bytes.size.toLong()
+    }
 }
 
 @JsFun("""(defaultName, callback) => {
@@ -751,15 +818,32 @@ fun cacheBinaryFile(path: String, bytes: ByteArray) {
                 };
                 req.onsuccess = function(e) {
                     var db = e.target.result;
-                    var tx = db.transaction("file_handles", "readwrite");
-                    tx.objectStore("file_handles").put(handle, handle.name);
-                    tx.oncomplete = function() {
+                    if (!db.objectStoreNames.contains("file_handles")) {
+                        db.close();
                         callback(handle.name);
-                    };
-                    tx.onerror = function(err) {
-                        console.warn("Failed to store wav handle in IndexedDB:", err);
+                        return;
+                    }
+                    try {
+                        var tx = db.transaction("file_handles", "readwrite");
+                        tx.objectStore("file_handles").put(handle, handle.name);
+                        tx.oncomplete = function() {
+                            db.close();
+                            callback(handle.name);
+                        };
+                        tx.onerror = function(err) {
+                            db.close();
+                            console.warn("Failed to store wav handle in IndexedDB:", err);
+                            callback(handle.name);
+                        };
+                        tx.onabort = function() {
+                            db.close();
+                            callback(handle.name);
+                        };
+                    } catch (txErr) {
+                        db.close();
+                        console.warn("Failed to store wav handle in IndexedDB:", txErr);
                         callback(handle.name);
-                    };
+                    }
                 };
                 req.onerror = function(err) {
                     console.warn("Failed to open IndexedDB for wav save:", err);
@@ -799,11 +883,18 @@ actual fun chooseWavRecordFile(defaultName: String, onSelected: (path: String) -
         var input = document.createElement('input');
         input.type = 'file';
         input.accept = '.wav,audio/wav';
+        input.style.display = 'none';
+        function cleanup() {
+            if (input.parentNode) input.parentNode.removeChild(input);
+        }
+        input.oncancel = cleanup;
         input.onchange = function(e) {
             var file = e.target.files[0];
+            cleanup();
             if (!file) return;
             handleFile(file);
         };
+        document.body.appendChild(input);
         input.click();
     }
 
@@ -833,8 +924,19 @@ actual fun chooseWavRecordFile(defaultName: String, onSelected: (path: String) -
                 };
                 req.onsuccess = function(e) {
                     var db = e.target.result;
-                    var tx = db.transaction("file_handles", "readwrite");
-                    tx.objectStore("file_handles").put(handle, handle.name);
+                    if (!db.objectStoreNames.contains("file_handles")) {
+                        db.close();
+                        return;
+                    }
+                    try {
+                        var tx = db.transaction("file_handles", "readwrite");
+                        tx.objectStore("file_handles").put(handle, handle.name);
+                        tx.oncomplete = function() { db.close(); };
+                        tx.onerror = function() { db.close(); };
+                        tx.onabort = function() { db.close(); };
+                    } catch (txErr) {
+                        db.close();
+                    }
                 };
             } catch (e) {
                 console.warn("Failed to persist opened wav handle in IndexedDB:", e);
@@ -855,11 +957,32 @@ actual fun chooseWavRecordFile(defaultName: String, onSelected: (path: String) -
 }""")
 private external fun jsOpenWavFilePicker(callback: (String, Int8Array) -> Unit)
 
+private val isHostLittleEndian: Boolean by lazy {
+    val probe = Int8Array(4)
+    val words = Int32Array(probe.buffer, probe.byteOffset, 1)
+    words[0] = 0x01020304
+    probe[0] == 4.toByte()
+}
+
 actual fun chooseWavOpenFile(onSelected: (path: String) -> Unit) {
     jsOpenWavFilePicker { fileName, jsArray ->
-        val bytes = ByteArray(jsArray.length)
-        for (i in 0 until jsArray.length) {
+        val total = jsArray.length
+        val bytes = ByteArray(total)
+        var i = 0
+        if (isHostLittleEndian && total >= 4 && (jsArray.byteOffset and 3) == 0) {
+            val wordCount = total / 4
+            val words = Int32Array(jsArray.buffer, jsArray.byteOffset, wordCount)
+            for (w in 0 until wordCount) {
+                val word = words[w]
+                bytes[i++] = (word and 0xFF).toByte()
+                bytes[i++] = ((word ushr 8) and 0xFF).toByte()
+                bytes[i++] = ((word ushr 16) and 0xFF).toByte()
+                bytes[i++] = ((word ushr 24) and 0xFF).toByte()
+            }
+        }
+        while (i < total) {
             bytes[i] = jsArray[i]
+            i++
         }
         cacheBinaryFile(fileName, bytes)
         onSelected(fileName)
@@ -869,8 +992,22 @@ actual fun chooseWavOpenFile(onSelected: (path: String) -> Unit) {
 actual fun readFileDirect(path: String): String? = null
 
 actual fun readBinaryFileDirect(path: String): ByteArray? {
-    val key = path.substringAfterLast('/').substringAfterLast('\\')
-    return binaryFileCache[path] ?: binaryFileCache[key]
+    val normalized = normalizeBinaryCacheKey(path)
+    binaryFileCache.remove(normalized)?.let { exact ->
+        binaryFileCache[normalized] = exact
+        return exact
+    }
+    val base = normalized.substringAfterLast('/')
+    val matchingKeys = binaryFileCache.keys.filter { it.substringAfterLast('/') == base }
+    if (matchingKeys.size == 1) {
+        val matchedKey = matchingKeys.single()
+        val entry = binaryFileCache.remove(matchedKey)
+        if (entry != null) {
+            binaryFileCache[matchedKey] = entry
+        }
+        return entry
+    }
+    return null
 }
 
 actual fun readResourceFileDirect(relativePath: String): String? {
