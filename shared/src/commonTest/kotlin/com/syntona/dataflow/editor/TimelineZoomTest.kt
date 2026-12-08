@@ -72,4 +72,19 @@ class TimelineZoomTest {
             "At the smallest zoom the song plus its tail fills the lanes exactly, was $drawnWidth"
         )
     }
+
+    @Test
+    fun viewportGraphXRangeScalesModulePositionByDensity() {
+        val beatLine = BeatLineModule().apply {
+            width = 900.0
+            addTrack(TrackType.MESSAGE)
+        }
+        val layout = timelineLayoutOf(beatLine)
+        val (left1, right1) = timelineViewportGraphXRange(200f, layout, 1f)
+        val (left2, right2) = timelineViewportGraphXRange(200f, layout, 2f)
+
+        assertEquals(left1 * 2f, left2, 0.001f)
+        assertEquals(right1 * 2f, right2, 0.001f)
+        assertTrue(right2 > left2)
+    }
 }

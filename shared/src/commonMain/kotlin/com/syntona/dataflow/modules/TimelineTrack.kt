@@ -116,7 +116,18 @@ abstract class TimelineTrack(
             }
         }
 
-    open var isRecordArmed by mutableStateOf(false)
+    private var _isRecordArmed by mutableStateOf(false)
+    open var isRecordArmed: Boolean
+        get() = _isRecordArmed
+        set(value) {
+            if (_isRecordArmed != value) {
+                _isRecordArmed = value
+                if (!value && timeline.isRecording) {
+                    val now = ScoreClock.now()
+                    onRecordStop(now, timeline.getCurrentTime(now))
+                }
+            }
+        }
     open var isInputMonitored by mutableStateOf(false)
 
     val isSoloActive: Boolean
@@ -886,8 +897,8 @@ class MidiTrack(
     )
     private val openNotes = mutableMapOf<Int, OpenRecordingNote>()
 
-    /** Tags of notes that input monitoring has sent a NOTE_ON for and not yet ended. */
-    private val monitoredNoteTags = mutableSetOf<Int>()
+    /** Notes (tag -> pitch) that input monitoring has sent a NOTE_ON for and not yet ended. */
+    private val monitoredNoteTags = mutableMapOf<Int, Double>()
 
     companion object {
         /** Above MIDI note numbers and piano roll note ids, so playback tags never collide with them. */
@@ -945,6 +956,23 @@ class MidiTrack(
                 )
             )
             lastSentPitchBend = 0.0
+        }
+    }
+
+    private fun flushMonitoredNotes(timestamp: ScoreTime = ScoreClock.now()) {
+        if (monitoredNoteTags.isNotEmpty()) {
+            for ((tag, pitch) in monitoredNoteTags) {
+                outputJack.send(
+                    Message.VoiceMessage(
+                        timestamp,
+                        Message.VoiceOpcode.NOTE_OFF,
+                        tag = tag,
+                        value = pitch,
+                        extra = PianoRollModule.NOTE_AMPLITUDE
+                    )
+                )
+            }
+            monitoredNoteTags.clear()
         }
     }
 
@@ -1030,7 +1058,7 @@ class MidiTrack(
         val noteOff = isNoteOff(msg)
         // A note-off always follows its monitored note-on, even if monitoring was turned off in between.
         val shouldSend = if (noteOff) {
-            isInputMonitored || monitoredNoteTags.contains(msg.tag)
+            isInputMonitored || monitoredNoteTags.containsKey(msg.tag)
         } else {
             isInputMonitored && isAudible
         }
@@ -1042,7 +1070,7 @@ class MidiTrack(
             if (noteOff) {
                 monitoredNoteTags.remove(msg.tag)
             } else if (msg.opcode == Message.VoiceOpcode.NOTE_ON) {
-                monitoredNoteTags.add(msg.tag)
+                monitoredNoteTags[msg.tag] = msg.value
             }
         }
         if (isRecordArmed && timeline.isRecording) {
@@ -1303,7 +1331,11 @@ class MidiTrack(
                         val delaySec = timeline.unitsToSeconds(delayUnits)
                         val fireOffTime = now + ScoreTime((delaySec * 1_000_000_000.0).toLong())
                         val sched = engine.schedule(fireOffTime) {
-                            if (!emitNoteWithDuration) {
+                            val wasSounding = activeSoundingNotes.remove(tag) != null
+                            if (soundingNoteKeys[key] == tag) {
+                                soundingNoteKeys.remove(key)
+                            }
+                            if (wasSounding && !emitNoteWithDuration) {
                                 outputJack.send(
                                     Message.VoiceMessage(
                                         fireOffTime,
@@ -1314,8 +1346,6 @@ class MidiTrack(
                                     )
                                 )
                             }
-                            activeSoundingNotes.remove(tag)
-                            soundingNoteKeys.remove(key)
                         }
                         scheduledEvents.add(sched)
                     }
@@ -1351,7 +1381,7 @@ class MidiTrack(
 
                 // Chase controllers/pitch bend if playback starts mid-repeat
                 if (startPosUnits > repStart && startPosUnits < repEnd && isAudible) {
-                    val pastEvents = data.voiceEvents.filter { (repStart + it.time) <= startPosUnits && it.time < section.duration }
+                    val pastEvents = data.voiceEvents.filter { (repStart + it.time) < startPosUnits && it.time < section.duration }
                     // Chase latest pitch bend if any
                     pastEvents.lastOrNull { it.opcode == Message.VoiceOpcode.PITCH_BEND }?.let { bendEvent ->
                         lastSentPitchBend = bendEvent.value
@@ -1397,6 +1427,7 @@ class MidiTrack(
 
     override fun teardown() {
         silenceSoundingNotes()
+        flushMonitoredNotes()
         super.teardown()
     }
 }

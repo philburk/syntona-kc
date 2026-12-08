@@ -5577,6 +5577,18 @@ internal fun timelineCoercedZoom(module: TimelineModule, viewportWidth: Dp): Flo
 internal fun timelinePxPerUnit(module: TimelineModule, densityScale: Float): Float =
     densityScale * 24f * timelineCoercedZoom(module, timelineLayoutOf(module).viewportWidth)
 
+/** Horizontal clipping bounds `[left, right]` of the timeline lane viewport in graph pixels. */
+internal fun timelineViewportGraphXRange(
+    modulePosX: Float,
+    layout: TimelineLayout,
+    densityScale: Float
+): Pair<Float, Float> {
+    val originX = modulePosX * densityScale
+    val left = originX + (layout.leftWidth.value + layout.spacing.value) * densityScale
+    val right = left + layout.viewportWidth.value * densityScale
+    return left to right
+}
+
 @Composable
 fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
     val isBeats = module is BeatLineModule
@@ -5619,8 +5631,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
         }
     }
 
-    val viewportLeftGraphX = position.x + with(density) { (leftWidth + spacing).toPx() }
-    val viewportRightGraphX = position.x + with(density) { (leftWidth + spacing + viewportWidth).toPx() }
+    val (viewportLeftGraphX, viewportRightGraphX) = timelineViewportGraphXRange(position.x, layout, density.density)
 
     val openPatchTrackEditor = { track: PatchTrack ->
         state.clearSelection()

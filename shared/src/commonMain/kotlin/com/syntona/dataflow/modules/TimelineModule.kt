@@ -209,7 +209,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         val elapsedSec = if (elapsedNs > 0) elapsedNs / 1_000_000_000.0 else 0.0
         val elapsedUnits = secondsToUnits(elapsedSec)
         val rawPos = playbackStartPos + elapsedUnits
-        return if (loopMode && loopEnd > loopStart) {
+        return if (loopMode && loopEnd > loopStart && playbackStartPos < loopEnd) {
             val loopLen = loopEnd - loopStart
             if (rawPos >= loopStart) {
                 loopStart + ((rawPos - loopStart) % loopLen)
@@ -234,7 +234,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         if (isRecording) {
             isRecording = false
             val pos = getCurrentTime(now)
-            tracks.toList().filter { it.isRecordArmed }.forEach { it.onRecordStop(now, pos) }
+            tracks.toList().forEach { it.onRecordStop(now, pos) }
         }
     }
 

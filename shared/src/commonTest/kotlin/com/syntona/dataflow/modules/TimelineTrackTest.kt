@@ -3072,6 +3072,236 @@ class TimelineTrackTest {
         assertEquals(2, sent.size)
         assertEquals(Message.VoiceOpcode.NOTE_OFF, sent[1].opcode)
     }
+
+    @Test
+    fun testUnarmingAudioTrackMidRecordingStopsRecordingAndReplenish() {
+        val timeline = TimelineModule()
+        val engine = TestEngine()
+        timeline.setEngine(engine)
+
+        val audioTrack = timeline.addTrack(TrackType.AUDIO, "AudioRec") as AudioTrack
+        audioTrack.latencyFramesOverride = 0
+        audioTrack.isRecordArmed = true
+
+        val now = ScoreClock.now()
+        timeline.startRecording(now)
+        assertTrue(timeline.isRecording)
+        assertTrue(audioTrack.unit.isRecording)
+        // cycleEndEvent on timeline + first replenishEvent on audioTrack
+        assertEquals(2, engine.scheduled.size)
+        val scheduledBeforeUnarm = engine.scheduled.size
+
+        // Un-arm while recording is still running: should immediately stop recording & cancel replenish
+        audioTrack.isRecordArmed = false
+        assertFalse(audioTrack.unit.isRecording, "Un-arming mid-recording should stop unit recording immediately")
+
+        // Advance past multiple 20ms replenish intervals: no new replenish events should be scheduled
+        engine.fireUntil(now.plusSeconds(0.1))
+        assertEquals(
+            scheduledBeforeUnarm,
+            engine.scheduled.size,
+            "No further replenish events should be scheduled after un-arming"
+        )
+
+        timeline.stopRecording(now.plusSeconds(0.1))
+        assertFalse(timeline.isRecording)
+        audioTrack.teardown()
+    }
+
+    @Test
+    fun testStopRecordingNotifiesAllTracksEvenWhenUnarmed() {
+        val timeline = TimelineModule()
+        val engine = TestEngine()
+        timeline.setEngine(engine)
+
+        var spyStopCalls = 0
+        val spyTrack = object : TimelineTrack(99, TrackType.MESSAGE, "Spy", timeline) {
+            override fun onRecordStop(now: ScoreTime, stopUnits: Double) {
+                spyStopCalls++
+            }
+        }
+        spyTrack.isRecordArmed = false
+        timeline.addTrackForTest(spyTrack)
+
+        val midiTrack = timeline.addTrack(TrackType.MIDI) as MidiTrack
+        midiTrack.isRecordArmed = true
+
+        val t0 = ScoreTime(1_000_000_000L)
+        timeline.startRecording(t0)
+
+        // Hold an open note on the MIDI track while armed
+        midiTrack.onMessageReceived(
+            midiTrack.inputJack,
+            Message.VoiceMessage(t0.plusSeconds(0.25), Message.VoiceOpcode.NOTE_ON, tag = 60, value = 60.0, extra = 0.8)
+        )
+
+        // Un-arm mid-recording: open note must be closed into section immediately
+        midiTrack.isRecordArmed = false
+        val notesAfterUnarm = midiTrack.sections.flatMap { (it.data as MidiSectionData).pianoRoll.notes.toList() }
+        assertEquals(1, notesAfterUnarm.size, "Un-arming mid-recording should close open MIDI note")
+
+        // Global stopRecording must still invoke onRecordStop on unarmed tracks
+        timeline.stopRecording(t0.plusSeconds(1.0))
+        assertEquals(1, spyStopCalls, "stopRecording should call onRecordStop on all tracks regardless of arm state")
+    }
+
+    @Test
+    fun testGetCurrentTimeDoesNotWrapWhenStartingAtOrAfterLoopEnd() {
+        val timeline = TimelineModule()
+        val engine = TestEngine()
+        timeline.setEngine(engine)
+        timeline.loopMode = true
+        timeline.loopStart = 2.0
+        timeline.loopEnd = 6.0
+        timeline.maxTime = 20.0
+
+        val t0 = ScoreTime(1_000_000_000L)
+
+        // Starting right at loopEnd should advance linearly up to maxTime without wrapping
+        timeline.startPlayback(t0, 6.0)
+        assertEquals(7.5, timeline.getCurrentTime(t0.plusSeconds(1.5)), 1e-6)
+        assertEquals(14.0, timeline.getCurrentTime(t0.plusSeconds(8.0)), 1e-6)
+        assertEquals(20.0, timeline.getCurrentTime(t0.plusSeconds(20.0)), 1e-6)
+
+        // Starting past loopEnd should also advance linearly
+        timeline.startPlayback(t0, 8.0)
+        assertEquals(9.5, timeline.getCurrentTime(t0.plusSeconds(1.5)), 1e-6)
+
+        // Starting before loopEnd should still wrap inside [loopStart, loopEnd)
+        timeline.startPlayback(t0, 3.0)
+        assertEquals(5.0, timeline.getCurrentTime(t0.plusSeconds(2.0)), 1e-6)
+        assertEquals(2.5, timeline.getCurrentTime(t0.plusSeconds(3.5)), 1e-6)
+
+        timeline.stopPlayback(t0.plusSeconds(4.0))
+    }
+
+    @Test
+    fun testMutedMidiTrackDoesNotEmitSpuriousNoteOff() {
+        val timeline = TimelineModule()
+        timeline.loopMode = false
+        timeline.maxTime = 10.0
+        val engine = TestEngine()
+        timeline.setEngine(engine)
+
+        val midiTrack = timeline.addTrack(TrackType.MIDI) as MidiTrack
+        midiTrack.noteOutputMode = PianoRollModule.NoteOutputMode.NOTE_ON_OFF
+        val sec = midiTrack.addSection(start = 0.0, duration = 4.0)!!
+        (sec.data as MidiSectionData).addNote(
+            startTicks = timeline.unitsToTicks(0.5),
+            durationTicks = timeline.unitsToTicks(1.0),
+            pitch = 60.0,
+            amplitude = 0.8
+        )
+
+        val sent = mutableListOf<Message.VoiceMessage>()
+        midiTrack.outputJack.connect(object : InputJack("spy", timeline) {
+            override fun receive(msg: Message) {
+                if (msg is Message.VoiceMessage) sent.add(msg)
+            }
+        })
+
+        // Case (a): Track starts muted — neither NOTE_ON nor NOTE_OFF may be sent
+        midiTrack.isMuted = true
+        val t0 = ScoreTime(1_000_000_000L)
+        timeline.startPlayback(t0, 0.0)
+        engine.fireUntil(t0.plusSeconds(2.0))
+        assertTrue(sent.isEmpty(), "Muted track should emit neither NOTE_ON nor NOTE_OFF, got $sent")
+        timeline.stopPlayback(t0.plusSeconds(2.0))
+
+        // Case (b): Audible NOTE_ON fires at 0.5s, track is muted at 1.0s (silenceSoundingNotes emits 1 NOTE_OFF),
+        // then scheduled NOTE_OFF at 1.5s must not emit a duplicate NOTE_OFF
+        sent.clear()
+        midiTrack.isMuted = false
+        val t1 = ScoreTime(5_000_000_000L)
+        timeline.startPlayback(t1, 0.0)
+        engine.fireUntil(t1.plusSeconds(0.6))
+        assertEquals(listOf(Message.VoiceOpcode.NOTE_ON), sent.map { it.opcode })
+
+        midiTrack.isMuted = true
+        assertEquals(
+            listOf(Message.VoiceOpcode.NOTE_ON, Message.VoiceOpcode.NOTE_OFF),
+            sent.map { it.opcode }
+        )
+
+        engine.fireUntil(t1.plusSeconds(2.0))
+        assertEquals(2, sent.size, "Scheduled NOTE_OFF after mute should not emit duplicate NOTE_OFF, got $sent")
+        timeline.stopPlayback(t1.plusSeconds(2.0))
+    }
+
+    @Test
+    fun testMidiTrackDoesNotDoubleEmitVoiceEventsAtExactStartPos() {
+        val timeline = TimelineModule()
+        timeline.loopMode = false
+        timeline.maxTime = 10.0
+        val engine = TestEngine()
+        timeline.setEngine(engine)
+
+        val midiTrack = timeline.addTrack(TrackType.MIDI) as MidiTrack
+        val sec = midiTrack.addSection(start = 0.0, duration = 4.0)!!
+        val data = sec.data as MidiSectionData
+        data.addVoiceEvent(0.25, Message.VoiceOpcode.PITCH_BEND, tag = -1, value = 0.25, extra = 0.0)
+        data.addVoiceEvent(0.5, Message.VoiceOpcode.CONTROL_CHANGE, tag = -1, value = 0.5, extra = 7.0)
+        data.addVoiceEvent(1.0, Message.VoiceOpcode.PITCH_BEND, tag = -1, value = 0.75, extra = 0.0)
+        data.addVoiceEvent(1.0, Message.VoiceOpcode.CONTROL_CHANGE, tag = -1, value = 0.9, extra = 1.0)
+
+        val sent = mutableListOf<Message.VoiceMessage>()
+        midiTrack.outputJack.connect(object : InputJack("spy", timeline) {
+            override fun receive(msg: Message) {
+                if (msg is Message.VoiceMessage) sent.add(msg)
+            }
+        })
+
+        // Playback starts mid-section at exact 1.0:
+        // Chase covers strictly (< 1.0): PITCH_BEND(0.25) and CC7(0.5).
+        // Scheduled covers (>= 1.0): PITCH_BEND(0.75 at 1.0) and CC1(0.9 at 1.0) once each.
+        val t0 = ScoreTime(1_000_000_000L)
+        timeline.startPlayback(t0, 1.0)
+        engine.fireUntil(t0)
+
+        val bends = sent.filter { it.opcode == Message.VoiceOpcode.PITCH_BEND }.map { it.value }
+        val ccs = sent.filter { it.opcode == Message.VoiceOpcode.CONTROL_CHANGE }.map { it.extra.toInt() to it.value }
+
+        assertEquals(listOf(0.25, 0.75), bends, "Event at exact startPos should be emitted once, not chased twice")
+        assertEquals(listOf(7 to 0.5, 1 to 0.9), ccs, "CC at exact startPos should be emitted once, not chased twice")
+
+        timeline.stopPlayback(t0.plusSeconds(1.0))
+    }
+
+    @Test
+    fun testMidiTrackTeardownFlushesMonitoredNotes() {
+        val timeline = TimelineModule()
+        val midiTrack = timeline.addTrack(TrackType.MIDI) as MidiTrack
+        midiTrack.isInputMonitored = true
+
+        val sent = mutableListOf<Message.VoiceMessage>()
+        midiTrack.outputJack.connect(object : InputJack("spy", timeline) {
+            override fun receive(msg: Message) {
+                if (msg is Message.VoiceMessage) sent.add(msg)
+            }
+        })
+
+        midiTrack.inputJack.receive(
+            Message.VoiceMessage(ScoreTime.Zero, Message.VoiceOpcode.NOTE_ON, tag = 60, value = 60.0, extra = 0.8)
+        )
+        midiTrack.inputJack.receive(
+            Message.VoiceMessage(ScoreTime.Zero, Message.VoiceOpcode.NOTE_ON, tag = 64, value = 64.0, extra = 0.8)
+        )
+        midiTrack.inputJack.receive(
+            Message.VoiceMessage(ScoreTime.Zero, Message.VoiceOpcode.NOTE_OFF, tag = 60, value = 60.0, extra = 0.0)
+        )
+        sent.clear()
+
+        midiTrack.teardown()
+        assertEquals(1, sent.size, "teardown should flush NOTE_OFF only for still-held monitored notes")
+        assertEquals(Message.VoiceOpcode.NOTE_OFF, sent[0].opcode)
+        assertEquals(64, sent[0].tag)
+        assertEquals(64.0, sent[0].value)
+
+        // Second teardown should be a no-op
+        sent.clear()
+        midiTrack.teardown()
+        assertTrue(sent.isEmpty(), "Monitored notes should already be cleared after teardown")
+    }
 }
 
 
