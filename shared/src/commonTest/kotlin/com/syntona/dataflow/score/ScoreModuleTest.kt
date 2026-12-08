@@ -292,7 +292,7 @@ class ScoreModuleTest {
         val expectedNotes = score.scoreData.measures.flatMap { it.items }.filterIsInstance<ScoreItem.Note>()
         assertTrue(expectedNotes.isNotEmpty())
 
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
 
@@ -500,7 +500,7 @@ class ScoreModuleTest {
         score.output.connect(receiver.inJack)
         score.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
 
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
 
@@ -1199,7 +1199,7 @@ class ScoreModuleTest {
         scoreModule.output.connect(receiver.inJack)
         scoreModule.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
 
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
 
@@ -2743,7 +2743,7 @@ class ScoreModuleTest {
         )
 
         score.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
 
@@ -2790,7 +2790,7 @@ class ScoreModuleTest {
         score.placeCursor(ScoreCursorPosition(1, 1))
         score.startPlaybackFromCursor(ScoreTime(0L))
         assertTrue(score.isPlaying)
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
         assertFalse(score.isPlaying)
@@ -2806,7 +2806,7 @@ class ScoreModuleTest {
         receiver.received.clear()
         score.placeCursor(ScoreCursorPosition(0, 2))
         score.startPlaybackFromCursor(ScoreTime(0L))
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
         assertEquals(3, receiver.received.size)
@@ -2819,7 +2819,7 @@ class ScoreModuleTest {
         receiver.received.clear()
         score.placeCursor(ScoreCursorPosition(1, 2))
         score.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
         assertEquals(
@@ -2840,7 +2840,7 @@ class ScoreModuleTest {
         score.requestRewind()
         assertEquals(ScoreCursorPosition(0, 0), score.cursorPosition)
         score.startPlaybackFromCursor(ScoreTime(0L))
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
         }
         assertEquals(5, receiver.received.size)
@@ -3051,7 +3051,7 @@ class ScoreModuleTest {
         module.scoreData.replaceMeasures(listOf(unoverridden))
         module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
         val normalTimes = engine.scheduled.map { it.first }
-        for ((_, action) in engine.scheduled) action()
+        for ((_, action) in engine.scheduled.toList()) action()
         val normalNotes = receiver.received.map { it.value to it.extra }
 
         engine.scheduled.clear()
@@ -3059,7 +3059,7 @@ class ScoreModuleTest {
         module.scoreData.replaceMeasures(listOf(overridden))
         module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
         val overriddenTimes = engine.scheduled.map { it.first }
-        for ((_, action) in engine.scheduled) action()
+        for ((_, action) in engine.scheduled.toList()) action()
         val overriddenNotes = receiver.received.map { it.value to it.extra }
 
         assertEquals(normalTimes, overriddenTimes)
@@ -3151,7 +3151,7 @@ class ScoreModuleTest {
         module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
 
         val activeIndices = mutableListOf<Int?>()
-        for ((_, action) in engine.scheduled) {
+        for ((_, action) in engine.scheduled.toList()) {
             action()
             activeIndices.add(module.activeItemIndex)
         }
@@ -3170,7 +3170,7 @@ class ScoreModuleTest {
         receiver.received.clear()
         module.placeCursor(ScoreCursorPosition(1, 0))
         module.startPlaybackFromCursor()
-        for ((_, action) in engine.scheduled) action()
+        for ((_, action) in engine.scheduled.toList()) action()
         val cursorNotes = receiver.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
         assertEquals(2, cursorNotes.size)
         assertEquals(c4.midiPitch.toDouble(), cursorNotes[0].value, 1e-6)
@@ -3192,7 +3192,7 @@ class ScoreModuleTest {
             )
         )
         module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
-        for ((_, action) in engine.scheduled) action()
+        for ((_, action) in engine.scheduled.toList()) action()
         val chordNotes = receiver.received.filter { it.opcode == Message.VoiceOpcode.NOTE }
         assertEquals(3, chordNotes.size)
         assertEquals(c4.midiPitch.toDouble(), chordNotes[0].value, 1e-6)
@@ -3552,7 +3552,7 @@ class ScoreModuleTest {
 
         // Out-of-range notes still play normally
         module.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
-        for ((_, action) in engine.scheduled) action()
+        for ((_, action) in engine.scheduled.toList()) action()
         val playedMidis = recv.received.filter { it.opcode == Message.VoiceOpcode.NOTE }.map { it.value.toInt() }
         assertTrue(c3.midiPitch in playedMidis)
         assertTrue(a4.midiPitch in playedMidis)
@@ -7420,7 +7420,7 @@ class ScoreModuleTest {
         module.notifyScoreEditedWhilePlaying(t0 + ScoreTime(1_000_000_000L))
 
         // Fire newly scheduled events across the rest of the cycle (up through Bar 2)
-        engine.scheduled.forEach { (_, action) -> action() }
+        engine.scheduled.toList().forEach { (_, action) -> action() }
         val reattackNotes = receiver.received.filter {
             it.opcode == Message.VoiceOpcode.NOTE || it.opcode == Message.VoiceOpcode.NOTE_ON
         }

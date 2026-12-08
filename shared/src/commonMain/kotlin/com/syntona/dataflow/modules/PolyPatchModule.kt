@@ -630,6 +630,8 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
             voiceMod.passThrough.output.disconnect(mixer.input)
         }
         if (mixer.isStartRequired) mixer.stop()
+        mixer.output.disconnectAll()
+        mixer.input.disconnectAll()
         SynthKSyn.synth.remove(mixer)
 
         val jack = outputs.find { it.name == portName } as? AudioOutputJack
@@ -678,10 +680,14 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         }
         mixer0?.let {
             if (it.isStartRequired) it.stop()
+            it.output.disconnectAll()
+            it.input.disconnectAll()
             SynthKSyn.synth.remove(it)
         }
         mixer1?.let {
             if (it.isStartRequired) it.stop()
+            it.output.disconnectAll()
+            it.input.disconnectAll()
             SynthKSyn.synth.remove(it)
         }
 
@@ -1113,9 +1119,8 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         }
     }
 
-    fun onAudioOutputNameChanged(module: AudioOutputModule, newName: String) {
+    fun onAudioOutputNameChanged(module: AudioOutputModule, oldName: String, newName: String) {
         if (!isInitialized) return
-        val oldName = module.name
         if (oldName == newName) return
 
         val mixer = auxMixers.remove(oldName)
@@ -1129,9 +1134,8 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         module.patchJack?.name = newName
     }
 
-    fun onAudioOutput2NameChanged(module: AudioOutput2Module, newName: String) {
+    fun onAudioOutput2NameChanged(module: AudioOutput2Module, oldName: String, newName: String) {
         if (!isInitialized) return
-        val oldName = module.name
         if (oldName == newName) return
 
         val baseOld = if (oldName == "output2~" || oldName == "output") "out" else oldName

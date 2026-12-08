@@ -2016,5 +2016,69 @@ class PolyPatchModuleTest {
         assertEquals(1, polyNeg.voices.size)
         polyNeg.teardown()
     }
+
+    @Test
+    fun testRenamingAuxAudioOutputRekeysAuxMixersAndAllowsCleanRemoval() {
+        val polyPatch = PolyPatchModule("polyAuxRename")
+        polyPatch.initializeVoices(2)
+
+        val auxOut = AudioOutputModule().apply { name = "auxA" }
+        polyPatch.graphState.addModule(auxOut, androidx.compose.ui.geometry.Offset.Zero)
+
+        val initialMixer = polyPatch.auxMixers["auxA"]
+        assertNotNull(initialMixer, "auxMixers should contain initial auxA mixer")
+        assertNotNull(polyPatch.outputs.find { it.name == "auxA" })
+
+        auxOut.name = "auxB"
+
+        assertFalse(polyPatch.auxMixers.containsKey("auxA"), "Old auxMixers key should be removed on rename")
+        assertSame(initialMixer, polyPatch.auxMixers["auxB"], "auxMixers should rekey existing mixer under new name")
+        assertEquals("auxB", auxOut.patchJack?.name)
+        for (voice in polyPatch.voices) {
+            val voiceMod = voice.templateToVoiceMap[auxOut] as? AudioOutputModule
+            assertNotNull(voiceMod)
+            assertEquals("auxB", voiceMod.name)
+        }
+
+        polyPatch.graphState.removeModulesDirectly(listOf(auxOut))
+        assertFalse(polyPatch.auxMixers.containsKey("auxB"), "Removing renamed aux output should remove auxMixers[auxB]")
+        assertTrue(polyPatch.outputs.none { it.name == "auxB" }, "Parent AudioOutputJack should be removed")
+        polyPatch.teardown()
+    }
+
+    @Test
+    fun testRenamingAuxAudioOutput2RekeysAuxMixersAndAllowsCleanRemoval() {
+        val polyPatch = PolyPatchModule("polyAux2Rename")
+        polyPatch.initializeVoices(2)
+
+        val auxOut2 = AudioOutput2Module().apply { name = "busA" }
+        polyPatch.graphState.addModule(auxOut2, androidx.compose.ui.geometry.Offset.Zero)
+        val initialName = auxOut2.name // PolyPatchModule.onChildModuleAdded assigns "aOut1"
+
+        val mixer0 = polyPatch.auxMixers["${initialName}0"]
+        val mixer1 = polyPatch.auxMixers["${initialName}1"]
+        assertNotNull(mixer0)
+        assertNotNull(mixer1)
+
+        auxOut2.name = "busB"
+
+        assertFalse(polyPatch.auxMixers.containsKey("${initialName}0"))
+        assertFalse(polyPatch.auxMixers.containsKey("${initialName}1"))
+        assertSame(mixer0, polyPatch.auxMixers["busB0"])
+        assertSame(mixer1, polyPatch.auxMixers["busB1"])
+        assertEquals("busB0", auxOut2.patchJack0?.name)
+        assertEquals("busB1", auxOut2.patchJack1?.name)
+        for (voice in polyPatch.voices) {
+            val voiceMod = voice.templateToVoiceMap[auxOut2] as? AudioOutput2Module
+            assertNotNull(voiceMod)
+            assertEquals("busB", voiceMod.name)
+        }
+
+        polyPatch.graphState.removeModulesDirectly(listOf(auxOut2))
+        assertFalse(polyPatch.auxMixers.containsKey("busB0"))
+        assertFalse(polyPatch.auxMixers.containsKey("busB1"))
+        assertTrue(polyPatch.outputs.none { it.name == "busB0" || it.name == "busB1" })
+        polyPatch.teardown()
+    }
 }
 

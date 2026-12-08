@@ -27,11 +27,12 @@ class AudioOutput2Module : Module("output2~") {
     override var name: String
         get() = _name
         set(value) {
+            val oldName = _name
             _name = value
             val base = if (value == "output2~" || value == "output") "out" else value
             patchJack0?.name = "${base}0"
             patchJack1?.name = "${base}1"
-            (patch as? PolyPatchModule)?.onAudioOutput2NameChanged(this, value)
+            (patch as? PolyPatchModule)?.onAudioOutput2NameChanged(this, oldName, value)
             (patch as? TrackPatchModule)?.track?.syncOutputNamesForChild(this)
         }
 
@@ -52,6 +53,10 @@ class AudioOutput2Module : Module("output2~") {
         if (twoInDualOut.isStartRequired) {
             twoInDualOut.stop()
         }
+        twoInDualOut.inputA.disconnectAll()
+        twoInDualOut.inputB.disconnectAll()
+        twoInDualOut.output.disconnectAll(0)
+        twoInDualOut.output.disconnectAll(1)
         SynthKSyn.synth.remove(twoInDualOut)
         super.teardown()
     }

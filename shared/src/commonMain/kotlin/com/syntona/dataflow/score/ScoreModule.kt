@@ -373,7 +373,7 @@ class ScoreModule : Module("score"), EngineAware {
 
     private var engine: DataFlowEngine? = null
     private val scheduledEvents = mutableListOf<ScheduledEvent>()
-    private val noteOffCleanupEvents = mutableListOf<ScheduledEvent>()
+    private val noteOffCleanupEvents = mutableSetOf<ScheduledEvent>()
     private val soundingNotesByOutput = linkedMapOf<VoiceOutputJack, MutableMap<Int, SoundingNote>>() // jack -> (tag -> sounding note)
     private val monitoredNoteTagsByInstrument = mutableMapOf<Int, MutableSet<Int>>()
 
@@ -1559,18 +1559,22 @@ class ScoreModule : Module("score"), EngineAware {
                                 )
                             )
                             activeMap[spec.tag] = SoundingNote(spec.midiPitch, spec.token)
+                            var fired = false
+                            var cleanupEvent: ScheduledEvent? = null
+                            cleanupEvent = engine.schedule(spec.soundingOffTime) {
+                                fired = true
+                                cleanupEvent?.let { noteOffCleanupEvents.remove(it) }
+                                val currentMap = soundingNotesByOutput[targetOutput]
+                                if (currentMap?.get(spec.tag)?.token == spec.token) {
+                                    currentMap.remove(spec.tag)
+                                }
+                            }
+                            if (!fired) {
+                                noteOffCleanupEvents.add(cleanupEvent)
+                            }
                         }
                     }
                 })
-                for (spec in attackSpecs) {
-                    val cleanupEvent = engine.schedule(spec.soundingOffTime) {
-                        val activeMap = soundingNotesByOutput[targetOutput]
-                        if (activeMap?.get(spec.tag)?.token == spec.token) {
-                            activeMap.remove(spec.tag)
-                        }
-                    }
-                    noteOffCleanupEvents.add(cleanupEvent)
-                }
             }
 
             if (hasActiveHighlightForStaff) {
@@ -1653,7 +1657,6 @@ class ScoreModule : Module("score"), EngineAware {
                 activeItemIndex = null
                 isPlaying = false
                 scheduledEvents.clear()
-                noteOffCleanupEvents.clear()
             }
         })
         return true

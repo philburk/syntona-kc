@@ -25,9 +25,10 @@ class AudioOutputModule : Module("output~") {
     override var name: String
         get() = _name
         set(value) {
+            val oldName = _name
             _name = value
             patchJack?.name = value
-            (patch as? PolyPatchModule)?.onAudioOutputNameChanged(this, value)
+            (patch as? PolyPatchModule)?.onAudioOutputNameChanged(this, oldName, value)
             (patch as? TrackPatchModule)?.track?.syncOutputNamesForChild(this)
         }
 
@@ -46,6 +47,8 @@ class AudioOutputModule : Module("output~") {
         if (passThrough.isStartRequired) {
             passThrough.stop()
         }
+        passThrough.input.disconnectAll()
+        passThrough.output.disconnectAll()
         SynthKSyn.synth.remove(passThrough)
         super.teardown()
     }

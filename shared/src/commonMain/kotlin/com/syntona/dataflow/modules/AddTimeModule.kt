@@ -3,6 +3,7 @@ package com.syntona.dataflow.modules
 import com.syntona.core.model.ScoreTime
 import com.syntona.dataflow.engine.DataFlowEngine
 import com.syntona.dataflow.engine.EngineAware
+import com.syntona.dataflow.engine.ScheduledEvent
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 
@@ -15,9 +16,25 @@ class AddTimeModule : Module("addTime"), EngineAware {
     val output = addUniversalOutput("out")
 
     private var engine: DataFlowEngine? = null
+    private val pendingEvents = mutableSetOf<ScheduledEvent>()
 
     override fun setEngine(engine: DataFlowEngine) {
         this.engine = engine
+    }
+
+    private fun cancelPendingEvents() {
+        val toCancel = pendingEvents.toList()
+        pendingEvents.clear()
+        toCancel.forEach { it.cancel() }
+    }
+
+    override fun onDetached() {
+        cancelPendingEvents()
+    }
+
+    override fun teardown() {
+        cancelPendingEvents()
+        super.teardown()
     }
 
     override fun execute(triggerMessage: Message) {
@@ -30,7 +47,16 @@ class AddTimeModule : Module("addTime"), EngineAware {
         val e = engine ?: run { output.send(triggerMessage); return }
         val fireTime = triggerMessage.time + ScoreTime(delayNs)
         val delayedMsg = triggerMessage.withTime(fireTime)
-        e.schedule(fireTime) { output.send(delayedMsg) }
+        var fired = false
+        var scheduled: ScheduledEvent? = null
+        scheduled = e.schedule(fireTime) {
+            fired = true
+            scheduled?.let { pendingEvents.remove(it) }
+            output.send(delayedMsg)
+        }
+        if (!fired) {
+            pendingEvents.add(scheduled)
+        }
     }
 
     companion object {

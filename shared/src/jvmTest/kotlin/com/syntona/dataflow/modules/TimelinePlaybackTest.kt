@@ -1,5 +1,8 @@
 package com.syntona.dataflow.modules
 
+import com.softsynth.ksyn.engine.SynthesisEngine
+import com.softsynth.ksyn.unitgen.PassThrough
+import com.syntona.core.audio.SynthKSyn
 import com.syntona.core.model.ScoreClock
 import com.syntona.dataflow.engine.DataFlowEngine
 import com.syntona.dataflow.engine.KickJackCommand
@@ -7,7 +10,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TimelinePlaybackTest {
@@ -73,6 +78,63 @@ class TimelinePlaybackTest {
             assertTrue(!beatLine.isRecording)
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun testRemoveAudioTrackStopsUnitAndDisconnectsPorts() = runBlocking {
+        val ksynEngine = SynthKSyn.synth as SynthesisEngine
+        val wasRunning = ksynEngine.isRunning
+        if (!wasRunning) ksynEngine.start()
+
+        val upstream = PassThrough()
+        val downstream = PassThrough()
+        ksynEngine.add(upstream)
+        ksynEngine.add(downstream)
+        upstream.start()
+        downstream.start()
+
+        val timeline = TimelineModule()
+        try {
+            val audioTrack = timeline.addTrack(TrackType.AUDIO) as AudioTrack
+            audioTrack.isInputMonitored = true
+            upstream.output.connect(audioTrack.unit.input)
+            audioTrack.unit.output.connect(downstream.input)
+            upstream.input.set(0.75)
+
+            ksynEngine.generateNextBuffer()
+            ksynEngine.generateNextBuffer()
+            assertTrue(audioTrack.unit.input.isConnected())
+            assertTrue(audioTrack.unit.output.isConnected())
+            assertTrue(
+                audioTrack.unit.output.getValues().any { it != 0f },
+                "AudioTrackUnit should generate monitored output while active"
+            )
+
+            timeline.removeTrack(audioTrack)
+            ksynEngine.generateNextBuffer()
+            assertFalse(audioTrack.unit.input.isConnected(), "AudioTrackUnit input should be disconnected on teardown")
+            assertFalse(audioTrack.unit.output.isConnected(), "AudioTrackUnit output should be disconnected on teardown")
+
+            audioTrack.unit.input.set(-0.5)
+            ksynEngine.generateNextBuffer()
+            assertFalse(
+                audioTrack.unit.output.getValues().any { it == -0.5f },
+                "Stopped AudioTrackUnit must not execute generate() after teardown"
+            )
+        } finally {
+            timeline.teardown()
+            upstream.stop()
+            downstream.stop()
+            upstream.input.disconnectAll()
+            upstream.output.disconnectAll()
+            downstream.input.disconnectAll()
+            downstream.output.disconnectAll()
+            ksynEngine.remove(upstream)
+            ksynEngine.remove(downstream)
+            if (!wasRunning && ksynEngine.isRunning) {
+                ksynEngine.stop()
+            }
         }
     }
 }

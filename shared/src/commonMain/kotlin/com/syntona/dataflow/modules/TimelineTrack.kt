@@ -2000,6 +2000,16 @@ class AudioTrack(
         unit.stopRecording()
         replenishEvent?.cancel()
         replenishEvent = null
+        if (unit.isStartRequired && unit.synthesisEngine != null) {
+            unit.stop()
+        }
+        for (port in unit.getPorts()) {
+            if (port is com.softsynth.ksyn.ports.UnitBlockPort) {
+                for (i in 0 until port.numParts) {
+                    port.disconnectAll(i)
+                }
+            }
+        }
         SynthKSyn.synth.remove(unit)
         super.teardown()
     }
