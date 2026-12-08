@@ -6,9 +6,12 @@ import androidx.compose.runtime.setValue
 import com.softsynth.audiobridge.AudioInputBridge
 import com.syntona.util.LatencyAnalyzer
 import com.syntona.util.LatencyResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 
 /**
  * Drives a round-trip latency measurement and remembers the answer.
@@ -52,14 +55,37 @@ object LatencyMeasurement {
      * longer for the correlation. Safe to cancel: the analyzer is always removed again.
      */
     suspend fun measure() {
-        if (status == Status.RUNNING) return
         val bridge = SynthKSyn.ksynAudioBridge
+        measureWith(
+            supported = isSupported(),
+            hasInputBridge = bridge.inputBridge != null,
+            sampleRate = bridge.audioBridge.getSampleRate().let { if (it > 0) it else 48000 },
+            inputName = bridge.activeInputDeviceName,
+            outputName = bridge.activeOutputDeviceName,
+            installAnalyzer = { bridge.latencyAnalyzer = it },
+            clearAnalyzer = { analyzer -> if (bridge.latencyAnalyzer === analyzer) bridge.latencyAnalyzer = null },
+            onLatencyMeasured = AudioSettings::setMeasuredLatencyFrames
+        )
+    }
 
-        if (!isSupported()) {
+    internal suspend fun measureWith(
+        supported: Boolean,
+        hasInputBridge: Boolean,
+        sampleRate: Int,
+        inputName: String,
+        outputName: String,
+        installAnalyzer: (LatencyAnalyzer) -> Unit,
+        clearAnalyzer: (LatencyAnalyzer) -> Unit,
+        analyzeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+        onLatencyMeasured: (String, String, Int) -> Unit = { _, _, _ -> }
+    ) {
+        if (status == Status.RUNNING) return
+
+        if (!supported) {
             fail("This platform has no audio input, so latency cannot be measured.")
             return
         }
-        if (bridge.inputBridge == null) {
+        if (!hasInputBridge) {
             fail("No audio input is open. Check the input device and microphone permission.")
             return
         }
@@ -69,56 +95,61 @@ object LatencyMeasurement {
         progress = 0f
         result = null
 
-        val sampleRate = bridge.audioBridge.getSampleRate().let { if (it > 0) it else 48000 }
-        val analyzer = LatencyAnalyzer(sampleRate)
-        val inputName = bridge.activeInputDeviceName
-        val outputName = bridge.activeOutputDeviceName
+        val effectiveSampleRate = if (sampleRate > 0) sampleRate else 48000
+        val analyzer = LatencyAnalyzer(effectiveSampleRate)
 
         try {
-            bridge.latencyAnalyzer = analyzer
+            try {
+                installAnalyzer(analyzer)
 
-            // Wait for the audio thread to fill the recording. The whole run is bounded so a
-            // stalled or silent stream cannot hang here forever.
-            val timeoutMillis = (analyzer.totalFrames * 1000L / sampleRate) + TIMEOUT_MARGIN_MILLIS
-            var elapsed = 0L
-            while (!analyzer.hasEnoughData() && elapsed < timeoutMillis) {
-                if (!currentCoroutineContext().isActive) return
-                delay(POLL_INTERVAL_MILLIS)
-                elapsed += POLL_INTERVAL_MILLIS
-                progress = analyzer.progress
+                // Wait for the audio thread to fill the recording. The whole run is bounded so a
+                // stalled or silent stream cannot hang here forever.
+                val timeoutMillis = (analyzer.totalFrames * 1000L / effectiveSampleRate) + TIMEOUT_MARGIN_MILLIS
+                var elapsed = 0L
+                while (!analyzer.hasEnoughData() && elapsed < timeoutMillis) {
+                    if (!currentCoroutineContext().isActive) return
+                    delay(POLL_INTERVAL_MILLIS)
+                    elapsed += POLL_INTERVAL_MILLIS
+                    progress = analyzer.progress
+                }
+                if (!analyzer.hasEnoughData()) {
+                    fail("Timed out waiting for audio. Is the audio stream running?")
+                    return
+                }
+                progress = 1f
+            } finally {
+                // Always hand the signal path back to the synth.
+                clearAnalyzer(analyzer)
             }
-            if (!analyzer.hasEnoughData()) {
-                fail("Timed out waiting for audio. Is the audio stream running?")
+
+            // Correlation is slow, which is why it belongs off both the audio and UI threads.
+            val measured = withContext(analyzeDispatcher) { analyzer.analyze() }
+            if (measured == null) {
+                fail("Could not find the test signal in the recording.")
                 return
             }
-            progress = 1f
-        } finally {
-            // Always hand the signal path back to the synth.
-            bridge.latencyAnalyzer = null
-        }
+            if (!measured.isConfident) {
+                result = measured
+                measuredInputName = inputName
+                measuredOutputName = outputName
+                fail(
+                    "Signal too weak to be sure (confidence ${formatConfidence(measured.confidence)}). " +
+                        "Turn the volume up, or move the microphone closer to the speaker."
+                )
+                return
+            }
 
-        // Correlation is slow, which is exactly why it does not belong on the audio thread.
-        val measured = analyzer.analyze()
-        if (measured == null) {
-            fail("Could not find the test signal in the recording.")
-            return
-        }
-        if (!measured.isConfident) {
             result = measured
             measuredInputName = inputName
             measuredOutputName = outputName
-            fail(
-                "Signal too weak to be sure (confidence ${formatConfidence(measured.confidence)}). " +
-                    "Turn the volume up, or move the microphone closer to the speaker."
-            )
-            return
+            onLatencyMeasured(inputName, outputName, measured.latencyFrames)
+            status = Status.SUCCEEDED
+        } finally {
+            if (status == Status.RUNNING) {
+                status = Status.IDLE
+                progress = 0f
+            }
         }
-
-        result = measured
-        measuredInputName = inputName
-        measuredOutputName = outputName
-        AudioSettings.setMeasuredLatencyFrames(inputName, outputName, measured.latencyFrames)
-        status = Status.SUCCEEDED
     }
 
     /** Forgets the current result, without touching what is stored in settings. */
