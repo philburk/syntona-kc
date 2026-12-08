@@ -249,14 +249,18 @@ object MusicXmlReader {
             else -> null
         }
         val staff = dirEl.childText("staff")?.trim()?.toIntOrNull()
-        val soundTempo = parseIntRounded(dirEl.child("sound")?.attributes?.get("tempo"))
+        val soundTempoQuarter = parseFiniteDouble(dirEl.child("sound")?.attributes?.get("tempo"))
         var emittedTempo = false
 
         for (dirType in dirEl.childrenNamed("direction-type")) {
             dirType.child("metronome")?.let { metroEl ->
                 val beatUnit = parseNoteType(metroEl.childText("beat-unit")) ?: MusicXmlNoteType.QUARTER
                 val beatUnitDot = metroEl.hasChild("beat-unit-dot")
-                val bpm = parseIntRounded(metroEl.childText("per-minute")) ?: soundTempo
+                val bpm = parseIntRounded(metroEl.childText("per-minute"))
+                    ?: soundTempoQuarter?.let { q ->
+                        val scaled = q / beatUnitQuarterFactor(beatUnit, beatUnitDot)
+                        if (scaled.isFinite()) scaled.coerceIn(Int.MIN_VALUE.toDouble(), Int.MAX_VALUE.toDouble()).roundToInt() else null
+                    }
                 if (bpm != null && bpm > 0) {
                     out.add(
                         MusicXmlMeasureElement.TempoDirection(
@@ -297,10 +301,11 @@ object MusicXmlReader {
             }
         }
 
-        if (!emittedTempo && soundTempo != null && soundTempo > 0) {
+        if (!emittedTempo && soundTempoQuarter != null && soundTempoQuarter > 0.0) {
+            val rounded = soundTempoQuarter.coerceIn(1.0, Int.MAX_VALUE.toDouble()).roundToInt()
             out.add(
                 MusicXmlMeasureElement.TempoDirection(
-                    bpm = soundTempo,
+                    bpm = rounded,
                     beatUnit = MusicXmlNoteType.QUARTER,
                     placement = placement ?: MusicXmlPlacement.ABOVE,
                 )
@@ -442,8 +447,23 @@ object MusicXmlReader {
         else -> null
     }
 
+    private fun beatUnitQuarterFactor(beatUnit: MusicXmlNoteType, dotted: Boolean): Double {
+        val base = when (beatUnit) {
+            MusicXmlNoteType.WHOLE -> 4.0
+            MusicXmlNoteType.HALF -> 2.0
+            MusicXmlNoteType.QUARTER -> 1.0
+            MusicXmlNoteType.EIGHTH -> 0.5
+            MusicXmlNoteType.SIXTEENTH -> 0.25
+            MusicXmlNoteType.THIRTY_SECOND -> 0.125
+        }
+        return if (dotted) base * 1.5 else base
+    }
+
+    private fun parseFiniteDouble(raw: String?): Double? =
+        raw?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
+
     private fun parseIntRounded(raw: String?): Int? =
-        raw?.trim()?.toDoubleOrNull()?.roundToInt()
+        parseFiniteDouble(raw)?.coerceIn(Int.MIN_VALUE.toDouble(), Int.MAX_VALUE.toDouble())?.roundToInt()
 
     private fun parseNoteType(raw: String?): MusicXmlNoteType? {
         val norm = raw?.trim()?.lowercase() ?: return null

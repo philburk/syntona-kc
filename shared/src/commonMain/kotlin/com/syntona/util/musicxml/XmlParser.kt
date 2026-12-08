@@ -32,12 +32,15 @@ internal object XmlParser {
                 throw IllegalArgumentException("Empty XML document")
             }
             if (state.startsWith("<?")) {
+                state.advance(2)
                 state.skipUntil("?>")
             } else if (state.startsWith("<!--")) {
+                state.advance(4)
                 state.skipUntil("-->")
             } else if (state.startsWith("<!DOCTYPE") || state.startsWith("<!doctype")) {
                 state.skipDoctype()
             } else if (state.startsWith("<![CDATA[")) {
+                state.advance(9)
                 state.skipUntil("]]>")
             } else if (state.peek() == '<') {
                 return parseElement(state)
@@ -47,7 +50,12 @@ internal object XmlParser {
         }
     }
 
-    private fun parseElement(state: Cursor): XmlElement {
+    private const val MAX_DEPTH = 256
+
+    private fun parseElement(state: Cursor, depth: Int = 0): XmlElement {
+        if (depth >= MAX_DEPTH) {
+            throw IllegalArgumentException("XML nesting exceeds maximum depth of $MAX_DEPTH")
+        }
         state.expect('<')
         if (state.isEof || state.peek() == '/' || state.peek() == '!' || state.peek() == '?') {
             throw IllegalArgumentException("Invalid XML start tag at index ${state.pos}")
@@ -102,10 +110,16 @@ internal object XmlParser {
                                 "Mismatched closing tag </$closeName> for <$tagName> at index ${state.pos}"
                             )
                         }
-                        return XmlElement(tagName, attrs, children, unescapeEntities(textBuf.toString()))
+                        return XmlElement(tagName, attrs, children, textBuf.toString())
                     }
-                    state.startsWith("<!--") -> state.skipUntil("-->")
-                    state.startsWith("<?") -> state.skipUntil("?>")
+                    state.startsWith("<!--") -> {
+                        state.advance(4)
+                        state.skipUntil("-->")
+                    }
+                    state.startsWith("<?") -> {
+                        state.advance(2)
+                        state.skipUntil("?>")
+                    }
                     state.startsWith("<![CDATA[") -> {
                         state.advance(9)
                         val cdataStart = state.pos
@@ -116,7 +130,7 @@ internal object XmlParser {
                         textBuf.append(state.slice(cdataStart, closeIdx))
                         state.pos = closeIdx + 3
                     }
-                    else -> children.add(parseElement(state))
+                    else -> children.add(parseElement(state, depth + 1))
                 }
             } else {
                 val chunkStart = state.pos
@@ -124,7 +138,7 @@ internal object XmlParser {
                 if (nextTag < 0) {
                     throw IllegalArgumentException("Unterminated XML element <$tagName>")
                 }
-                textBuf.append(state.slice(chunkStart, nextTag))
+                textBuf.append(unescapeEntities(state.slice(chunkStart, nextTag)))
                 state.pos = nextTag
             }
         }

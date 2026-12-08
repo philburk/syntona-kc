@@ -38,6 +38,16 @@ open class DataFlowEngine(
         commandChannel.trySend(QueuedCommand(command, undoScope))
     }
 
+    /** Records an already-executed [command] directly onto the undo stack on the engine thread. */
+    open fun recordUndoable(command: SyntonaCommand, undoScope: Any? = command.undoScope) {
+        if (!command.isUndoable) return
+        val key = undoScope ?: command.undoScope ?: defaultUndoScope
+        lastActiveScope = key
+        val stacks = historyByScope.getOrPut(key) { HistoryStacks() }
+        pushUndo(stacks, command)
+        discardAll(stacks.redoStack)
+    }
+
     // Must only be called from within the engine coroutine (e.g., from module execute() or event fire())
     open fun schedule(time: ScoreTime, action: () -> Unit): ScheduledEvent {
         val event = ScheduledEvent(action)

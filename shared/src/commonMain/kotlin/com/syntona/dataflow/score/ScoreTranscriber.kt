@@ -334,7 +334,7 @@ object ScoreTranscriber {
         // 4. Emit ScoreItems across triplet beats and straight regions
         val items = mutableListOf<ScoreItem>()
         val usedTupletIds = existingTupletIds.toMutableSet()
-        val eventByOnset = events.associateBy { it.onsetTick }
+        val activeEventMap = events.associateBy { it.onsetTick }.toMutableMap()
         var cursor = 0
 
         var beatIdx = 0
@@ -355,11 +355,11 @@ object ScoreTranscriber {
                 var slot = 0
                 while (slot < 3) {
                     val slotStart = curBeatStart + slot * tripletStep
-                    val ev = eventByOnset[slotStart]
+                    val ev = activeEventMap[slotStart]
                     if (ev != null) {
                         val spansTwoSlots = slot <= 1 &&
                             ev.endTick >= slotStart + tripletStep * 2 &&
-                            eventByOnset[slotStart + tripletStep] == null
+                            activeEventMap[slotStart + tripletStep] == null
                         val slotCount = if (spansTwoSlots) 2 else 1
                         val dur = if (spansTwoSlots) NoteDuration.QUARTER else NoteDuration.EIGHTH
                         val slotEnd = slotStart + slotCount * tripletStep
@@ -375,6 +375,9 @@ object ScoreTranscriber {
                                 keySignature = keySignature,
                             )
                         )
+                        if (ev.endTick > slotEnd && slotEnd < capacity && activeEventMap[slotEnd] == null) {
+                            activeEventMap[slotEnd] = ev.copy(onsetTick = slotEnd)
+                        }
                         slot += slotCount
                     } else {
                         items.add(ScoreItem.Rest(NoteDuration.EIGHTH, tuplet = tuplet))
@@ -397,7 +400,10 @@ object ScoreTranscriber {
             }
 
             // Find next event starting in [cursor, straightEnd)
-            val nextEvent = events.firstOrNull { it.onsetTick in cursor until straightEnd }
+            val nextEvent = activeEventMap.entries
+                .filter { it.key in cursor until straightEnd }
+                .minByOrNull { it.key }
+                ?.value
             if (nextEvent == null) {
                 items.addAll(decomposeRestSpan(cursor, straightEnd - cursor, beatTicks))
                 cursor = straightEnd
@@ -427,6 +433,9 @@ object ScoreTranscriber {
                         keySignature = keySignature,
                     )
                 )
+            }
+            if (nextEvent.endTick > straightEnd && straightEnd < capacity && activeEventMap[straightEnd] == null) {
+                activeEventMap[straightEnd] = nextEvent.copy(onsetTick = straightEnd)
             }
             cursor = noteEnd
         }
@@ -500,7 +509,7 @@ object ScoreTranscriber {
         return snappedEnd
     }
 
-    private fun buildMeasurePreservingMetadata(
+    internal fun buildMeasurePreservingMetadata(
         measureNumber: Int,
         items: List<ScoreItem>,
         existing: ScoreMeasure?,
@@ -511,6 +520,8 @@ object ScoreTranscriber {
         timeSignature = existing?.timeSignature,
         clefChanges = existing?.clefChanges?.filterKeys { it == 0 }.orEmpty(),
         dynamics = existing?.dynamics?.filterKeys { it == 0 }.orEmpty(),
+        techniques = existing?.techniques?.filterKeys { it == 0 }.orEmpty(),
+        tempo = existing?.tempo,
     )
 
     private fun buildNoteOrChordItem(

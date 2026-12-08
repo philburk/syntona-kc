@@ -27,6 +27,10 @@ import com.syntona.util.musicxml.MusicXmlTimeModification
 import com.syntona.util.musicxml.MusicXmlTupletNotation
 import com.syntona.util.musicxml.MusicXmlWriter
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+private const val MAX_DIVISIONS = 10_000_000L
+private const val FALLBACK_HIGH_RES_DIVISIONS = 20_160L
 
 /**
  * Adapter translating Syntona's [ScoreData] / [ScoreModule] notation model into
@@ -598,14 +602,24 @@ object ScoreMusicXml {
         effectiveTime: TimeSignature,
         measuresAcrossStaves: List<ScoreMeasure>,
     ): Int {
-        var divisions = measureQuarterFraction(effectiveTime).den
+        var divisions = measureQuarterFraction(effectiveTime).den.coerceAtLeast(1L)
+        var overflowed = false
         for (m in measuresAcrossStaves) {
             for (item in m.items) {
                 val frac = itemQuarterFraction(item)
-                divisions = lcm(divisions, frac.den)
+                val next = lcmOrNull(divisions, frac.den, MAX_DIVISIONS)
+                if (next != null) {
+                    divisions = next
+                } else {
+                    overflowed = true
+                }
             }
         }
-        return divisions.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        if (overflowed) {
+            divisions = lcmOrNull(divisions, FALLBACK_HIGH_RES_DIVISIONS, MAX_DIVISIONS)
+                ?: FALLBACK_HIGH_RES_DIVISIONS
+        }
+        return divisions.coerceIn(1L, MAX_DIVISIONS).toInt()
     }
 
     private fun measureQuarterFraction(time: TimeSignature): RationalTicks =
@@ -617,8 +631,15 @@ object ScoreMusicXml {
     }
 
     private fun toDivisions(quarterFraction: RationalTicks, divisions: Int): Int {
-        val raw = quarterFraction.num * divisions.toLong()
-        return (raw / quarterFraction.den).toInt().coerceAtLeast(1)
+        val g = gcd(divisions.toLong(), quarterFraction.den)
+        val scaledDivs = divisions.toLong() / g
+        val reducedDen = quarterFraction.den / g
+        val result = if (reducedDen == 1L) {
+            quarterFraction.num * scaledDivs
+        } else {
+            ((quarterFraction.num.toDouble() * scaledDivs.toDouble()) / reducedDen.toDouble()).roundToLong()
+        }
+        return result.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
     }
 
     private fun gcd(a: Long, b: Long): Long {
@@ -632,10 +653,11 @@ object ScoreMusicXml {
         return if (x == 0L) 1L else x
     }
 
-    private fun lcm(a: Long, b: Long): Long {
+    private fun lcmOrNull(a: Long, b: Long, cap: Long): Long? {
         val safeA = a.coerceAtLeast(1L)
         val safeB = b.coerceAtLeast(1L)
-        return (safeA / gcd(safeA, safeB)) * safeB
+        val reduced = safeA / gcd(safeA, safeB)
+        return if (reduced > cap / safeB) null else reduced * safeB
     }
 
     private fun toMusicXmlClef(clef: Clef, number: Int): MusicXmlClef = when (clef) {
@@ -1227,8 +1249,27 @@ object ScoreMusicXml {
         val parsedItems = mutableListOf<ParsedItemInfo>()
         val dynamicsMap = mutableMapOf<Int, ScoreDynamicMarking>()
         val techniquesMap = mutableMapOf<Int, ScoreTechniqueMarking>()
+        var expectedDivs = 0
 
         for ((idx, slot) in effectiveSlots.withIndex()) {
+            if (slot.startTick > expectedDivs && slot.divisions > 0) {
+                val gapDivs = slot.startTick - expectedDivs
+                val gapTicks = ((gapDivs.toDouble() / slot.divisions.toDouble()) * PianoRollTiming.TPB.toDouble()).roundToInt()
+                var restCursorDivs = expectedDivs
+                for (restItem in decomposeGapRestTicks(gapTicks)) {
+                    parsedItems.add(
+                        ParsedItemInfo(
+                            item = restItem,
+                            startTick = restCursorDivs,
+                            beamLinkedToNext = null,
+                            outgoingTies = emptySet(),
+                        )
+                    )
+                    restCursorDivs += ((restItem.totalTicks.toDouble() / PianoRollTiming.TPB.toDouble()) * slot.divisions.toDouble())
+                        .roundToInt()
+                }
+            }
+
             val (dur, dotted) = mapDuration(slot.primary, slot.divisions)
             val tuplet = tupletAssignments[idx]
             val noteArticulation = fromMusicXmlArticulations(slot.primary.articulations, slot.primary.isStaccato)
@@ -1277,11 +1318,12 @@ object ScoreMusicXml {
                 }
             }
 
+            val targetIdx = parsedItems.size
             if (slot.dynamics.isNotEmpty()) {
-                dynamicsMap[idx] = slot.dynamics.last()
+                dynamicsMap[targetIdx] = slot.dynamics.last()
             }
             if (slot.techniques.isNotEmpty()) {
-                techniquesMap[idx] = slot.techniques.last()
+                techniquesMap[targetIdx] = slot.techniques.last()
             }
             val level1Beam = slot.primary.beams[1]
             val linkedToNext = when (level1Beam) {
@@ -1296,6 +1338,7 @@ object ScoreMusicXml {
                     outgoingTies = outgoing,
                 )
             )
+            expectedDivs = maxOf(expectedDivs, slot.startTick + slot.primary.duration.coerceAtLeast(0))
         }
 
         // Preserve dynamic and technique carried on an empty/measure-rest slot (place at slot 0).
@@ -1360,6 +1403,25 @@ object ScoreMusicXml {
             outgoingTiesByItem = parsedItems.map { it.outgoingTies },
             endingClef = runningClef,
         )
+    }
+
+    private fun decomposeGapRestTicks(gapTicks: Int): List<ScoreItem.Rest> {
+        if (gapTicks < NoteDuration.THIRTY_SECOND.ticks) return emptyList()
+        val options = buildList {
+            for (dur in NoteDuration.entries) {
+                if (dur != NoteDuration.THIRTY_SECOND) add(dur to true)
+                add(dur to false)
+            }
+        }.sortedByDescending { (d, dotted) -> d.totalTicks(dotted) }
+
+        val rests = mutableListOf<ScoreItem.Rest>()
+        var remaining = gapTicks
+        while (remaining >= NoteDuration.THIRTY_SECOND.ticks) {
+            val chosen = options.firstOrNull { (d, dotted) -> d.totalTicks(dotted) <= remaining } ?: break
+            rests.add(ScoreItem.Rest(chosen.first, isDotted = chosen.second))
+            remaining -= chosen.first.totalTicks(chosen.second)
+        }
+        return rests
     }
 
     private fun pruneOrphanedOutgoingTies(

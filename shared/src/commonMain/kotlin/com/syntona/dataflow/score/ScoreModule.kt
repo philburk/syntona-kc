@@ -475,7 +475,21 @@ class ScoreModule : Module("score"), EngineAware {
     }
 
     private fun detachAndRemoveOutput(jack: VoiceOutputJack) {
-        soundingNotesByOutput.remove(jack)
+        val activeNotes = soundingNotesByOutput.remove(jack)
+        if (!activeNotes.isNullOrEmpty()) {
+            val now = ScoreClock.now()
+            for ((tag, sounding) in activeNotes) {
+                jack.send(
+                    Message.VoiceMessage(
+                        time = now,
+                        opcode = Message.VoiceOpcode.NOTE_OFF,
+                        tag = tag,
+                        value = sounding.pitch,
+                        extra = 0.0,
+                    )
+                )
+            }
+        }
         removeOutput(jack)
         parentPatch?.graphState?.let { gs ->
             val toDisconnect = gs.connections.filter { conn -> conn.output == jack }
@@ -505,7 +519,7 @@ class ScoreModule : Module("score"), EngineAware {
                 }
             }
             if (cursorPosition == null) {
-                cursorPosition = ScoreEditing.defaultStepCursor(scoreData.measures)
+                cursorPosition = ScoreEditing.defaultStepCursor(scoreData.measures, scoreData.timeSignature)
             }
         }
         isStepRecording = enabled
@@ -804,6 +818,7 @@ class ScoreModule : Module("score"), EngineAware {
         // Split any still-held notes that started inside this measure so they transcribe cleanly
         // and carry their sustained tail into the next measure (unless at the end of a loop, where
         // held notes stop at the loop boundary instead of wrapping into measure 1 of the loop).
+        val liveCarriedByStaff = mutableMapOf<Int, MutableSet<Int>>()
         val openIter = openRecordedNotes.entries.iterator()
         while (openIter.hasNext()) {
             val open = openIter.next().value
@@ -831,6 +846,7 @@ class ScoreModule : Module("score"), EngineAware {
                     if (isLoopEndMeasure) {
                         openIter.remove()
                     } else {
+                        liveCarriedByStaff.getOrPut(open.staffIdx) { mutableSetOf() }.add(open.midiPitch)
                         open.startTick = mEnd
                     }
                 }
@@ -883,11 +899,12 @@ class ScoreModule : Module("score"), EngineAware {
                 allowTieOut = !isLoopEndMeasure,
             )
 
-            if (carriedToNext.isNotEmpty() && !isLoopEndMeasure) {
+            val filteredCarry = carriedToNext.filter { it.midiPitch !in liveCarriedByStaff[staffIdx].orEmpty() }
+            if (filteredCarry.isNotEmpty() && !isLoopEndMeasure) {
                 val nextMeasureIdx = measureIdx + 1
                 if (nextMeasureIdx in playbackMeasureStartTicks.indices) {
                     carriedNotesByStaffMeasure.getOrPut(staffIdx to nextMeasureIdx) { mutableListOf() }
-                        .addAll(carriedToNext)
+                        .addAll(filteredCarry)
                 }
             }
 
@@ -897,6 +914,11 @@ class ScoreModule : Module("score"), EngineAware {
             }
             updatedMeasures[measureIdx] = transcribed
             scoreData.replaceStaffMeasures(staffId, updatedMeasures)
+            com.syntona.dataflow.editor.FileState.markDirty()
+            engine?.recordUndoable(
+                ReplaceScoreMeasuresCommand(scoreData, beforeMeasures, updatedMeasures, staff = staffId),
+                undoScope = parentPatch?.graphState?.undoScopeKey(),
+            )
             onRealTimeMeasuresCommitted?.invoke(staffId, beforeMeasures, updatedMeasures)
         }
         punchedReplaceMeasures.remove(armIdx to measureIdx)
@@ -1422,6 +1444,27 @@ class ScoreModule : Module("score"), EngineAware {
             val slotByLoc = slotLookupByStaff[staff].orEmpty()
             val continuedPitchesByLoc = HashMap<ScoreItemLocation, MutableSet<Int>>()
             var hasActiveHighlightForStaff = false
+
+            if (skipAtOrBeforeTick != null) {
+                for (slot in staffSlots) {
+                    if (slot.onsetTick < resolvedStartTick || slot.onsetTick >= cycleEndTick) continue
+                    if (slot.onsetTick.toDoubleTicks() > skipAtOrBeforeTick) break
+                    val continuedMidis = continuedPitchesByLoc[slot.loc].orEmpty()
+                    for (spelled in slot.item.soundingPitches()) {
+                        val targetMidi = spelled.midiPitch
+                        if (targetMidi in continuedMidis) continue
+                        var curLoc = slot.loc
+                        while (ScoreEditing.hasActiveTieForPitch(staffMeasures, curLoc.measureIdx, curLoc.itemIdx, targetMidi)) {
+                            val nextBase = ScoreEditing.nextItemLocation(staffMeasures, curLoc.measureIdx, curLoc.itemIdx) ?: break
+                            val nextLoc = nextBase.copy(staff = staff)
+                            val nextSlot = slotByLoc[nextLoc] ?: break
+                            if (nextSlot.onsetTick >= cycleEndTick) break
+                            continuedPitchesByLoc.getOrPut(nextLoc) { mutableSetOf() }.add(targetMidi)
+                            curLoc = nextLoc
+                        }
+                    }
+                }
+            }
 
             for (slot in staffSlots) {
                 if (slot.onsetTick < resolvedStartTick || slot.onsetTick >= cycleEndTick) continue

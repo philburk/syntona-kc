@@ -575,13 +575,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     }
 
     DisposableEffect(module) {
-        module.onRealTimeMeasuresCommitted = { staffId, beforeMeasures, afterMeasures ->
-            val engine = state.engine ?: module.getEngine()
-            if (engine != null) {
-                engine.post(
-                    ReplaceScoreMeasuresCommand(score, beforeMeasures, afterMeasures, staff = staffId)
-                )
-            }
+        module.onRealTimeMeasuresCommitted = { _, _, _ ->
             state.markChanged()
         }
         onDispose {
@@ -1202,18 +1196,21 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         if (hasSelectedNotes) {
             val prevSelection = selectedLocations
             val affectedStaves = prevSelection.map { it.staff }.toSet()
+            val afterByStaff = mutableMapOf<ScoreStaffId, List<ScoreMeasure>>()
             updateMeasuresAcrossStaves(
                 staves = affectedStaves,
                 transform = { staffId, ms ->
                     val staffLocs = prevSelection.filterTo(mutableSetOf()) { it.staff == staffId }
-                    ScoreEditing.setAccidentalOnSelection(ms, staffLocs, accidental.alter)
+                    ScoreEditing.setAccidentalOnSelection(ms, staffLocs, accidental.alter).also {
+                        afterByStaff[staffId] = it
+                    }
                 },
                 onAfterRestore = {
                     refreshPitchDisplayFromSelection(selection = selectedLocations)
                 },
             )
             val firstLoc = selectedLocations.firstOrNull()
-            val firstMeasures = firstLoc?.let { score.staffMeasures(it.staff) }
+            val firstMeasures = firstLoc?.let { afterByStaff[it.staff] ?: score.staffMeasures(it.staff) }
             val firstPitch = firstLoc?.let { loc ->
                 val ms = firstMeasures ?: return@let null
                 ScoreEditing.pitchAt(ms, loc) ?: ScoreEditing.itemAt(ms, loc)?.soundingPitches()?.firstOrNull()
@@ -1225,7 +1222,11 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     isStaccato = firstItem.noteStaccato(),
                     instrumentIdx = firstLoc.staff.instrumentIdx,
                 )
-                refreshPitchDisplayFromSelection(selection = selectedLocations)
+                refreshPitchDisplayFromSelection(
+                    overrideStaff = firstLoc.staff,
+                    overrideMeasures = firstMeasures,
+                    selection = selectedLocations,
+                )
             }
         } else {
             pendingAccidental = if (pendingAccidental == accidental) null else accidental
@@ -1242,6 +1243,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         val prevSelection = selectedLocations
         val affectedStaves = prevSelection.map { it.staff }.toSet()
         val remappedByStaff = mutableMapOf<ScoreStaffId, Set<ScoreItemLocation>>()
+        val afterByStaff = mutableMapOf<ScoreStaffId, List<ScoreMeasure>>()
         updateMeasuresAcrossStaves(
             staves = affectedStaves,
             transform = { staffId, ms ->
@@ -1254,6 +1256,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     mode = mode,
                 )
                 remappedByStaff[staffId] = remappedLocs
+                afterByStaff[staffId] = transposedMeasures
                 transposedMeasures
             },
             onAfterRestore = { isUndo ->
@@ -1273,7 +1276,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         }
         val singleSlot = selectedLocations.map { it.slotLocation() }.distinct().singleOrNull()
         if (singleSlot != null) {
-            val staffMs = score.staffMeasures(singleSlot.staff)
+            val staffMs = afterByStaff[singleSlot.staff] ?: score.staffMeasures(singleSlot.staff)
             val previewLoc = selectedLocations.first()
             val previewItem = ScoreEditing.itemAt(staffMs, singleSlot)
             val previewPitch = ScoreEditing.pitchAt(staffMs, previewLoc)
@@ -1285,6 +1288,11 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     instrumentIdx = singleSlot.staff.instrumentIdx,
                 )
             }
+            refreshPitchDisplayFromSelection(
+                overrideStaff = singleSlot.staff,
+                overrideMeasures = staffMs,
+                selection = selectedLocations,
+            )
         }
     }
 
@@ -1443,15 +1451,18 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         if (hasSelectedNotes) {
             val prevSelection = selectedLocations
             val affectedStaves = prevSelection.map { it.staff }.toSet()
+            val afterByStaff = mutableMapOf<ScoreStaffId, List<ScoreMeasure>>()
             updateMeasuresAcrossStaves(
                 staves = affectedStaves,
                 transform = { staffId, ms ->
                     val staffLocs = prevSelection.filterTo(mutableSetOf()) { it.staff == staffId }
-                    ScoreEditing.toggleArticulationOnSelection(ms, staffLocs, articulation)
+                    ScoreEditing.toggleArticulationOnSelection(ms, staffLocs, articulation).also {
+                        afterByStaff[staffId] = it
+                    }
                 },
             )
             val firstLoc = selectedLocations.firstOrNull()
-            val firstMeasures = firstLoc?.let { score.staffMeasures(it.staff) }
+            val firstMeasures = firstLoc?.let { afterByStaff[it.staff] ?: score.staffMeasures(it.staff) }
             val firstPitch = firstLoc?.let { loc ->
                 val ms = firstMeasures ?: return@let null
                 ScoreEditing.pitchAt(ms, loc) ?: ScoreEditing.itemAt(ms, loc)?.soundingPitches()?.firstOrNull()
@@ -3393,146 +3404,161 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                     }
                                 }
 
-                                // Drag loop
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.find { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                    val pos = change.position
-                                    hoverPos = pos
+                                var dragFinishedNormally = false
+                                try {
+                                    // Drag loop
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.find { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                        val pos = change.position
+                                        hoverPos = pos
 
+                                        when (val drag = dragState) {
+                                            is ScoreDragState.PitchDrag -> {
+                                                val deltaSteps = ((drag.downY - pos.y) / (sp * 0.5f)).roundToInt()
+                                                val newStep = (drag.initialStep + deltaSteps).coerceIn(-12, 20)
+                                                if (newStep != drag.lastStep) {
+                                                    drag.lastStep = newStep
+                                                    val dragStaff = drag.location.staff
+                                                    val alterOverride = if (newStep == drag.initialStep) drag.initialAlter else null
+                                                    val currentMeasures = score.staffMeasures(dragStaff).toList()
+                                                    val measureKey = ScoreEditing.effectiveKeyAtMeasure(
+                                                        currentMeasures,
+                                                        score.keySignature,
+                                                        drag.location.measureIdx,
+                                                    )
+                                                    val measureClef = ScoreEditing.effectiveClefAt(
+                                                        currentMeasures,
+                                                        score.staffClef(dragStaff),
+                                                        drag.location.measureIdx,
+                                                        drag.location.itemIdx,
+                                                    )
+                                                    val newPitch = measureClef.pitchForStaffStep(
+                                                        stepFromBottom = newStep,
+                                                        keySignature = measureKey,
+                                                        alterOverride = alterOverride,
+                                                    )
+                                                    val (updated, trackedLoc) = ScoreEditing.setNotePitchAndTrackLocation(
+                                                        currentMeasures,
+                                                        drag.location,
+                                                        newPitch,
+                                                    )
+                                                    val trackedWithStaff = trackedLoc.copy(staff = dragStaff)
+                                                    drag.location = trackedWithStaff
+                                                    score.replaceStaffMeasures(dragStaff, updated)
+                                                    selectedLocations = setOf(trackedWithStaff)
+                                                    drag.anchorY = lyt.yForStep(newStep, dragStaff)
+                                                    refreshPitchDisplayFromSelection(dragStaff, updated, selectedLocations)
+                                                    val updatedItem = ScoreEditing.itemAt(updated, trackedWithStaff)
+                                                    module.previewPitch(
+                                                        newPitch.midiPitch.toDouble(),
+                                                        isStaccato = updatedItem?.noteStaccato() == true,
+                                                        instrumentIdx = dragStaff.instrumentIdx,
+                                                    )
+                                                }
+                                            }
+                                            is ScoreDragState.RubberBand -> {
+                                                drag.end = pos
+                                            }
+                                            null -> {}
+                                        }
+                                        change.consume()
+                                    }
+
+                                    // Pointer up: commit drag command or rubber band selection
                                     when (val drag = dragState) {
                                         is ScoreDragState.PitchDrag -> {
-                                            val deltaSteps = ((drag.downY - pos.y) / (sp * 0.5f)).roundToInt()
-                                            val newStep = (drag.initialStep + deltaSteps).coerceIn(-12, 20)
-                                            if (newStep != drag.lastStep) {
-                                                drag.lastStep = newStep
-                                                val dragStaff = drag.location.staff
-                                                val alterOverride = if (newStep == drag.initialStep) drag.initialAlter else null
-                                                val currentMeasures = score.staffMeasures(dragStaff).toList()
-                                                val measureKey = ScoreEditing.effectiveKeyAtMeasure(
-                                                    currentMeasures,
-                                                    score.keySignature,
-                                                    drag.location.measureIdx,
-                                                )
-                                                val measureClef = ScoreEditing.effectiveClefAt(
-                                                    currentMeasures,
-                                                    score.staffClef(dragStaff),
-                                                    drag.location.measureIdx,
-                                                    drag.location.itemIdx,
-                                                )
-                                                val newPitch = measureClef.pitchForStaffStep(
-                                                    stepFromBottom = newStep,
-                                                    keySignature = measureKey,
-                                                    alterOverride = alterOverride,
-                                                )
-                                                val (updated, trackedLoc) = ScoreEditing.setNotePitchAndTrackLocation(
-                                                    currentMeasures,
-                                                    drag.location,
-                                                    newPitch,
-                                                )
-                                                val trackedWithStaff = trackedLoc.copy(staff = dragStaff)
-                                                drag.location = trackedWithStaff
-                                                score.replaceStaffMeasures(dragStaff, updated)
-                                                selectedLocations = setOf(trackedWithStaff)
-                                                drag.anchorY = lyt.yForStep(newStep, dragStaff)
-                                                refreshPitchDisplayFromSelection(dragStaff, updated, selectedLocations)
-                                                val updatedItem = ScoreEditing.itemAt(updated, trackedWithStaff)
-                                                module.previewPitch(
-                                                    newPitch.midiPitch.toDouble(),
-                                                    isStaccato = updatedItem?.noteStaccato() == true,
-                                                    instrumentIdx = dragStaff.instrumentIdx,
+                                            val dragStaff = drag.location.staff
+                                            val afterMeasures = score.staffMeasures(dragStaff).toList()
+                                            if (afterMeasures != drag.beforeMeasures) {
+                                                val loc = drag.location
+                                                postCommand(
+                                                    ReplaceScoreMeasuresCommand(score, drag.beforeMeasures, afterMeasures, staff = dragStaff) { restored ->
+                                                        selectedLocations = if (
+                                                            ScoreEditing.pitchAt(restored, loc) != null ||
+                                                            (loc.chordNoteIdx == null && ScoreEditing.itemAt(restored, loc) != null)
+                                                        ) {
+                                                            setOf(loc)
+                                                        } else {
+                                                            emptySet()
+                                                        }
+                                                        refreshPitchDisplayFromSelection(dragStaff, restored, selectedLocations)
+                                                    }
                                                 )
                                             }
                                         }
                                         is ScoreDragState.RubberBand -> {
-                                            drag.end = pos
+                                            val isClick = abs(drag.end.x - drag.start.x) < 4f &&
+                                                abs(drag.end.y - drag.start.y) < 4f
+                                            if (isClick) {
+                                                val clickedMeasure = lyt.measureAt(drag.start.x, drag.start.y)
+                                                if (!drag.additive) {
+                                                    selectedDynamics = emptySet()
+                                                    selectedTechniques = emptySet()
+                                                    selectedLocations = emptySet()
+                                                    activePitchText = null
+                                                    activeChordName = null
+                                                    selectedMeasures = clickedMeasure?.let(::setOf) ?: emptySet()
+                                                    module.placeCursor(lyt.cursorPositionAt(drag.start.x, drag.start.y))
+                                                } else if (clickedMeasure != null) {
+                                                    val nextMeasures = if (clickedMeasure in drag.baseMeasures) {
+                                                        drag.baseMeasures - clickedMeasure
+                                                    } else {
+                                                        drag.baseMeasures + clickedMeasure
+                                                    }
+                                                    selectedMeasures = nextMeasures
+                                                    selectedDynamics = emptySet()
+                                                    selectedTechniques = emptySet()
+                                                    selectedLocations = emptySet()
+                                                    activePitchText = null
+                                                    activeChordName = null
+                                                    if (nextMeasures.isNotEmpty()) {
+                                                        module.placeCursor(null)
+                                                    }
+                                                }
+                                            } else {
+                                                val left = min(drag.start.x, drag.end.x)
+                                                val top = min(drag.start.y, drag.end.y)
+                                                val right = max(drag.start.x, drag.end.x)
+                                                val bottom = max(drag.start.y, drag.end.y)
+                                                val hits = lyt.itemsInRect(left, top, right, bottom)
+                                                val dynHits = lyt.dynamicsInRect(left, top, right, bottom)
+                                                val techHits = lyt.techniquesInRect(left, top, right, bottom)
+                                                val mHits = lyt.measuresInRect(left, top, right, bottom)
+                                                selectedLocations = if (drag.additive) drag.baseSelection + hits else hits
+                                                selectedDynamics = if (drag.additive) drag.baseDynamics + dynHits else dynHits
+                                                selectedTechniques = if (drag.additive) drag.baseTechniques + techHits else techHits
+                                                selectedMeasures = if (mHits.size > 1 || (hits.isEmpty() && dynHits.isEmpty() && techHits.isEmpty())) {
+                                                    if (drag.additive) drag.baseMeasures + mHits else mHits
+                                                } else {
+                                                    emptySet()
+                                                }
+                                                if (selectedLocations.isNotEmpty() ||
+                                                    selectedDynamics.isNotEmpty() ||
+                                                    selectedMeasures.isNotEmpty()
+                                                ) {
+                                                    module.placeCursor(null)
+                                                }
+                                                refreshPitchDisplayFromSelection()
+                                            }
                                         }
                                         null -> {}
                                     }
-                                    change.consume()
-                                }
-
-                                // Pointer up: commit drag command or rubber band selection
-                                when (val drag = dragState) {
-                                    is ScoreDragState.PitchDrag -> {
-                                        val dragStaff = drag.location.staff
-                                        val afterMeasures = score.staffMeasures(dragStaff).toList()
-                                        if (afterMeasures != drag.beforeMeasures) {
-                                            val loc = drag.location
-                                            postCommand(
-                                                ReplaceScoreMeasuresCommand(score, drag.beforeMeasures, afterMeasures, staff = dragStaff) { restored ->
-                                                    selectedLocations = if (
-                                                        ScoreEditing.pitchAt(restored, loc) != null ||
-                                                        (loc.chordNoteIdx == null && ScoreEditing.itemAt(restored, loc) != null)
-                                                    ) {
-                                                        setOf(loc)
-                                                    } else {
-                                                        emptySet()
-                                                    }
-                                                    refreshPitchDisplayFromSelection(dragStaff, restored, selectedLocations)
-                                                }
-                                            )
+                                    dragFinishedNormally = true
+                                    dragState = null
+                                } finally {
+                                    if (!dragFinishedNormally) {
+                                        val activeDrag = dragState
+                                        if (activeDrag is ScoreDragState.PitchDrag) {
+                                            val dragStaff = activeDrag.location.staff
+                                            score.replaceStaffMeasures(dragStaff, activeDrag.beforeMeasures)
+                                            selectedLocations = filterValidLocations(selectedLocations)
+                                            refreshPitchDisplayFromSelection(dragStaff, activeDrag.beforeMeasures, selectedLocations)
                                         }
+                                        dragState = null
                                     }
-                                    is ScoreDragState.RubberBand -> {
-                                        val isClick = abs(drag.end.x - drag.start.x) < 4f &&
-                                            abs(drag.end.y - drag.start.y) < 4f
-                                        if (isClick) {
-                                            val clickedMeasure = lyt.measureAt(drag.start.x, drag.start.y)
-                                            if (!drag.additive) {
-                                                selectedDynamics = emptySet()
-                                                selectedTechniques = emptySet()
-                                                selectedLocations = emptySet()
-                                                activePitchText = null
-                                                activeChordName = null
-                                                selectedMeasures = clickedMeasure?.let(::setOf) ?: emptySet()
-                                                module.placeCursor(lyt.cursorPositionAt(drag.start.x, drag.start.y))
-                                            } else if (clickedMeasure != null) {
-                                                val nextMeasures = if (clickedMeasure in drag.baseMeasures) {
-                                                    drag.baseMeasures - clickedMeasure
-                                                } else {
-                                                    drag.baseMeasures + clickedMeasure
-                                                }
-                                                selectedMeasures = nextMeasures
-                                                selectedDynamics = emptySet()
-                                                selectedTechniques = emptySet()
-                                                selectedLocations = emptySet()
-                                                activePitchText = null
-                                                activeChordName = null
-                                                if (nextMeasures.isNotEmpty()) {
-                                                    module.placeCursor(null)
-                                                }
-                                            }
-                                        } else {
-                                            val left = min(drag.start.x, drag.end.x)
-                                            val top = min(drag.start.y, drag.end.y)
-                                            val right = max(drag.start.x, drag.end.x)
-                                            val bottom = max(drag.start.y, drag.end.y)
-                                            val hits = lyt.itemsInRect(left, top, right, bottom)
-                                            val dynHits = lyt.dynamicsInRect(left, top, right, bottom)
-                                            val techHits = lyt.techniquesInRect(left, top, right, bottom)
-                                            val mHits = lyt.measuresInRect(left, top, right, bottom)
-                                            selectedLocations = if (drag.additive) drag.baseSelection + hits else hits
-                                            selectedDynamics = if (drag.additive) drag.baseDynamics + dynHits else dynHits
-                                            selectedTechniques = if (drag.additive) drag.baseTechniques + techHits else techHits
-                                            selectedMeasures = if (mHits.size > 1 || (hits.isEmpty() && dynHits.isEmpty() && techHits.isEmpty())) {
-                                                if (drag.additive) drag.baseMeasures + mHits else mHits
-                                            } else {
-                                                emptySet()
-                                            }
-                                            if (selectedLocations.isNotEmpty() ||
-                                                selectedDynamics.isNotEmpty() ||
-                                                selectedMeasures.isNotEmpty()
-                                            ) {
-                                                module.placeCursor(null)
-                                            }
-                                            refreshPitchDisplayFromSelection()
-                                        }
-                                    }
-                                    null -> {}
                                 }
-                                dragState = null
                             }
                         }
                 ) {

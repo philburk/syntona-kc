@@ -391,21 +391,52 @@ data class RationalTicks(
         require(den > 0L) { "Denominator must be positive: $den" }
     }
 
-    operator fun plus(other: RationalTicks): RationalTicks =
-        simplified(num * other.den + other.num * den, den * other.den)
+    operator fun plus(other: RationalTicks): RationalTicks {
+        val g = gcd(den, other.den)
+        val d1 = den / g
+        val d2 = other.den / g
+        val rawNum = num * d2 + other.num * d1
+        if (rawNum == 0L) return ZERO
+        val g2 = gcd(kotlin.math.abs(rawNum), g)
+        return simplified(rawNum / g2, d1 * (other.den / g2))
+    }
 
-    operator fun minus(other: RationalTicks): RationalTicks =
-        simplified(num * other.den - other.num * den, den * other.den)
+    operator fun minus(other: RationalTicks): RationalTicks {
+        val g = gcd(den, other.den)
+        val d1 = den / g
+        val d2 = other.den / g
+        val rawNum = num * d2 - other.num * d1
+        if (rawNum == 0L) return ZERO
+        val g2 = gcd(kotlin.math.abs(rawNum), g)
+        return simplified(rawNum / g2, d1 * (other.den / g2))
+    }
 
-    operator fun times(other: RationalTicks): RationalTicks =
-        simplified(num * other.num, den * other.den)
+    operator fun times(other: RationalTicks): RationalTicks {
+        if (num == 0L || other.num == 0L) return ZERO
+        val g1 = gcd(kotlin.math.abs(num), other.den)
+        val g2 = gcd(kotlin.math.abs(other.num), den)
+        return simplified((num / g1) * (other.num / g2), (den / g2) * (other.den / g1))
+    }
 
-    override fun compareTo(other: RationalTicks): Int =
-        (num * other.den).compareTo(other.num * den)
+    override fun compareTo(other: RationalTicks): Int {
+        val g = gcd(den, other.den)
+        val left = mulExactOrNull(num, other.den / g)
+        val right = mulExactOrNull(other.num, den / g)
+        if (left != null && right != null) {
+            return left.compareTo(right)
+        }
+        val q1 = kotlin.math.floor(num.toDouble() / den.toDouble()).toLong()
+        val q2 = kotlin.math.floor(other.num.toDouble() / other.den.toDouble()).toLong()
+        if (q1 != q2) return q1.compareTo(q2)
+        val rem1 = (num - q1 * den).toDouble() / den.toDouble()
+        val rem2 = (other.num - q2 * other.den).toDouble() / other.den.toDouble()
+        return rem1.compareTo(rem2)
+    }
 
     fun isWholeMultipleOf(stepTicks: Int): Boolean {
         if (stepTicks <= 0) return false
-        return num % (den * stepTicks.toLong()) == 0L
+        val s = simplified(num, den)
+        return s.den == 1L && s.num % stepTicks.toLong() == 0L
     }
 
     fun toDoubleTicks(): Double = num.toDouble() / den.toDouble()
@@ -422,6 +453,12 @@ data class RationalTicks(
             val d = kotlin.math.abs(rawDen)
             val g = gcd(kotlin.math.abs(n), d)
             return RationalTicks(n / g, d / g)
+        }
+
+        private fun mulExactOrNull(a: Long, b: Long): Long? {
+            if (a == 0L || b == 0L) return 0L
+            val product = a * b
+            return if (product / b == a) product else null
         }
 
         private fun gcd(a: Long, b: Long): Long {
@@ -2090,10 +2127,22 @@ object ScoreEditing {
         listOf(ScoreMeasure(1, emptyList()))
 
     /** Default cursor placement when step record turns on with no cursor placed yet. */
-    fun defaultStepCursor(measures: List<ScoreMeasure>): ScoreCursorPosition {
+    fun defaultStepCursor(
+        measures: List<ScoreMeasure>,
+        initialTimeSignature: TimeSignature = TimeSignature.COMMON_TIME,
+    ): ScoreCursorPosition {
         if (measures.isEmpty()) return ScoreCursorPosition(0, 0)
-        val lastIdx = measures.lastIndex
-        return ScoreCursorPosition(lastIdx, measures[lastIdx].items.size)
+        val lastSoundingIdx = measures.indexOfLast { m -> m.items.any { it !is ScoreItem.Rest } }
+        if (lastSoundingIdx < 0) return ScoreCursorPosition(0, 0)
+        val m = measures[lastSoundingIdx]
+        val lastItemIdx = m.items.indexOfLast { it !is ScoreItem.Rest }
+        if (lastItemIdx == m.items.lastIndex && lastSoundingIdx + 1 < measures.size) {
+            val cap = effectiveTimeAtMeasure(measures, initialTimeSignature, lastSoundingIdx).measureCapacityTicks
+            if (measureExactTicks(m) >= RationalTicks.of(cap)) {
+                return ScoreCursorPosition(lastSoundingIdx + 1, 0)
+            }
+        }
+        return ScoreCursorPosition(lastSoundingIdx, lastItemIdx + 1)
     }
 
     /**

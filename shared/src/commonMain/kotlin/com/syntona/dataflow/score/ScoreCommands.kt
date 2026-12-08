@@ -52,7 +52,10 @@ class StepRecordScoreNoteCommand(
 
     override fun execute() {
         val prevCursor = beforeCursor ?: module.cursorPosition
-            ?: ScoreEditing.defaultStepCursor(module.scoreData.staffMeasures(ScoreStaffId(0, 0)))
+            ?: ScoreEditing.defaultStepCursor(
+                module.scoreData.staffMeasures(ScoreStaffId(0, 0)),
+                module.scoreData.timeSignature,
+            )
         targetStaff = prevCursor.staff
         val prevMeasures = beforeMeasures ?: module.scoreData.staffMeasures(targetStaff).toList()
         val cachedAfter = afterMeasures

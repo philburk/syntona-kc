@@ -12,9 +12,12 @@ import com.syntona.util.musicxml.MusicXmlMetadata
 import com.syntona.util.musicxml.MusicXmlNoteType
 import com.syntona.util.musicxml.MusicXmlPlacement
 import com.syntona.util.musicxml.MusicXmlTieType
+import com.syntona.util.musicxml.MusicXmlReader
+import com.syntona.util.musicxml.XmlParser
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -945,5 +948,140 @@ class ScoreMusicXmlTest {
         assertEquals("Vln1", restoredInst.name)
         assertEquals("strings.violin", restoredInst.musicXmlSound)
         assertEquals(41, restoredInst.midiProgram)
+    }
+
+    @Test
+    fun testXmlParserCdataEntitiesCommentOverlapAndDepthLimit() {
+        val xmlWithCdata = """
+            <score-partwise version="3.1">
+              <part-list><score-part id="P1"><part-name><![CDATA[A &amp; &lt;B&gt;]]> &amp; C</part-name></score-part></part-list>
+              <part id="P1"><measure number="1"></measure></part>
+            </score-partwise>
+        """.trimIndent()
+        val root = XmlParser.parse(xmlWithCdata)
+        val partName = root.child("part-list")!!.child("score-part")!!.childText("part-name")
+        assertEquals("A &amp; &lt;B&gt; & C", partName)
+
+        // Malformed overlapping "<!-->" must fail as unterminated comment, not match closing "--" as opening "--"
+        assertFailsWith<IllegalArgumentException> {
+            XmlParser.parse("<root><!--><child/></root>")
+        }
+
+        // Deeply nested XML beyond MAX_DEPTH (256) throws IllegalArgumentException instead of StackOverflowError
+        val depth = 270
+        val deepXml = "<a>".repeat(depth) + "</a>".repeat(depth)
+        assertFailsWith<IllegalArgumentException> {
+            XmlParser.parse(deepXml)
+        }
+    }
+
+    @Test
+    fun testMusicXmlReaderNaNAndNonQuarterSoundTempoFallback() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <score-partwise version="3.1">
+              <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+              <part id="P1">
+                <measure number="1">
+                  <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+                  <direction placement="above">
+                    <direction-type>
+                      <metronome><beat-unit>half</beat-unit></metronome>
+                    </direction-type>
+                    <sound tempo="120"/>
+                  </direction>
+                  <note>
+                    <pitch><step>C</step><alter>NaN</alter><octave>4</octave></pitch>
+                    <duration>4</duration>
+                    <type>whole</type>
+                  </note>
+                </measure>
+              </part>
+            </score-partwise>
+        """.trimIndent()
+        val parsed = MusicXmlReader.read(xml)
+        val metro = parsed.parts[0].measures[0].elements
+            .filterIsInstance<MusicXmlMeasureElement.TempoDirection>()
+            .single()
+        assertEquals(MusicXmlNoteType.HALF, metro.beatUnit)
+        assertEquals(60, metro.bpm, "Half-note beat-unit with <sound tempo='120'/> must scale to 60 half-notes/min (120 quarter BPM)")
+
+        val imported = ScoreMusicXml.importFromString(xml)
+        assertEquals(120.0, imported.tempoBpm!!, 1e-6)
+        val note = imported.instruments[0].measures[0].items.single() as ScoreItem.Note
+        assertEquals(0, note.pitch.alter)
+
+        // NaN on <duration> skips bad note cleanly without IllegalArgumentException from Double.roundToInt()
+        val badDurXml = """
+            <score-partwise version="3.1">
+              <part-list><score-part id="P1"><part-name>P1</part-name></score-part></part-list>
+              <part id="P1"><measure number="1">
+                <note><rest/><duration>NaN</duration></note>
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>NaN</duration></note>
+              </measure></part>
+            </score-partwise>
+        """.trimIndent()
+        val badParsed = MusicXmlReader.read(badDurXml)
+        assertTrue(badParsed.parts[0].measures[0].elements.filterIsInstance<MusicXmlMeasureElement.Note>().isEmpty())
+    }
+
+    @Test
+    fun testScoreMusicXmlCoprimeTupletsCapDivisionsWithoutOverflow() {
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        // Build a single measure containing many coprime tuplet denominators whose raw LCM exceeds Int.MAX_VALUE:
+        // 3 * 5 * 7 * 11 * 13 * 17 * 19 * 23 = 111,546,435 * 480 > Int.MAX_VALUE
+        val primes = listOf(3, 5, 7, 11, 13, 17, 19, 23)
+        val items = primes.mapIndexed { idx, p ->
+            ScoreItem.Note(
+                pitch = c4,
+                duration = NoteDuration.THIRTY_SECOND,
+                tuplet = ScoreTuplet(groupId = "t$idx", actualCount = p, normalCount = p - 1),
+            )
+        }
+        val score = ScoreData().apply { replaceMeasures(listOf(ScoreMeasure(1, items))) }
+        val xml = ScoreMusicXml.exportToString(score)
+
+        val parsed = MusicXmlReader.read(xml)
+        val m1 = parsed.parts[0].measures[0]
+        val divisions = assertNotNull(m1.attributes?.divisions)
+        assertTrue(divisions in 1..10_000_000, "Divisions must be capped cleanly without Int overflow, was $divisions")
+
+        val noteDurs = m1.elements.filterIsInstance<MusicXmlMeasureElement.Note>().map { it.duration }
+        assertEquals(primes.size, noteDurs.size)
+        assertTrue(noteDurs.all { it > 1 }, "Scaled durations must not collapse to 1 on overflow, got $noteDurs")
+    }
+
+    @Test
+    fun testScoreMusicXmlImportEmitsRestsForForwardGaps() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <score-partwise version="3.1">
+              <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+              <part id="P1">
+                <measure number="1">
+                  <attributes>
+                    <divisions>4</divisions>
+                    <time><beats>4</beats><beat-type>4</beat-type></time>
+                  </attributes>
+                  <forward><duration>8</duration></forward>
+                  <direction placement="below"><direction-type><dynamics><f/></dynamics></direction-type></direction>
+                  <note>
+                    <pitch><step>G</step><octave>4</octave></pitch>
+                    <duration>8</duration>
+                    <type>half</type>
+                  </note>
+                </measure>
+              </part>
+            </score-partwise>
+        """.trimIndent()
+        val imported = ScoreMusicXml.importFromString(xml)
+        val m1 = imported.instruments[0].measures[0]
+        assertEquals(2, m1.items.size, "Expected half rest synthesized from <forward> + half note")
+        val rest = m1.items[0] as ScoreItem.Rest
+        assertEquals(NoteDuration.HALF, rest.duration)
+        val note = m1.items[1] as ScoreItem.Note
+        assertEquals(NoteDuration.HALF, note.duration)
+        assertEquals(SpelledPitch(NoteLetter.G, 0, 4), note.pitch)
+        assertEquals(DynamicMark.F, m1.dynamics[1]?.mark, "Dynamic before the note must align with index 1 after inserted rest")
     }
 }

@@ -17,10 +17,13 @@ import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.registry.ModuleRegistry
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.roundToInt
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -7345,5 +7348,271 @@ class ScoreModuleTest {
                 baseTicks = NoteDuration.EIGHTH.ticks,
             ),
         )
+    }
+
+    @Test
+    fun testRemoveInstrumentFlushesActiveNoteOffBeforeDisconnect() {
+        val engine = TestEngine()
+        val module = ScoreModule()
+        module.setEngine(engine)
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val inst1 = ScoreInstrumentPart(
+            id = "inst-1",
+            name = "Lead",
+            measures = listOf(ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE)))),
+        )
+        val inst2 = ScoreInstrumentPart(
+            id = "inst-2",
+            name = "Pad",
+            measures = listOf(ScoreMeasure(1, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 4), NoteDuration.WHOLE)))),
+        )
+        module.scoreData.replaceAllInstruments(listOf(inst1, inst2))
+        module.syncInstrumentOutputs()
+
+        val receiver = VoiceReceiver()
+        val padJack = module.outputForInstrument(1)
+        padJack.connect(receiver.inJack)
+
+        // Start playback so Pad has an active sounding note in soundingNotesByOutput, then remove Pad mid-note
+        module.start.receive(Message.FloatValue(ScoreTime.Zero, 1.0))
+        engine.scheduled.filter { it.first.nanoseconds == 0L }.forEach { (_, action) -> action() }
+        assertTrue(
+            receiver.received.any { it.opcode == Message.VoiceOpcode.NOTE || it.opcode == Message.VoiceOpcode.NOTE_ON },
+            "Pad should emit active playback note at t=0",
+        )
+
+        module.scoreData.replaceAllInstruments(listOf(inst1))
+        module.syncInstrumentOutputs()
+
+        val noteOffs = receiver.received.filter { it.opcode == Message.VoiceOpcode.NOTE_OFF }
+        assertEquals(1, noteOffs.size, "Removing instrument must flush NOTE_OFF for active sounding notes before disconnect")
+        assertFalse(padJack in module.outputs)
+    }
+
+    @Test
+    fun testResyncMidTieDoesNotReattackTiedContinuation() {
+        val engine = TestEngine()
+        val module = ScoreModule()
+        module.setEngine(engine)
+        module.scoreData.tempo = ScoreTempoMarking(bpm = 120.0) // 240 ticks = 0.5s
+
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        // Bar 1: Whole C4 tied to Bar 2 Whole C4
+        module.scoreData.replaceMeasures(
+            listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE, isTiedToNext = true))),
+                ScoreMeasure(2, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE))),
+            )
+        )
+        val receiver = VoiceReceiver()
+        module.output.connect(receiver.inJack)
+
+        val t0 = ScoreTime(1_000_000_000L)
+        module.start.receive(Message.FloatValue(t0, 1.0))
+
+        // Fire events at cycle start (0.0s): only 1 NOTE(dur = 4.0s) should be emitted, NOT 2
+        engine.scheduled.filter { it.first.nanoseconds <= t0.nanoseconds }.forEach { (_, action) -> action() }
+        assertEquals(1, receiver.received.count { it.opcode == Message.VoiceOpcode.NOTE })
+
+        // Simulate mid-tie resync at beat 2 of Bar 1 (t0 + 1.0s, inside Bar 1's held note; before Bar 2 at t0 + 2.0s)
+        receiver.received.clear()
+        engine.scheduled.clear()
+        module.notifyScoreEditedWhilePlaying(t0 + ScoreTime(1_000_000_000L))
+
+        // Fire newly scheduled events across the rest of the cycle (up through Bar 2)
+        engine.scheduled.forEach { (_, action) -> action() }
+        val reattackNotes = receiver.received.filter {
+            it.opcode == Message.VoiceOpcode.NOTE || it.opcode == Message.VoiceOpcode.NOTE_ON
+        }
+        assertTrue(
+            reattackNotes.isEmpty(),
+            "Resyncing mid-tie must not re-attack tied continuation in Bar 2, got $reattackNotes",
+        )
+        module.stop.receive(Message.FloatValue(t0 + ScoreTime(4_000_000_000L), 0.0))
+    }
+
+    @Test
+    fun testRealTimeBarCommitRecordsUndoSynchronouslyAndNoDuplicateCarry() = kotlinx.coroutines.runBlocking {
+        val bgScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+        val engine = object : DataFlowEngine(bgScope) {
+            val scheduled = mutableListOf<Pair<ScoreTime, () -> Unit>>()
+            override fun schedule(time: ScoreTime, action: () -> Unit): ScheduledEvent {
+                scheduled.add(time to action)
+                return ScheduledEvent(action)
+            }
+        }
+        try {
+            val module = ScoreModule()
+            module.setEngine(engine)
+            module.scoreData.tempo = ScoreTempoMarking(bpm = 120.0) // 1 bar = 2s
+            module.scoreData.replaceMeasures(
+                listOf(
+                    ScoreMeasure(1, emptyList()),
+                    ScoreMeasure(2, emptyList()),
+                    ScoreMeasure(3, emptyList()),
+                )
+            )
+            module.toggleRecordArm(0)
+            module.recordMode = ScoreRecordMode.REPLACE
+            module.recordLatencyMs = 0.0
+
+            module.startRealTimeRecording(ScoreTime(0L))
+            engine.scheduled.filter { it.first.nanoseconds == 0L }.forEach { (_, action) -> action() }
+
+            // Play C4 at beat 2 of Bar 1 (0.5s) and hold across barline into Bar 2 (release at 3.0s)
+            module.input.receive(
+                Message.VoiceMessage(ScoreTime(500_000_000L), Message.VoiceOpcode.NOTE_ON, tag = 60, value = 60.0, extra = 0.8)
+            )
+
+            // Cross Bar 1 -> Bar 2 barline at 2.0s: Bar 1 commits while note is still held
+            engine.scheduled
+                .filter { it.first.nanoseconds in 1L..2_000_000_000L }
+                .sortedBy { it.first.nanoseconds }
+                .forEach { (_, action) -> action() }
+
+            val bar1First = module.scoreData.measures[0].items.filterIsInstance<ScoreItem.Note>()
+            assertTrue(bar1First.any { it.isTiedToNext && it.pitch.midiPitch == 60 }, "Bar 1 note should tie out across barline")
+
+            // Release in Bar 2 at 3.0s, then stop recording at 3.5s
+            module.input.receive(
+                Message.VoiceMessage(ScoreTime(3_000_000_000L), Message.VoiceOpcode.NOTE_OFF, tag = 60, value = 60.0, extra = 0.0)
+            )
+            module.stopRealTimeRecording(ScoreTime(3_500_000_000L))
+
+            // Verify Bar 2 has a single continuation/note for C4 (1 half note = 480 ticks at TPB=240; no duplicate carry)
+            val bar2Notes = module.scoreData.measures[1].items.filterIsInstance<ScoreItem.Note>()
+            assertEquals(
+                480,
+                bar2Notes.filter { it.pitch.midiPitch == 60 }.sumOf { it.totalTicks },
+                "Held note across barline must produce exact 1 half-note continuation (no duplicate carry), got $bar2Notes",
+            )
+
+            // Undo last committed bar (Bar 2) via DataFlowEngine and verify Bar 1 stays committed while Bar 2 reverts!
+            engine.undo()
+            var bar2Reverted = false
+            for (i in 0..100) {
+                if (module.scoreData.measures[1].items.isEmpty()) {
+                    bar2Reverted = true
+                    break
+                }
+                kotlinx.coroutines.delay(10)
+            }
+            assertTrue(bar2Reverted, "Synchronous recordUndoable must allow undoing Bar 2 cleanly")
+            assertTrue(
+                module.scoreData.measures[0].items.isNotEmpty(),
+                "Undoing Bar 2 must preserve committed Bar 1",
+            )
+        } finally {
+            bgScope.cancel()
+        }
+    }
+
+    @Test
+    fun testDefaultStepCursorStartsAtMeasureOneOnNewRestFilledScore() {
+        val freshScore = ScoreData()
+        assertEquals(ScoreCursorPosition(0, 0), ScoreEditing.defaultStepCursor(freshScore.measures))
+
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        // Partial measure 1 followed by empty/rest measures -> places cursor right after last non-rest in measure 1
+        val partial = ScoreEditing.fillMeasuresWithRests(
+            listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.QUARTER))),
+                ScoreMeasure(2, emptyList()),
+            ),
+            TimeSignature.COMMON_TIME,
+        )
+        assertEquals(ScoreCursorPosition(0, 1), ScoreEditing.defaultStepCursor(partial, TimeSignature.COMMON_TIME))
+
+        // Full measure 1 followed by rest-filled measure 2 -> places cursor at start of measure 2
+        val fullFirst = ScoreEditing.fillMeasuresWithRests(
+            listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.WHOLE))),
+                ScoreMeasure(2, emptyList()),
+            ),
+            TimeSignature.COMMON_TIME,
+        )
+        assertEquals(ScoreCursorPosition(1, 0), ScoreEditing.defaultStepCursor(fullFirst, TimeSignature.COMMON_TIME))
+    }
+
+    @Test
+    fun testScoreTranscriberStraightTripletBoundaryAndMetadata() {
+        // TPB = 240: 4/4 capacity = 960, straight beat = 240, tripletStep = 80.
+        // Note 1 spans straight beat 0 (0..240) into triplet beat 1 (ending at 320); two triplet notes finish beat 1 (320..400, 400..480).
+        val raw = listOf(
+            RecordedRawNote(0.0, 320.0, 60, 0.8),
+            RecordedRawNote(320.0, 400.0, 64, 0.8),
+            RecordedRawNote(400.0, 480.0, 67, 0.8),
+        )
+        val (measure, _) = ScoreTranscriber.transcribeMeasure(
+            rawNotes = raw,
+            measureNumber = 1,
+            measureStartTick = 0.0,
+            timeSignature = TimeSignature.COMMON_TIME,
+            keySignature = KeySignature.C_MAJOR,
+            quantizeGrid = ScoreQuantizeGrid.EIGHTH,
+            detectTriplets = true,
+        )
+        assertEquals(RationalTicks.of(960), ScoreEditing.measureExactTicks(measure))
+        // Item 0: straight quarter C4 tied into Item 1: triplet eighth C4 (NOT a rest!)
+        val item0 = measure.items[0] as ScoreItem.Note
+        val item1 = measure.items[1] as ScoreItem.Note
+        assertTrue(item0.isTiedToNext, "Straight note crossing into triplet beat must tie to continuation")
+        assertEquals(60, item1.pitch.midiPitch)
+        assertNotNull(item1.tuplet, "Continuation inside triplet beat must belong to the triplet")
+        assertFalse(item1.isTiedToNext)
+
+        // Reverse: triplet beat 0 notes (0..80, 80..360) where the second crosses into straight beat 1 (360..480)
+        val reverseRaw = listOf(
+            RecordedRawNote(0.0, 80.0, 60, 0.8),
+            RecordedRawNote(80.0, 360.0, 62, 0.8),
+            RecordedRawNote(360.0, 480.0, 65, 0.8),
+        )
+        val (revMeasure, _) = ScoreTranscriber.transcribeMeasure(
+            rawNotes = reverseRaw,
+            measureNumber = 1,
+            measureStartTick = 0.0,
+            timeSignature = TimeSignature.COMMON_TIME,
+            keySignature = KeySignature.C_MAJOR,
+            quantizeGrid = ScoreQuantizeGrid.EIGHTH,
+            detectTriplets = true,
+        )
+        assertEquals(RationalTicks.of(960), ScoreEditing.measureExactTicks(revMeasure))
+        val revTripletNote = revMeasure.items[1] as ScoreItem.Note
+        val revContinuation = revMeasure.items[2] as ScoreItem.Note
+        assertTrue(revTripletNote.isTiedToNext)
+        assertEquals(62, revContinuation.pitch.midiPitch)
+        assertNull(revContinuation.tuplet)
+        assertEquals(NoteDuration.EIGHTH, revContinuation.duration)
+
+        // buildMeasurePreservingMetadata retains barline tempo and beat-0 technique markings
+        val tempoMark = ScoreTempoMarking(bpm = 132.0)
+        val techMark = ScoreTechniqueMarking(ScoreTechniqueMark.PIZZICATO, DynamicPlacement.ABOVE)
+        val existing = ScoreMeasure(
+            number = 1,
+            items = emptyList(),
+            keySignature = KeySignature.G_MAJOR,
+            timeSignature = TimeSignature.COMMON_TIME,
+            techniques = mapOf(0 to techMark, 2 to ScoreTechniqueMarking(ScoreTechniqueMark.ARCO, DynamicPlacement.ABOVE)),
+            tempo = tempoMark,
+        )
+        val preserved = ScoreTranscriber.buildMeasurePreservingMetadata(1, measure.items, existing)
+        assertEquals(tempoMark, preserved.tempo)
+        assertEquals(mapOf(0 to techMark), preserved.techniques)
+    }
+
+    @Test
+    fun testRationalTicksAvoidsOverflowOnLargeCoprimeDenominators() {
+        val largeA = RationalTicks(1L, 3_000_000_000L)
+        val largeB = RationalTicks(2L, 3_000_000_000L)
+        assertEquals(RationalTicks(1L, 1_000_000_000L), largeA + largeB)
+        assertEquals(RationalTicks(1L, 3_000_000_000L), largeB - largeA)
+        assertTrue(largeA < largeB)
+
+        val f1 = RationalTicks(1_000_000_007L, 1_000_000_000L)
+        val f2 = RationalTicks(2_000_000_000L, 1_000_000_007L)
+        assertEquals(RationalTicks(2L, 1L), f1 * f2)
+
+        val unreduced = RationalTicks(960L * 7L, 7L)
+        assertTrue(unreduced.isWholeMultipleOf(480))
     }
 }
