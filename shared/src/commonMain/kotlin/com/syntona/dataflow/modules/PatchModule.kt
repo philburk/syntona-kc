@@ -392,6 +392,14 @@ open class PatchModule(name: String = "patch", type: String = "patch") : Module(
 
     override fun execute(triggerMessage: Message) {}
 
+    override fun onDetached() {
+        graphState.modules.toList().forEach { it.onDetached() }
+    }
+
+    override fun onReattached() {
+        graphState.modules.toList().forEach { it.onReattached() }
+    }
+
     override fun teardown() {
         graphState.modules.forEach { it.teardown() }
         graphState.tearDownDetachedModules()

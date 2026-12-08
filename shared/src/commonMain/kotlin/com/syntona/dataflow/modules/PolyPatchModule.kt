@@ -1192,6 +1192,36 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         }
     }
 
+    override fun onDetached() {
+        pendingNoteOffs.values.forEach { it.cancel() }
+        pendingNoteOffs.clear()
+        val now = com.syntona.core.model.ScoreClock.now()
+        val timeStamp = SynthKSyn.synth.createTimeStamp()
+        for (voice in voices) {
+            voice.dispatchNoteOff(now, timeStamp)
+        }
+        voiceAllocator?.allOff()
+        val instrument = polyphonicInstrument
+        if (instrument != null && instrument.isStartRequired && instrument.synthesisEngine != null) {
+            instrument.stop()
+        }
+        for (mixer in auxMixers.values) {
+            if (mixer.isStartRequired && mixer.synthesisEngine != null) mixer.stop()
+        }
+        super.onDetached()
+    }
+
+    override fun onReattached() {
+        super.onReattached()
+        val instrument = polyphonicInstrument
+        if (instrument != null && instrument.isStartRequired && instrument.synthesisEngine != null) {
+            instrument.start()
+        }
+        for (mixer in auxMixers.values) {
+            if (mixer.isStartRequired && mixer.synthesisEngine != null) mixer.start()
+        }
+    }
+
     override fun teardown() {
         pendingNoteOffs.values.forEach { it.cancel() }
         pendingNoteOffs.clear()

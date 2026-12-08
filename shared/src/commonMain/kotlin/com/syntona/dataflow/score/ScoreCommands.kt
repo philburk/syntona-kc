@@ -41,6 +41,7 @@ class StepRecordScoreNoteCommand(
     private val amplitude: Double,
 ) : SyntonaCommand {
     override val isUndoable = true
+    override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
 
     private var beforeMeasures: List<ScoreMeasure>? = null
     private var beforeCursor: ScoreCursorPosition? = null
@@ -390,6 +391,7 @@ class ReplaceScoreInstrumentsCommand(
     private val onSync: (() -> Unit)? = null,
 ) : SyntonaCommand {
     override val isUndoable = true
+    override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
 
     override fun execute() {
         afterKeySignature?.let { module.scoreData.keySignature = it }

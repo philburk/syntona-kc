@@ -37,6 +37,10 @@ fun resourceRelativePath(path: String?): String? {
  */
 class DocumentState(val rootPatch: PatchModule) {
 
+    /** Key scoping engine undo/redo history to this document across all of its subpatches. */
+    val undoScopeKey: Any
+        get() = rootPatch.graphState.undoScopeKey()
+
     var isDirty by mutableStateOf(false)
         private set
 

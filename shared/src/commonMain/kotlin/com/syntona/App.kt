@@ -215,7 +215,7 @@ fun loadIntoDocument(
 ) {
     val graphState = document.rootPatch.graphState
     graphState.clearAllModules()
-    graphState.engine?.clearHistory()
+    graphState.engine?.clearHistory(document.undoScopeKey)
     mdiState.closeSubWindows(document)
     document.rootPatch.filePath = path
     GraphSerializer.deserialize(graphState, content, density = density, basePath = path)
@@ -570,8 +570,13 @@ fun App(
                                         true
                                     }
                                     isCommand && keyEvent.isShortcutFor('z', Key.Z) -> {
-                                        if (keyEvent.isShiftPressed) engine?.redo()
-                                        else engine?.undo()
+                                        val targetGs = mdiState.activeGraphState
+                                            ?: FileState.activeDocument?.rootPatch?.graphState
+                                        val scopeKey = targetGs?.undoScopeKey()
+                                        if (scopeKey != null) {
+                                            if (keyEvent.isShiftPressed) targetGs.engine?.redo(scopeKey)
+                                            else targetGs.engine?.undo(scopeKey)
+                                        }
                                         true
                                     }
                                     isCommand && keyEvent.isShortcutFor('c', Key.C) -> {
@@ -670,7 +675,7 @@ fun App(
                                                           if (current != null) {
                                                               val currentGs = current.rootPatch.graphState
                                                               currentGs.clearAllModules()
-                                                              currentGs.engine?.clearHistory()
+                                                              currentGs.engine?.clearHistory(current.undoScopeKey)
                                                               current.rootPatch.clearModifiedRecursively()
                                                               current.markNew()
                                                               mdiState.closeSubWindows(current)
@@ -1213,7 +1218,10 @@ fun App(
                                                 text = { Text("Undo") },
                                                 trailingIcon = { ShortcutHint("⌘Z") },
                                                 onClick = {
-                                                    mdiState.activeGraphState?.engine?.undo()
+                                                    val targetGs = mdiState.activeGraphState
+                                                        ?: FileState.activeDocument?.rootPatch?.graphState
+                                                    val scopeKey = targetGs?.undoScopeKey()
+                                                    if (scopeKey != null) targetGs.engine?.undo(scopeKey)
                                                     editExpanded = false
                                                 }
                                             )
@@ -1221,7 +1229,10 @@ fun App(
                                                 text = { Text("Redo") },
                                                 trailingIcon = { ShortcutHint("⌘⇧Z") },
                                                 onClick = {
-                                                    mdiState.activeGraphState?.engine?.redo()
+                                                    val targetGs = mdiState.activeGraphState
+                                                        ?: FileState.activeDocument?.rootPatch?.graphState
+                                                    val scopeKey = targetGs?.undoScopeKey()
+                                                    if (scopeKey != null) targetGs.engine?.redo(scopeKey)
                                                     editExpanded = false
                                                 }
                                             )

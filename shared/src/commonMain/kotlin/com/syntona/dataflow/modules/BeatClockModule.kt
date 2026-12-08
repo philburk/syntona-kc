@@ -36,6 +36,13 @@ class BeatClockModule : Module("beatClock"), EngineAware {
         this.engine = engine
     }
 
+    override fun onDetached() {
+        running = false
+        runGeneration++
+        pendingEvent?.cancel()
+        pendingEvent = null
+    }
+
     override fun teardown() {
         running = false
         runGeneration++

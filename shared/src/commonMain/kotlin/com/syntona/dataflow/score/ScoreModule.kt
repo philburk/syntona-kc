@@ -1748,6 +1748,10 @@ class ScoreModule : Module("score"), EngineAware {
         isPlaying = false
     }
 
+    override fun onDetached() {
+        stopPlayback(ScoreClock.now())
+    }
+
     override fun teardown() {
         stopPlayback(ScoreClock.now())
         monitoredNoteTagsByInstrument.clear()

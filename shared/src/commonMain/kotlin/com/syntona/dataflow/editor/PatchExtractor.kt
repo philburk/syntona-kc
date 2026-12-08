@@ -267,12 +267,14 @@ object PatchExtractor {
         private val patchConnections: List<GraphState.UIConnection>
     ) : SyntonaCommand {
         override val isUndoable = true
+        override val undoScope: Any
+            get() = graphState.undoScopeKey()
         private var isApplied = false
 
         override fun execute() {
             graphState.removeModulesDirectly(extractedModules, tearDown = false)
-            graphState.detachedModules.addAll(extractedModules)
-            graphState.detachedModules.remove(patch)
+            graphState.detachModules(extractedModules)
+            graphState.reattachModules(listOf(patch))
             graphState.addModuleDirectly(patch, patchPosition)
             patchConnections.forEach { conn ->
                 if (conn.output.module in graphState.modules && conn.input.module in graphState.modules) {
@@ -288,8 +290,8 @@ object PatchExtractor {
 
         override fun undo() {
             graphState.removeModulesDirectly(listOf(patch), tearDown = false)
-            graphState.detachedModules.add(patch)
-            graphState.detachedModules.removeAll(extractedModules)
+            graphState.detachModules(listOf(patch))
+            graphState.reattachModules(extractedModules)
             extractedModules.forEach { module ->
                 graphState.addModuleDirectly(module, savedPositions[module] ?: Offset.Zero)
             }

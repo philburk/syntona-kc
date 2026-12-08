@@ -36,6 +36,7 @@ class AddNotesCommand(
     private val newNotes: List<PianoRollNote>,
 ) : SyntonaCommand {
     override val isUndoable = true
+    override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
 
     override fun execute() {
         module.notes.addAll(newNotes)
@@ -68,6 +69,7 @@ class DeleteNotesCommand(
     }
 
     override val isUndoable = true
+    override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
 
     val deletedIds: Set<Int> get() = toDelete.map { it.id }.toSet()
 
@@ -94,6 +96,7 @@ class ChangeNotesCommand(
     data class Edit(val id: Int, val before: NoteFields, val after: NoteFields)
 
     override val isUndoable = true
+    override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
 
     override fun execute() = apply { edit -> edit.after }
 

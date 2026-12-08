@@ -296,6 +296,9 @@ abstract class TimelineTrack(
      */
     open fun onAudibilityChanged() {}
 
+    open fun onDetached() {}
+    open fun onReattached() {}
+
     open fun teardown() {
         onPlaybackStop()
         onRecordStop()
@@ -711,6 +714,15 @@ class PatchTrack(
         scheduledEvents.forEach { it.cancel() }
         scheduledEvents.clear()
         stopPatch()
+    }
+
+    override fun onDetached() {
+        stopPatch()
+        patch.onDetached()
+    }
+
+    override fun onReattached() {
+        patch.onReattached()
     }
 
     override fun teardown() {
@@ -1966,6 +1978,18 @@ class AudioTrack(
         scheduledEvents.forEach { it.cancel() }
         scheduledEvents.clear()
         unit.stopAllPlayback()
+    }
+
+    override fun onDetached() {
+        if (unit.isStartRequired && unit.synthesisEngine != null) {
+            unit.stop()
+        }
+    }
+
+    override fun onReattached() {
+        if (unit.isStartRequired && unit.synthesisEngine != null) {
+            unit.start()
+        }
     }
 
     override fun teardown() {

@@ -207,7 +207,7 @@ fun PianoRollEditor(
     fun postCommand(command: com.syntona.dataflow.engine.SyntonaCommand) {
         val engine = state.engine ?: module.getEngine()
         if (engine != null) {
-            engine.post(command)
+            engine.post(command, state.undoScopeKey())
         } else {
             command.execute()
         }

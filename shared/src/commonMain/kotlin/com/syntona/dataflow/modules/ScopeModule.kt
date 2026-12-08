@@ -25,6 +25,14 @@ class ScopeModule : Module("scope") {
 
     override fun execute(triggerMessage: Message) {}
 
+    override fun onDetached() {
+        if (scope.synthesisEngine != null) scope.stop()
+    }
+
+    override fun onReattached() {
+        if (scope.synthesisEngine != null) scope.start()
+    }
+
     override fun teardown() {
         scope.stop()
         SynthKSyn.synth.remove(scope)

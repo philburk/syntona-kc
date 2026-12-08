@@ -169,12 +169,22 @@ class MidiInModule : Module("midiIn"), EngineAware, AdoptsRememberedDefaults {
         }
     }
 
-    override fun teardown() {
+    override fun onDetached() {
         subscriptionGeneration++
         subscribeJob?.cancel()
         subscribeJob = null
         unsubscribe?.invoke()
         unsubscribe = null
+    }
+
+    override fun onReattached() {
+        if (deviceName.isNotEmpty() || rawSavedName != null) {
+            restartPolling()
+        }
+    }
+
+    override fun teardown() {
+        onDetached()
         scope.cancel()
     }
 
@@ -391,12 +401,22 @@ class MidiOutModule : Module("midiOut"), AdoptsRememberedDefaults, EngineAware {
         }
     }
 
-    override fun teardown() {
+    override fun onDetached() {
         openGeneration++
         flushPendingNoteOffs()
         openJob?.cancel()
         openJob = null
         releaseDestination()
+    }
+
+    override fun onReattached() {
+        if (deviceName.isNotEmpty() || rawSavedName != null) {
+            reopenDestination()
+        }
+    }
+
+    override fun teardown() {
+        onDetached()
         scope.cancel()
     }
 

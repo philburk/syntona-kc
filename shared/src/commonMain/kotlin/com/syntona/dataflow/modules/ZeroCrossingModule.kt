@@ -82,6 +82,14 @@ class ZeroCrossingModule : Module("zeroCrossing"), EngineAware {
         }
     }
 
+    override fun onDetached() {
+        if (detector.isStartRequired && detector.synthesisEngine != null) detector.stop()
+    }
+
+    override fun onReattached() {
+        if (detector.isStartRequired && detector.synthesisEngine != null) detector.start()
+    }
+
     override fun teardown() {
         detector.onZeroCrossing = null
         detector.stop()

@@ -15,26 +15,46 @@ class DeleteModulesCommand(
     private val savedPositions: Map<Module, Offset>,
     private val savedConnections: List<GraphState.UIConnection>
 ) : SyntonaCommand {
-    override val isUndoable = true
+    override val isUndoable: Boolean
+        get() = removed.isNotEmpty()
+
+    override val undoScope: Any
+        get() = graphState.undoScopeKey()
 
     private var removed: List<Module> = emptyList()
 
     override fun execute() {
-        removed = modules.filter { graphState.canDeleteModule(it) }
+        val toRemove = modules.distinct().filter { it in graphState.modules && graphState.canDeleteModule(it) }
+        if (toRemove.isEmpty()) {
+            removed = emptyList()
+            return
+        }
+        removed = toRemove
         graphState.removeModulesDirectly(removed, tearDown = false)
-        graphState.detachedModules.addAll(removed)
+        graphState.detachModules(removed)
     }
 
     override fun undo() {
-        graphState.detachedModules.removeAll(removed)
-        removed.forEach { module ->
-            graphState.addModuleDirectly(module, savedPositions[module] ?: Offset.Zero)
+        if (removed.isEmpty()) return
+        val toRestore = removed
+        removed = emptyList()
+        graphState.reattachModules(toRestore)
+        toRestore.forEach { module ->
+            if (module !in graphState.modules) {
+                graphState.addModuleDirectly(module, savedPositions[module] ?: Offset.Zero)
+            }
         }
         savedConnections.forEach { conn ->
-            graphState.connectDirectly(conn.output, conn.input)
+            if (conn.output.module in graphState.modules &&
+                conn.input.module in graphState.modules &&
+                conn.output in conn.output.module.outputs &&
+                conn.input in conn.input.module.inputs
+            ) {
+                graphState.connectDirectly(conn.output, conn.input)
+            }
         }
-        removed.forEach { graphState.selectModule(it) }
-        removed = emptyList()
+        toRestore.forEach { graphState.selectModule(it) }
+        graphState.markChanged()
     }
 
     override fun discard() {

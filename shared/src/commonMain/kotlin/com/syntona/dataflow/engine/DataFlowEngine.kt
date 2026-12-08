@@ -11,20 +11,31 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-open class DataFlowEngine(private val scope: CoroutineScope) {
+open class DataFlowEngine(
+    private val scope: CoroutineScope,
+    private val maxHistorySize: Int = DEFAULT_MAX_HISTORY_SIZE
+) {
 
-    private val commandChannel = Channel<SyntonaCommand>(Channel.UNLIMITED)
+    private data class QueuedCommand(val command: SyntonaCommand, val undoScope: Any?)
+
+    private class HistoryStacks {
+        val undoStack = ArrayDeque<SyntonaCommand>()
+        val redoStack = ArrayDeque<SyntonaCommand>()
+    }
+
+    private val defaultUndoScope = Any()
+    private val commandChannel = Channel<QueuedCommand>(Channel.UNLIMITED)
     // Access only from within the engine coroutine
     private val scheduledQueue = ScheduledQueue<ScheduledEvent>()
-    private val undoStack = ArrayDeque<SyntonaCommand>()
-    private val redoStack = ArrayDeque<SyntonaCommand>()
+    private val historyByScope = mutableMapOf<Any, HistoryStacks>()
+    private var lastActiveScope: Any = defaultUndoScope
 
     init {
         scope.launch { runLoop() }
     }
 
-    fun post(command: SyntonaCommand) {
-        commandChannel.trySend(command)
+    fun post(command: SyntonaCommand, undoScope: Any? = command.undoScope) {
+        commandChannel.trySend(QueuedCommand(command, undoScope))
     }
 
     // Must only be called from within the engine coroutine (e.g., from module execute() or event fire())
@@ -34,33 +45,57 @@ open class DataFlowEngine(private val scope: CoroutineScope) {
         return event
     }
 
-    fun clearHistory() {
-        post(object : SyntonaCommand {
-            override val isUndoable = false
-            override fun execute() { discardAll(undoStack); discardAll(redoStack) }
-            override fun undo() {}
-        })
-    }
-
-    fun undo() {
+    fun clearHistory(undoScope: Any? = null) {
         post(object : SyntonaCommand {
             override val isUndoable = false
             override fun execute() {
-                val cmd = undoStack.removeLastOrNull() ?: return
-                cmd.undo()
-                redoStack.addLast(cmd)
+                if (undoScope == null) {
+                    val allStacks = historyByScope.values.toList()
+                    historyByScope.clear()
+                    for (stacks in allStacks) {
+                        discardAll(stacks.undoStack)
+                        discardAll(stacks.redoStack)
+                    }
+                    lastActiveScope = defaultUndoScope
+                } else {
+                    historyByScope.remove(undoScope)?.let { stacks ->
+                        discardAll(stacks.undoStack)
+                        discardAll(stacks.redoStack)
+                    }
+                    if (lastActiveScope == undoScope) {
+                        lastActiveScope = historyByScope.keys.lastOrNull() ?: defaultUndoScope
+                    }
+                }
             }
             override fun undo() {}
         })
     }
 
-    fun redo() {
+    fun undo(undoScope: Any? = null) {
         post(object : SyntonaCommand {
             override val isUndoable = false
             override fun execute() {
-                val cmd = redoStack.removeLastOrNull() ?: return
+                val key = undoScope ?: lastActiveScope
+                val stacks = historyByScope[key] ?: return
+                val cmd = stacks.undoStack.removeLastOrNull() ?: return
+                lastActiveScope = key
+                cmd.undo()
+                stacks.redoStack.addLast(cmd)
+            }
+            override fun undo() {}
+        })
+    }
+
+    fun redo(undoScope: Any? = null) {
+        post(object : SyntonaCommand {
+            override val isUndoable = false
+            override fun execute() {
+                val key = undoScope ?: lastActiveScope
+                val stacks = historyByScope[key] ?: return
+                val cmd = stacks.redoStack.removeLastOrNull() ?: return
+                lastActiveScope = key
                 cmd.execute()
-                if (cmd.isUndoable) undoStack.addLast(cmd)
+                if (cmd.isUndoable) pushUndo(stacks, cmd)
             }
             override fun undo() {}
         })
@@ -72,8 +107,8 @@ open class DataFlowEngine(private val scope: CoroutineScope) {
 
             // Drain all pending commands without blocking
             while (true) {
-                val cmd = commandChannel.tryReceive().getOrNull() ?: break
-                processCommand(cmd)
+                val queued = commandChannel.tryReceive().getOrNull() ?: break
+                processCommand(queued)
             }
 
             // Calculate delay until next scheduled event
@@ -86,19 +121,32 @@ open class DataFlowEngine(private val scope: CoroutineScope) {
             }
 
             // Suspend until next command arrives or timer fires
-            val cmd = withTimeoutOrNull(delayMs) { commandChannel.receive() }
-            if (cmd != null) {
-                processCommand(cmd)
+            val queued = withTimeoutOrNull(delayMs) { commandChannel.receive() }
+            if (queued != null) {
+                processCommand(queued)
             }
         }
     }
 
-    private fun processCommand(cmd: SyntonaCommand) {
+    private fun processCommand(queued: QueuedCommand) {
+        val cmd = queued.command
         // One failing command must not stop the engine, which drives playback and every UI edit
         if (!runGuarded("command ${cmd::class.simpleName}") { cmd.execute() }) return
         if (cmd.isUndoable) {
-            undoStack.addLast(cmd)
-            discardAll(redoStack)
+            val key = queued.undoScope ?: cmd.undoScope ?: defaultUndoScope
+            lastActiveScope = key
+            val stacks = historyByScope.getOrPut(key) { HistoryStacks() }
+            pushUndo(stacks, cmd)
+            discardAll(stacks.redoStack)
+        }
+    }
+
+    private fun pushUndo(stacks: HistoryStacks, cmd: SyntonaCommand) {
+        val limit = maxHistorySize.coerceAtLeast(1)
+        stacks.undoStack.addLast(cmd)
+        while (stacks.undoStack.size > limit) {
+            val evicted = stacks.undoStack.removeFirst()
+            runGuarded("discard ${evicted::class.simpleName}") { evicted.discard() }
         }
     }
 
@@ -137,6 +185,7 @@ open class DataFlowEngine(private val scope: CoroutineScope) {
     }
 
     companion object {
+        const val DEFAULT_MAX_HISTORY_SIZE = 100
         private const val MAX_WAIT_MS = 10_000L
         private const val MAX_EVENTS_PER_PASS = 4096
     }

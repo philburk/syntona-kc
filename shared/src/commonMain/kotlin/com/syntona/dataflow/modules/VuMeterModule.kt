@@ -37,6 +37,18 @@ open class VuMeterModule(
 
     override fun execute(triggerMessage: Message) {}
 
+    override fun onDetached() {
+        for (follower in followers) {
+            if (follower.synthesisEngine != null) follower.stop()
+        }
+    }
+
+    override fun onReattached() {
+        for (follower in followers) {
+            if (follower.synthesisEngine != null) follower.start()
+        }
+    }
+
     override fun teardown() {
         for (follower in followers) {
             follower.stop()

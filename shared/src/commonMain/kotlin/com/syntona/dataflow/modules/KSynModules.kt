@@ -133,6 +133,18 @@ open class UnitGeneratorModule(name: String, val unit: UnitGenerator) : Module(n
         }
     }
 
+    override fun onDetached() {
+        if (unit.isStartRequired && unit.synthesisEngine != null) {
+            unit.stop()
+        }
+    }
+
+    override fun onReattached() {
+        if (unit.isStartRequired && unit.synthesisEngine != null) {
+            unit.start()
+        }
+    }
+
     override fun teardown() {
         if (unit.isStartRequired) {
             unit.stop()
@@ -306,6 +318,21 @@ class KSynInstrumentModule(
     }
 
     override fun execute(triggerMessage: Message) {}
+
+    override fun onDetached() {
+        pendingNoteOffs.values.forEach { it.cancel() }
+        pendingNoteOffs.clear()
+        instrument.allNotesOff(SynthKSyn.synth.createTimeStamp())
+        if (instrument.isStartRequired && instrument.synthesisEngine != null) {
+            instrument.stop()
+        }
+    }
+
+    override fun onReattached() {
+        if (instrument.isStartRequired && instrument.synthesisEngine != null) {
+            instrument.start()
+        }
+    }
 
     override fun teardown() {
         pendingNoteOffs.values.forEach { it.cancel() }

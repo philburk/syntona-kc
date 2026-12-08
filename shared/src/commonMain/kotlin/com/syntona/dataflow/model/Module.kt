@@ -204,6 +204,12 @@ abstract class Module(val type: String) {
         }
     }
 
+    /** Called when this module is temporarily detached onto the undo stack. */
+    open fun onDetached() {}
+
+    /** Called when a detached module is restored to a graph on undo. */
+    open fun onReattached() {}
+
     /** Called when this module is removed from a graph. Subclasses override to cancel pending work. */
     open fun teardown() {}
 

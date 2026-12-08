@@ -9,6 +9,7 @@ class DeleteSectionCommand(
     val section: TrackSection
 ) : SyntonaCommand {
     override val isUndoable = true
+    override val undoScope: Any? get() = track.timeline.parentPatch?.graphState?.undoScopeKey()
 
     override fun execute() {
         track.removeSection(section)
@@ -32,6 +33,7 @@ class AddSectionCommand(
         private set
 
     override val isUndoable: Boolean get() = section != null
+    override val undoScope: Any? get() = track.timeline.parentPatch?.graphState?.undoScopeKey()
 
     override fun execute() {
         val existing = section

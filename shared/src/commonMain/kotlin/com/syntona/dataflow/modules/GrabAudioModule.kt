@@ -52,6 +52,14 @@ class GrabAudioModule : com.syntona.dataflow.model.Module("grabAudio") {
         }
     }
 
+    override fun onDetached() {
+        if (unit.isStartRequired && unit.synthesisEngine != null) unit.stop()
+    }
+
+    override fun onReattached() {
+        if (unit.isStartRequired && unit.synthesisEngine != null) unit.start()
+    }
+
     override fun teardown() {
         if (unit.isStartRequired) {
             unit.stop()

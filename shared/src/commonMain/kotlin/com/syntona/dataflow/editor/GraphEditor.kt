@@ -349,8 +349,9 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                             } else if (keyEvent.type == KeyEventType.KeyDown &&
                                 keyEvent.key == Key.Z &&
                                 (keyEvent.isMetaPressed || keyEvent.isCtrlPressed)) {
-                                if (keyEvent.isShiftPressed) state.engine?.redo()
-                                else state.engine?.undo()
+                                val scopeKey = state.undoScopeKey()
+                                if (keyEvent.isShiftPressed) state.engine?.redo(scopeKey)
+                                else state.engine?.undo(scopeKey)
                                 handled = true
                             }
                         }

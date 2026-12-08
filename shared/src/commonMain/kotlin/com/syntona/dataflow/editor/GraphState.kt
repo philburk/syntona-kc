@@ -76,6 +76,16 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
     var isDeserializing = false
     var parentPatch: PatchModule? = null
 
+    /** Document-level key scoping undo/redo history across this graph and all subpatches in the same document. */
+    fun undoScopeKey(): Any {
+        var patch = parentPatch ?: return this
+        while (true) {
+            val next = patch.parentPatch ?: break
+            patch = next
+        }
+        return patch.graphState
+    }
+
     var onModuleAddedCallback: ((Module) -> Unit)? = null
     var onModuleRemovedCallback: ((Module) -> Unit)? = null
     @Volatile
@@ -422,10 +432,29 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
      */
     internal val detachedModules = mutableListOf<Module>()
 
+    /** Marks [modules] as detached for undo and pauses any active background work they own. */
+    internal fun detachModules(modules: List<Module>) {
+        for (module in modules) {
+            if (detachedModules.none { it === module }) {
+                detachedModules.add(module)
+                module.onDetached()
+            }
+        }
+    }
+
+    /** Restores [modules] from the undo stack and resumes work paused during detach. */
+    internal fun reattachModules(modules: List<Module>) {
+        for (module in modules) {
+            if (detachedModules.removeAll { it === module }) {
+                module.onReattached()
+            }
+        }
+    }
+
     /** Tears down [modules] if they are still detached, and forgets them. */
     internal fun tearDownDetachedModules(modules: List<Module> = detachedModules.toList()) {
         for (module in modules) {
-            if (detachedModules.remove(module)) module.teardown()
+            if (detachedModules.removeAll { it === module }) module.teardown()
         }
     }
 

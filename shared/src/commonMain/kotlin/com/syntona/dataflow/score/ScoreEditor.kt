@@ -592,7 +592,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     fun postCommand(command: SyntonaCommand) {
         val engine = state.engine ?: module.getEngine()
         if (engine != null) {
-            engine.post(command)
+            engine.post(command, state.undoScopeKey())
             if (module.isPlaying) {
                 engine.post(object : SyntonaCommand {
                     override val isUndoable = false

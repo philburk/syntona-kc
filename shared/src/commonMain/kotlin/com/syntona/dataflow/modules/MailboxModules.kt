@@ -27,6 +27,14 @@ class SendModule : Module("send") {
         }
     }
 
+    override fun onDetached() {
+        MailboxManager.unregisterSend(this, name)
+    }
+
+    override fun onReattached() {
+        MailboxManager.registerSend(this, name)
+    }
+
     override fun teardown() {
         MailboxManager.unregisterSend(this, name)
         super.teardown()
@@ -56,6 +64,14 @@ class ReceiveModule : Module("receive") {
 
     override fun execute(triggerMessage: Message) {
         // No input jacks to trigger execution natively
+    }
+
+    override fun onDetached() {
+        MailboxManager.unregisterReceive(this, name)
+    }
+
+    override fun onReattached() {
+        MailboxManager.registerReceive(this, name)
     }
 
     override fun teardown() {

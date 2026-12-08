@@ -99,6 +99,16 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         tracks.toList().forEach { it.setEngine(engine) }
     }
 
+    override fun onDetached() {
+        stopRecording(ScoreClock.now())
+        stopPlayback(ScoreClock.now())
+        tracks.toList().forEach { it.onDetached() }
+    }
+
+    override fun onReattached() {
+        tracks.toList().forEach { it.onReattached() }
+    }
+
     override fun teardown() {
         stopRecording(ScoreClock.now())
         stopPlayback(ScoreClock.now())

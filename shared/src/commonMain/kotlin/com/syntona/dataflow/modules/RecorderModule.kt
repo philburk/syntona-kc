@@ -244,6 +244,19 @@ class RecorderModule : Module("recorder"), EngineAware {
         }
     }
 
+    override fun onDetached() {
+        replenishEvent?.cancel()
+        replenishEvent = null
+        pendingStopEvent?.cancel()
+        pendingStopEvent = null
+        unit.pause()
+        if (unit.isStartRequired && unit.synthesisEngine != null) unit.stop()
+    }
+
+    override fun onReattached() {
+        if (unit.isStartRequired && unit.synthesisEngine != null) unit.start()
+    }
+
     override fun teardown() {
         replenishEvent?.cancel()
         replenishEvent = null

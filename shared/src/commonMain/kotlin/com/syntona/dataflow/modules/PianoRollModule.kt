@@ -74,6 +74,10 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
         }
     }
 
+    override fun onDetached() {
+        stopPlayback(ScoreClock.now())
+    }
+
     override fun teardown() {
         stopPlayback(ScoreClock.now())
         super.teardown()
