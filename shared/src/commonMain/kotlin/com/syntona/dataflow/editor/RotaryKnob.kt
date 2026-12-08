@@ -117,7 +117,8 @@ fun RotaryKnob(
         )
 
         // Value arc
-        val crossesZero = valueRange.start < 0f && valueRange.endInclusive > 0f
+        val crossesZero = minOf(valueRange.start, valueRange.endInclusive) < 0f &&
+            maxOf(valueRange.start, valueRange.endInclusive) > 0f
         if (crossesZero) {
             val zeroFraction = com.syntona.dataflow.model.ExponentialTaper.valueToFraction(
                 0.0,

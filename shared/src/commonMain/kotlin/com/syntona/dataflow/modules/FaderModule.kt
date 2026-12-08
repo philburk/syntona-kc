@@ -32,7 +32,9 @@ class FaderModule : Module("fader") {
 
     fun setValue(newValue: Double, time: ScoreTime = ScoreClock.now()) {
         val rounded = if (valueIn.isInteger) kotlin.math.round(newValue) else newValue
-        value = rounded.coerceIn(valueIn.min, valueIn.max)
+        val low = minOf(valueIn.min, valueIn.max)
+        val high = maxOf(valueIn.min, valueIn.max)
+        value = rounded.coerceIn(low, high)
         output.send(Message.FloatValue(time, value))
     }
 
