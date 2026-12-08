@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +36,9 @@ fun MdiDesktop(
     background: @Composable () -> Unit = {}
 ) {
     val density = LocalDensity.current
-    mdiState.updateDensity(density.density)
+    LaunchedEffect(mdiState, density.density) {
+        mdiState.updateDensity(density.density)
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -63,7 +66,9 @@ fun MdiDesktop(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             mdiState.windows.filter { it.minimized }.forEach { window ->
-                MdiMinimizedBar(window, mdiState)
+                key(window.id) {
+                    MdiMinimizedBar(window, mdiState)
+                }
             }
         }
     }

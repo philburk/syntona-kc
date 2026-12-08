@@ -402,6 +402,7 @@ fun App(
 
         val mdiState = remember {
             MdiState().also { mdi ->
+                mdi.updateDensity(appDensity)
                 val document = DocumentState(rootPatch)
                 val rootWindow = MdiWindowInfo(
                     id = rootPatch,

@@ -200,7 +200,15 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
     val colors = LocalGraphColors.current
     val mdiState = LocalMdiState.current
     val focusRequester = remember { FocusRequester() }
-    state.requestFocus = { focusRequester.requestFocus() }
+    DisposableEffect(state, focusRequester) {
+        val callback: () -> Unit = { focusRequester.requestFocus() }
+        state.requestFocus = callback
+        onDispose {
+            if (state.requestFocus === callback) {
+                state.requestFocus = null
+            }
+        }
+    }
     val layoutPruneKey = state.modules.map { it to (it.inputs.size + it.outputs.size) }
     LaunchedEffect(state, layoutPruneKey) {
         state.pruneOrphanedLayoutEntries()
@@ -440,49 +448,51 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                 // Draw Modules — add cases here for modules with custom layouts
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                     state.modules.forEach { module ->
-                        when (module) {
-                            is NumberModule -> NumberModuleNode(module, state)
-                            is EquationModule -> EquationModuleNode(module, state)
-                            is ScaleModule -> {
-                                if (module.isEditable) ScaleModuleNode(module, state)
-                                else ModuleNode(module, state)
+                        key(module) {
+                            when (module) {
+                                is NumberModule -> NumberModuleNode(module, state)
+                                is EquationModule -> EquationModuleNode(module, state)
+                                is ScaleModule -> {
+                                    if (module.isEditable) ScaleModuleNode(module, state)
+                                    else ModuleNode(module, state)
+                                }
+                                is FaderModule -> FaderModuleNode(module, state)
+                                is KnobModule -> KnobModuleNode(module, state)
+                                is XyPadModule -> XyPadModuleNode(module, state)
+                                is PatchModule -> PatchModuleNode(module, state)
+                                is StepValueModule -> StepValueModuleNode(module, state)
+                                is MixerModule -> MixerModuleNode(module, state)
+                                is ModuloSelectModule -> ModuleNode(module, state, headerColor = colors.headerSequence)
+                                is StepperModule -> ModuleNode(module, state, headerColor = colors.headerSequence)
+                                is InputModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                                is CommandModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                                is OutputModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                                is MidiJackInModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                                is MidiJackOutModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                                is AudioInputModule -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
+                                is AudioOutputModule -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
+                                is AudioOutput2Module -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
+                                is ScopeModule -> ScopeModuleNode(module, state)
+                                is VuMeterModule -> VuMeterModuleNode(module, state)
+                                is KeyboardModule -> KeyboardModuleNode(module, state)
+                                is CommentModule -> CommentModuleNode(module, state)
+                                is EnvSegModule -> EnvSegModuleNode(module, state)
+                                is PianoRollModule -> PianoRollModuleNode(module, state)
+                                is ScoreModule -> ScoreModuleNode(module, state)
+                                is KeyMatchModule -> KeyMatchModuleNode(module, state)
+                                is MatchControlModule -> MatchControlModuleNode(module, state)
+                                is MatchControlSequentialModule -> MatchControlSequentialModuleNode(module, state)
+                                is MatchNoteOnModule -> MatchNoteOnModuleNode(module, state)
+                                is MatchNoteOnSequentialModule -> MatchNoteOnSequentialModuleNode(module, state)
+                                is GlowModule -> GlowModuleNode(module, state)
+                                is FlashModule -> FlashModuleNode(module, state)
+                                is SendModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                                is ReceiveModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
+                                is TimelineModule -> TimelineModuleNode(module, state)
+                                is MidiInModule -> MidiInModuleNode(module, state)
+                                is MidiOutModule -> MidiOutModuleNode(module, state)
+                                else -> ModuleNode(module, state)
                             }
-                            is FaderModule -> FaderModuleNode(module, state)
-                            is KnobModule -> KnobModuleNode(module, state)
-                            is XyPadModule -> XyPadModuleNode(module, state)
-                            is PatchModule -> PatchModuleNode(module, state)
-                            is StepValueModule -> StepValueModuleNode(module, state)
-                            is MixerModule -> MixerModuleNode(module, state)
-                            is ModuloSelectModule -> ModuleNode(module, state, headerColor = colors.headerSequence)
-                            is StepperModule -> ModuleNode(module, state, headerColor = colors.headerSequence)
-                            is InputModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
-                            is CommandModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
-                            is OutputModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
-                            is MidiJackInModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
-                            is MidiJackOutModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
-                            is AudioInputModule -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
-                            is AudioOutputModule -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
-                            is AudioOutput2Module -> ModuleNode(module, state, headerColor = colors.headerAudio, label = module.name)
-                            is ScopeModule -> ScopeModuleNode(module, state)
-                            is VuMeterModule -> VuMeterModuleNode(module, state)
-                            is KeyboardModule -> KeyboardModuleNode(module, state)
-                            is CommentModule -> CommentModuleNode(module, state)
-                            is EnvSegModule -> EnvSegModuleNode(module, state)
-                            is PianoRollModule -> PianoRollModuleNode(module, state)
-                            is ScoreModule -> ScoreModuleNode(module, state)
-                            is KeyMatchModule -> KeyMatchModuleNode(module, state)
-                            is MatchControlModule -> MatchControlModuleNode(module, state)
-                            is MatchControlSequentialModule -> MatchControlSequentialModuleNode(module, state)
-                            is MatchNoteOnModule -> MatchNoteOnModuleNode(module, state)
-                            is MatchNoteOnSequentialModule -> MatchNoteOnSequentialModuleNode(module, state)
-                            is GlowModule -> GlowModuleNode(module, state)
-                            is FlashModule -> FlashModuleNode(module, state)
-                            is SendModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
-                            is ReceiveModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
-                            is TimelineModule -> TimelineModuleNode(module, state)
-                            is MidiInModule -> MidiInModuleNode(module, state)
-                            is MidiOutModule -> MidiOutModuleNode(module, state)
-                            else -> ModuleNode(module, state)
                         }
                     }
                 }
@@ -4782,7 +4792,7 @@ fun TrackHeaderView(
                     ),
                     cursorBrush = SolidColor(Color.White),
                     singleLine = true,
-                    modifier = Modifier.weight(1f).padding(end = 2.dp)
+                    modifier = Modifier.weight(1f).padding(end = 2.dp).onKeyEvent { true }
                 )
             }
             Text(
