@@ -42,11 +42,22 @@ object JSynSourceExporter {
      * Returns the class names of unit generators in [patch] that are only in KSyn,
      * so the exported JSyn code will not compile.
      */
-    fun findKSynOnlyUnits(patch: PatchModule): List<String> =
-        patch.graphState.modules.filterIsInstance<UnitGeneratorModule>()
+    fun findKSynOnlyUnits(patch: PatchModule): List<String> {
+        val units = patch.graphState.modules.filterIsInstance<UnitGeneratorModule>()
             .mapNotNull { it.unit::class.simpleName }
             .filter { it in KSYN_ONLY_UNITS }
-            .distinct()
+            .toMutableList()
+        if (patch !is PolyPatchModule) {
+            val hasPitchToFrequency = patch.graphState.modules.any {
+                it is PitchToFrequencyModule ||
+                    (it is UnitGeneratorModule && it.unit is com.softsynth.ksyn.unitgen.PitchToFrequency)
+            }
+            if (hasPitchToFrequency) {
+                units.add("PitchToFrequency")
+            }
+        }
+        return units.distinct()
+    }
 
     fun export(patch: PatchModule, rawClassName: String, packageName: String = "com.jsyn.instruments"): String {
         val className = SourceExporter.sanitizeClassName(rawClassName)
@@ -64,8 +75,8 @@ object JSynSourceExporter {
 
         for (module in patch.graphState.modules) {
             if (module is UnitGeneratorModule) {
-                // In JSyn UnitVoice, we BYPASS PitchToFrequency because JSyn instruments use frequency directly!
-                if (isPoly && module.unit is com.softsynth.ksyn.unitgen.PitchToFrequency) {
+                // JSyn instruments use frequency directly (poly voices) and JSyn has no PitchToFrequency unit.
+                if (module.unit is com.softsynth.ksyn.unitgen.PitchToFrequency) {
                     continue
                 }
                 val baseVar = SourceExporter.sanitizeIdentifier(module.name)
@@ -111,6 +122,25 @@ object JSynSourceExporter {
             usedVarNames = usedVarNames,
             resolveTarget = { mod, jack -> resolveInputEndpoint(mod, jack, unitMap, envSegMap) }
         )
+
+        val audioOutputVarMap = if (!isPoly) {
+            audioOutputs.associateWith { outputMod ->
+                SourceExporter.makeUniqueVar(SourceExporter.sanitizeIdentifier(outputMod.name), usedVarNames)
+                    .also { usedVarNames.add(it) }
+            }
+        } else {
+            emptyMap()
+        }
+        val stereoOutputVar = if (!isPoly && isStereoPatch) {
+            SourceExporter.makeUniqueVar("output", usedVarNames).also { usedVarNames.add(it) }
+        } else {
+            null
+        }
+        val twoInDualOutVar = if (isStereoPatch) {
+            SourceExporter.makeUniqueVar("twoInDualOut", usedVarNames).also { usedVarNames.add(it) }
+        } else {
+            null
+        }
 
         val outputSources = SourceExporter.resolveOutputSources(patch, audioOutputs, usedVarNames) { mod, jack ->
             resolveOutputEndpoint(mod, jack, unitMap, envSegMap)
@@ -167,7 +197,7 @@ object JSynSourceExporter {
         sb.appendLine()
 
         sb.appendLine("/**")
-        sb.appendLine(" * Exported from Syntona patch: ${patch.name}")
+        sb.appendLine(" * Exported from Syntona patch: ${SourceExporter.escapeDocComment(patch.name)}")
         sb.appendLine(" *")
         val commentLines = SourceExporter.formatPatchComments(patch)
         if (commentLines.isNotEmpty()) {
@@ -223,8 +253,8 @@ object JSynSourceExporter {
         for (mix in outputMixes) {
             sb.appendLine("    private PassThrough ${mix.mixVarName};")
         }
-        if (isStereoPatch) {
-            sb.appendLine("    private TwoInDualOut twoInDualOut;")
+        if (twoInDualOutVar != null) {
+            sb.appendLine("    private TwoInDualOut $twoInDualOutVar;")
         }
         sb.appendLine()
 
@@ -238,11 +268,11 @@ object JSynSourceExporter {
         }
         if (!isPoly) {
             for (outputMod in audioOutputs) {
-                val propName = SourceExporter.sanitizeIdentifier(outputMod.name)
+                val propName = audioOutputVarMap.getValue(outputMod)
                 sb.appendLine("    public UnitOutputPort $propName;")
             }
-            if (isStereoPatch) {
-                sb.appendLine("    public UnitOutputPort output;")
+            if (stereoOutputVar != null) {
+                sb.appendLine("    public UnitOutputPort $stereoOutputVar;")
             }
         }
         sb.appendLine()
@@ -271,8 +301,8 @@ object JSynSourceExporter {
         for (mix in outputMixes) {
             sb.appendLine("        add(${mix.mixVarName} = new PassThrough());")
         }
-        if (isStereoPatch) {
-            sb.appendLine("        add(twoInDualOut = new TwoInDualOut());")
+        if (twoInDualOutVar != null) {
+            sb.appendLine("        add($twoInDualOutVar = new TwoInDualOut());")
         }
         sb.appendLine()
 
@@ -296,6 +326,9 @@ object JSynSourceExporter {
 
         // Wiring connections
         sb.appendLine("        // Wire connections")
+        if (!isPoly && p2fModules.isNotEmpty()) {
+            sb.appendLine("        // Note: PitchToFrequency is not available in JSyn and was omitted.")
+        }
         for (conn in connections) {
             val outMod = conn.output.module
             val inMod = conn.input.module
@@ -305,8 +338,8 @@ object JSynSourceExporter {
                 continue
             }
 
-            // In JSyn voice export, skip connections to/from PitchToFrequency
-            if (isPoly && (outMod in p2fModules || inMod in p2fModules)) {
+            // Skip connections to/from PitchToFrequency (bypassed in poly, omitted in non-poly)
+            if (outMod in p2fModules || inMod in p2fModules) {
                 continue
             }
 
@@ -344,16 +377,16 @@ object JSynSourceExporter {
                 }
             }
         }
-        if (isStereoPatch) {
+        if (twoInDualOutVar != null) {
             val output2Mod = audioOutputs2.first()
             val in0Conns = connections.filter { it.input.module === output2Mod && it.input.name == "in0" }
             for (conn in in0Conns) {
                 val source = resolveOutputEndpoint(conn.output.module, conn.output, unitMap, envSegMap)
                 if (source != null) {
                     if (source.partIndex == 0) {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(twoInDualOut.inputA);")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect($twoInDualOutVar.inputA);")
                     } else {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, twoInDualOut.inputA, 0);")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, $twoInDualOutVar.inputA, 0);")
                     }
                 }
             }
@@ -362,9 +395,9 @@ object JSynSourceExporter {
                 val source = resolveOutputEndpoint(conn.output.module, conn.output, unitMap, envSegMap)
                 if (source != null) {
                     if (source.partIndex == 0) {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(twoInDualOut.inputB);")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect($twoInDualOutVar.inputB);")
                     } else {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, twoInDualOut.inputB, 0);")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, $twoInDualOutVar.inputB, 0);")
                     }
                 }
             }
@@ -392,14 +425,15 @@ object JSynSourceExporter {
             sb.appendLine()
 
             for (info in customInputs) {
+                val portLabel = SourceExporter.escapeStringLiteral(info.portName, isKotlin = false)
                 if (info.passThroughVarName != null) {
-                    sb.appendLine("        addPort(${info.varName} = ${info.passThroughVarName}.input, \"${info.portName}\");")
+                    sb.appendLine("        addPort(${info.varName} = ${info.passThroughVarName}.input, \"$portLabel\");")
                 } else if (info.targets.size == 1) {
                     val target = info.targets[0]
                     val accessor = if (target.partIndex == 0) "${target.varName}.${target.portName}" else "${target.varName}.${target.portName}.getPart(${target.partIndex})"
-                    sb.appendLine("        addPort(${info.varName} = $accessor, \"${info.portName}\");")
+                    sb.appendLine("        addPort(${info.varName} = $accessor, \"$portLabel\");")
                 } else {
-                    sb.appendLine("        addPort(${info.varName} = new UnitInputPort(\"${info.portName}\"), \"${info.portName}\");")
+                    sb.appendLine("        addPort(${info.varName} = new UnitInputPort(\"$portLabel\"), \"$portLabel\");")
                 }
             }
             if (customInputs.isNotEmpty()) {
@@ -407,37 +441,41 @@ object JSynSourceExporter {
             }
         } else {
             for (info in customInputs) {
+                val portLabel = SourceExporter.escapeStringLiteral(info.portName, isKotlin = false)
                 if (info.passThroughVarName != null) {
-                    sb.appendLine("        addPort(${info.varName} = ${info.passThroughVarName}.input, \"${info.portName}\");")
+                    sb.appendLine("        addPort(${info.varName} = ${info.passThroughVarName}.input, \"$portLabel\");")
                 } else if (info.targets.size == 1) {
                     val target = info.targets[0]
                     val accessor = if (target.partIndex == 0) "${target.varName}.${target.portName}" else "${target.varName}.${target.portName}.getPart(${target.partIndex})"
-                    sb.appendLine("        addPort(${info.varName} = $accessor, \"${info.portName}\");")
+                    sb.appendLine("        addPort(${info.varName} = $accessor, \"$portLabel\");")
                 } else {
-                    sb.appendLine("        addPort(${info.varName} = new UnitInputPort(\"${info.portName}\"), \"${info.portName}\");")
+                    sb.appendLine("        addPort(${info.varName} = new UnitInputPort(\"$portLabel\"), \"$portLabel\");")
                 }
             }
             for (outputMod in audioOutputs) {
-                val propName = SourceExporter.sanitizeIdentifier(outputMod.name)
+                val propName = audioOutputVarMap.getValue(outputMod)
+                val outLabel = SourceExporter.escapeStringLiteral(outputMod.name, isKotlin = false)
                 val accessor = outputAccessor(outputMod)
                 if (accessor != null) {
                     sb.appendLine("        $propName = $accessor;")
                 } else {
-                    sb.appendLine("        $propName = new UnitOutputPort(\"${outputMod.name}\");")
+                    sb.appendLine("        $propName = new UnitOutputPort(\"$outLabel\");")
                 }
-                sb.appendLine("        addPort($propName, \"${outputMod.name}\");")
+                sb.appendLine("        addPort($propName, \"$outLabel\");")
             }
-            if (isStereoPatch) {
-                sb.appendLine("        output = twoInDualOut.output;")
-                sb.appendLine("        addPort(output, \"output\");")
+            if (stereoOutputVar != null && twoInDualOutVar != null) {
+                sb.appendLine("        $stereoOutputVar = $twoInDualOutVar.output;")
+                sb.appendLine("        addPort($stereoOutputVar, \"$stereoOutputVar\");")
             }
             sb.appendLine()
         }
 
         // Export envelopes. A voice only exposes the ports defined by its input modules.
         if (!isPoly) {
+            val usedPrefixes = mutableSetOf<String>()
             for (env in envelopes) {
-                val prefix = if (env.varName.contains("amp", ignoreCase = true)) "Amp" else "Env"
+                val basePrefix = if (env.varName.contains("amp", ignoreCase = true)) "Amp" else "Env"
+                val prefix = SourceExporter.makeUniqueVar(basePrefix, usedPrefixes).also { usedPrefixes.add(it) }
                 sb.appendLine("        ${env.varName}.export(this, \"$prefix\");")
             }
             sb.appendLine()
@@ -635,8 +673,8 @@ object JSynSourceExporter {
 
             sb.appendLine("    @Override")
             sb.appendLine("    public UnitOutputPort getOutput() {")
-            if (isStereoPatch) {
-                sb.appendLine("        return twoInDualOut.output;")
+            if (twoInDualOutVar != null) {
+                sb.appendLine("        return $twoInDualOutVar.output;")
             } else {
                 val outAccessor = outputAccessor(audioOutputs.firstOrNull())
                 if (outAccessor != null) {

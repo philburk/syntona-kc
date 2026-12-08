@@ -13,8 +13,10 @@ import com.syntona.dataflow.modules.ChebyshevOscModule
 import com.syntona.dataflow.modules.FaderModule
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PianoRollModule
+import com.syntona.dataflow.modules.PitchToFrequencyModule
 import com.syntona.dataflow.modules.PolyPatchModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
 import kotlin.test.Test
@@ -1116,5 +1118,190 @@ class SourceExporterTest {
             assertTrue(allocateAt >= 0, "$language export never allocates the delay:\n$code")
             assertTrue(allocateAt < limitsAt, "$language allocates after the port limits:\n$code")
         }
+    }
+
+    @Test
+    fun testFormatDoubleSpecialValues() {
+        assertEquals("0.0", SourceExporter.formatDouble(Double.NaN))
+        assertEquals("Double.MAX_VALUE", SourceExporter.formatDouble(Double.POSITIVE_INFINITY))
+        assertEquals("-Double.MAX_VALUE", SourceExporter.formatDouble(Double.NEGATIVE_INFINITY))
+    }
+
+    @Test
+    fun testExportEscapesPatchNameCommentsAndPortNames() {
+        val patch = PatchModule("bad */ /* \n name")
+        val inMod = AudioInputModule().apply { name = "in\"\\ \n \$price" }
+        val outMod = AudioOutputModule().apply { name = "out\"\\ \n \$total" }
+        val commentMod = com.syntona.dataflow.modules.CommentModule().apply { text = "/* nested */ note" }
+        val filterMod = UnitGeneratorModule("lowPass", com.softsynth.ksyn.unitgen.FilterLowPass())
+        for (m in listOf(inMod, filterMod, outMod, commentMod)) {
+            patch.graphState.addModule(m, androidx.compose.ui.geometry.Offset.Zero)
+        }
+        patch.graphState.connect(inMod.output, filterMod.inputs.first { it.name == "in" })
+        patch.graphState.connect(filterMod.outputs.first { it.name == "out" }, outMod.input)
+
+        val ksynCode = KSynSourceExporter.export(patch, "EscapedPatch", packageName = "com.example.\$pkg")
+        assertTrue(ksynCode.contains(" * Exported from Syntona patch: bad * / / *   name"), ksynCode)
+        assertTrue(ksynCode.contains(" * / * nested * / note"), ksynCode)
+        assertTrue(ksynCode.contains("\"In\\\"\\\\ \\n \\\$price\""), ksynCode)
+        assertTrue(ksynCode.contains("\"out\\\"\\\\ \\n \\\$total\""), ksynCode)
+
+        val jsynCode = JSynSourceExporter.export(patch, "EscapedPatch")
+        assertTrue(jsynCode.contains(" * Exported from Syntona patch: bad * / / *   name"), jsynCode)
+        assertTrue(jsynCode.contains(" * / * nested * / note"), jsynCode)
+        assertTrue(jsynCode.contains("\"In\\\"\\\\ \\n \$price\""), jsynCode)
+        assertTrue(jsynCode.contains("\"out\\\"\\\\ \\n \$total\""), jsynCode)
+    }
+
+    @Test
+    fun testNonPolyOutputAndTwoInDualOutNameCollisions() {
+        val patch = PatchModule("CollisionPatch")
+        val twoInUnit = UnitGeneratorModule("twoInDualOut", SawtoothOscillatorBL())
+        val out1 = AudioOutputModule().apply { name = "out" }
+        val out2 = AudioOutputModule().apply { name = "out" }
+        val outNamedOutput = AudioOutputModule().apply { name = "output" }
+        val stereoOut = AudioOutput2Module().apply { name = "stereo" }
+        val env1 = UnitGeneratorModule("env1", EnvelopeDAHDSR())
+        val env2 = UnitGeneratorModule("env2", EnvelopeDAHDSR())
+        for (m in listOf(twoInUnit, out1, out2, outNamedOutput, stereoOut, env1, env2)) {
+            patch.graphState.addModule(m, androidx.compose.ui.geometry.Offset.Zero)
+        }
+        patch.graphState.connect(twoInUnit.outputs.first { it.name == "out" }, out1.input)
+        patch.graphState.connect(twoInUnit.outputs.first { it.name == "out" }, out2.input)
+
+        val ksynCode = KSynSourceExporter.export(patch, "CollisionPatch")
+        assertTrue(ksynCode.contains("private val twoInDualOut = SawtoothOscillatorBL()"), ksynCode)
+        assertTrue(ksynCode.contains("private val twoInDualOut2 = TwoInDualOut()"), ksynCode)
+        assertTrue(ksynCode.contains("val out: UnitOutputPort"), ksynCode)
+        assertTrue(ksynCode.contains("val out2: UnitOutputPort"), ksynCode)
+        assertTrue(ksynCode.contains("val output: UnitOutputPort"), ksynCode)
+        assertTrue(ksynCode.contains("val output2: UnitOutputPort"), ksynCode)
+        assertTrue(ksynCode.contains("output2 = twoInDualOut2.output"), ksynCode)
+        assertTrue(ksynCode.contains("env1.export(this, \"Env\")"), ksynCode)
+        assertTrue(ksynCode.contains("env2.export(this, \"Env2\")"), ksynCode)
+
+        val jsynCode = JSynSourceExporter.export(patch, "CollisionPatch")
+        assertTrue(jsynCode.contains("private SawtoothOscillatorBL twoInDualOut;"), jsynCode)
+        assertTrue(jsynCode.contains("private TwoInDualOut twoInDualOut2;"), jsynCode)
+        assertTrue(jsynCode.contains("public UnitOutputPort out;"), jsynCode)
+        assertTrue(jsynCode.contains("public UnitOutputPort out2;"), jsynCode)
+        assertTrue(jsynCode.contains("public UnitOutputPort output;"), jsynCode)
+        assertTrue(jsynCode.contains("public UnitOutputPort output2;"), jsynCode)
+        assertTrue(jsynCode.contains("output2 = twoInDualOut2.output;"), jsynCode)
+        assertTrue(jsynCode.contains("env1.export(this, \"Env\");"), jsynCode)
+        assertTrue(jsynCode.contains("env2.export(this, \"Env2\");"), jsynCode)
+    }
+
+    @Test
+    fun testKSynPitchFanOutAndConditionalIsValueAdded() {
+        // Case 1: pitch fans out to PitchToFrequency + Add
+        val fanOutPatch = PolyPatchModule("PitchFanOut")
+        val p2f1 = PitchToFrequencyModule()
+        val add = UnitGeneratorModule("+~", com.softsynth.ksyn.unitgen.Add())
+        val osc = UnitGeneratorModule("osc", SawtoothOscillatorBL())
+        for (m in listOf(p2f1, add, osc)) {
+            fanOutPatch.graphState.addModule(m, androidx.compose.ui.geometry.Offset.Zero)
+        }
+        val pitchIn = fanOutPatch.graphState.modules.filterIsInstance<InputModule>().first { it.name == "pitch" }
+        fanOutPatch.graphState.connect(pitchIn.output, p2f1.input)
+        fanOutPatch.graphState.connect(pitchIn.output, add.inputs.first { it.name == "inA" })
+        fanOutPatch.graphState.connect(p2f1.output, osc.inputs.first { it.name == "frequency" })
+
+        val fanOutCode = KSynSourceExporter.export(fanOutPatch, "PitchFanOut")
+        assertTrue(fanOutCode.contains("private val pitchPassThrough = PassThrough()"), fanOutCode)
+        assertTrue(fanOutCode.contains("pitchPassThrough.output.connect(pitchToHz.input)"), fanOutCode)
+        assertTrue(fanOutCode.contains("pitchPassThrough.output.connect(plus.inputA)"), fanOutCode)
+        assertTrue(fanOutCode.contains("pitch = pitchPassThrough.input"), fanOutCode)
+        assertTrue(fanOutCode.contains("pitch.isValueAdded = true"), fanOutCode)
+        assertTrue(fanOutCode.contains("this.pitch.set(pitch, timeStamp)"), fanOutCode)
+
+        // Case 2: pitch connects to Add before PitchToFrequency
+        val routedPatch = PolyPatchModule("RoutedPitch")
+        val p2f2 = PitchToFrequencyModule()
+        val add2 = UnitGeneratorModule("+~", com.softsynth.ksyn.unitgen.Add())
+        val osc2 = UnitGeneratorModule("osc", SawtoothOscillatorBL())
+        for (m in listOf(p2f2, add2, osc2)) {
+            routedPatch.graphState.addModule(m, androidx.compose.ui.geometry.Offset.Zero)
+        }
+        val pitchIn2 = routedPatch.graphState.modules.filterIsInstance<InputModule>().first { it.name == "pitch" }
+        routedPatch.graphState.connect(pitchIn2.output, add2.inputs.first { it.name == "inA" })
+        routedPatch.graphState.connect(add2.outputs.first { it.name == "out" }, p2f2.input)
+        routedPatch.graphState.connect(p2f2.output, osc2.inputs.first { it.name == "frequency" })
+
+        val routedCode = KSynSourceExporter.export(routedPatch, "RoutedPitch")
+        assertTrue(routedCode.contains("pitch = plus.inputA"), routedCode)
+        assertTrue(routedCode.contains("this.pitch.set(pitch, timeStamp)"), routedCode)
+
+        // Case 3: fallback to oscillator frequency must not force pitch.isValueAdded = true
+        val noP2fPatch = PolyPatchModule("OscOnly")
+        val osc3 = UnitGeneratorModule("sawOscBL", SawtoothOscillatorBL())
+        noP2fPatch.graphState.addModule(osc3, androidx.compose.ui.geometry.Offset.Zero)
+        val noP2fCode = KSynSourceExporter.export(noP2fPatch, "OscOnly")
+        assertTrue(noP2fCode.contains("pitch = sawOscBL.frequency"), noP2fCode)
+        assertFalse(noP2fCode.contains("pitch.isValueAdded = true"), noP2fCode)
+
+        // Case 4: internal LFO driving p2f.input with isValueAdded = false must not force pitch.isValueAdded = true
+        val lfoPatch = PolyPatchModule("LfoPitch")
+        val lfo = UnitGeneratorModule("lfo", com.softsynth.ksyn.unitgen.SineOscillator())
+        val p2fUnit = UnitGeneratorModule("pitchToHz~", PitchToFrequency())
+        val osc4 = UnitGeneratorModule("osc", SawtoothOscillatorBL())
+        for (m in listOf(lfo, p2fUnit, osc4)) {
+            lfoPatch.graphState.addModule(m, androidx.compose.ui.geometry.Offset.Zero)
+        }
+        lfoPatch.graphState.connect(lfo.outputs.first { it.name == "out" }, p2fUnit.inputs.first { it.name == "in" })
+        lfoPatch.graphState.connect(p2fUnit.outputs.first { it.name == "out" }, osc4.inputs.first { it.name == "frequency" })
+        val lfoCode = KSynSourceExporter.export(lfoPatch, "LfoPitch")
+        assertTrue(lfoCode.contains("pitch = pitchToHz.input"), lfoCode)
+        assertFalse(lfoCode.contains("pitch.isValueAdded = true"), lfoCode)
+    }
+
+    @Test
+    fun testJSynNonPolyPitchToFrequencyWarningAndOmission() {
+        val patchWithMod = PatchModule("NonPolyP2fMod").apply {
+            val p2f = PitchToFrequencyModule()
+            val osc = UnitGeneratorModule("osc", SawtoothOscillatorBL())
+            graphState.addModule(p2f, androidx.compose.ui.geometry.Offset.Zero)
+            graphState.addModule(osc, androidx.compose.ui.geometry.Offset.Zero)
+            graphState.connect(p2f.output, osc.inputs.first { it.name == "frequency" })
+        }
+        assertEquals(listOf("PitchToFrequency"), JSynSourceExporter.findKSynOnlyUnits(patchWithMod))
+        val warning = SourceExporter.exportWarningMessage(patchWithMod, forJSyn = true)
+        assertTrue(warning?.contains("PitchToFrequency is not available in JSyn") == true, "$warning")
+        assertEquals(null, SourceExporter.exportWarningMessage(patchWithMod, forJSyn = false))
+        assertFalse(JSynSourceExporter.export(patchWithMod, "NonPolyP2fMod").contains("new PitchToFrequency()"))
+
+        val patchWithUnit = PatchModule("NonPolyP2fUnit").apply {
+            val p2f = UnitGeneratorModule("pitchToHz~", PitchToFrequency())
+            graphState.addModule(p2f, androidx.compose.ui.geometry.Offset.Zero)
+        }
+        assertEquals(listOf("PitchToFrequency"), JSynSourceExporter.findKSynOnlyUnits(patchWithUnit))
+        val exportedUnitCode = JSynSourceExporter.export(patchWithUnit, "NonPolyP2fUnit")
+        assertFalse(exportedUnitCode.contains("new PitchToFrequency()"), exportedUnitCode)
+        assertTrue(exportedUnitCode.contains("PitchToFrequency is not available in JSyn"), exportedUnitCode)
+
+        val polyWithMod = PolyPatchModule("PolyP2fMod").apply {
+            graphState.addModule(PitchToFrequencyModule(), androidx.compose.ui.geometry.Offset.Zero)
+        }
+        assertTrue(JSynSourceExporter.findKSynOnlyUnits(polyWithMod).isEmpty())
+    }
+
+    @Test
+    fun testValidatePatchMarksControlOutputModuleUnsupported() {
+        val polyPatch = PolyPatchModule("ControlOutputInPoly").apply {
+            graphState.addModule(OutputModule().apply { name = "ctrlOut" }, androidx.compose.ui.geometry.Offset.Zero)
+        }
+        val result = SourceExporter.validatePatch(polyPatch)
+        assertTrue(result.unsupportedModules.any { it is OutputModule }, "${result.unsupportedModules}")
+    }
+
+    @Test
+    fun testResolveJackPortNameUsesNumPartsAndPartIndex() {
+        val osc = SawtoothOscillatorBL()
+        val singlePartJack = AudioInputJack("cutoff2", UnitGeneratorModule("osc", osc), osc.frequency, partIndex = 0)
+        assertEquals(Pair("cutoff2", 0), SourceExporter.resolveJackPortName(singlePartJack))
+
+        val mixer = com.softsynth.ksyn.unitgen.MixerMonoRamped(2)
+        val multiPartJack = AudioInputJack("in1", UnitGeneratorModule("mix", mixer), mixer.input, partIndex = 1)
+        assertEquals(Pair("input", 1), SourceExporter.resolveJackPortName(multiPartJack))
     }
 }

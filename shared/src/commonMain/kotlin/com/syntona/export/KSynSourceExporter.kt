@@ -50,11 +50,6 @@ object KSynSourceExporter {
         val isSink = SourceExporter.findSinkInput(patch) != null
         if (isSink) usedVarNames.add(SourceExporter.SINK_INPUT_VAR)
 
-        // Find pitchToHz if it was PitchToFrequencyModule or a UnitGeneratorModule
-        val p2fModules = patch.graphState.modules.filter {
-            it is PitchToFrequencyModule || (it is UnitGeneratorModule && it.unit is com.softsynth.ksyn.unitgen.PitchToFrequency)
-        }
-
         for (module in patch.graphState.modules) {
             if (module is UnitGeneratorModule) {
                 val baseVar = SourceExporter.sanitizeIdentifier(module.name)
@@ -114,6 +109,25 @@ object KSynSourceExporter {
             resolveTarget = { mod, jack -> resolveInputEndpoint(mod, jack, unitMap, p2fVarMap, envSegMap) }
         )
 
+        val audioOutputVarMap = if (!isPoly) {
+            audioOutputs.associateWith { outputMod ->
+                SourceExporter.makeUniqueVar(SourceExporter.sanitizeIdentifier(outputMod.name), usedVarNames)
+                    .also { usedVarNames.add(it) }
+            }
+        } else {
+            emptyMap()
+        }
+        val stereoOutputVar = if (!isPoly && isStereoPatch) {
+            SourceExporter.makeUniqueVar("output", usedVarNames).also { usedVarNames.add(it) }
+        } else {
+            null
+        }
+        val twoInDualOutVar = if (isStereoPatch) {
+            SourceExporter.makeUniqueVar("twoInDualOut", usedVarNames).also { usedVarNames.add(it) }
+        } else {
+            null
+        }
+
         val outputSources = SourceExporter.resolveOutputSources(patch, audioOutputs, usedVarNames) { mod, jack ->
             resolveOutputEndpoint(mod, jack, unitMap, p2fVarMap, envSegMap)
         }
@@ -124,11 +138,24 @@ object KSynSourceExporter {
             val sources = outputSources[outputModule] ?: return null
             sources.mixVarName?.let { return "$it.output" }
             val source = sources.sources.firstOrNull() ?: return null
-            return if (source.partIndex == 0) "${source.varName}.${source.portName}"
-            else "${source.varName}.${source.portName}[${source.partIndex}]"
+            return ksynAccessor(source)
         }
 
-        // The amplitude port may fan out to several units through a PassThrough.
+        // Pitch and amplitude ports may each fan out to several units through a PassThrough.
+        val pitchInputMod = voiceInputs["pitch"]
+        val pitchConns = if (isPoly) {
+            patch.graphState.connections.filter { it.output.module === pitchInputMod }
+        } else {
+            emptyList()
+        }
+        val pitchFanOut = if (isPoly) {
+            val pitchRange = pitchInputMod?.takeIf { it.hasValue }?.let { Triple(it.defaultMin, it.defaultValue, it.defaultMax) }
+            SourceExporter.resolveVoicePortFanOut(pitchConns, "pitch", usedVarNames, pitchRange) { mod, jack ->
+                resolveInputEndpoint(mod, jack, unitMap, p2fVarMap, envSegMap)
+            }
+        } else null
+        val pitchPassThrough = pitchFanOut?.passThroughVarName
+
         val ampInputMod = voiceInputs["amplitude"]
         val amplitudeFanOut = if (isPoly) {
             val ampConns = patch.graphState.connections.filter { it.output.module === ampInputMod }
@@ -159,7 +186,7 @@ object KSynSourceExporter {
 
         // Class documentation
         sb.appendLine("/**")
-        sb.appendLine(" * Exported from Syntona patch: ${patch.name}")
+        sb.appendLine(" * Exported from Syntona patch: ${SourceExporter.escapeDocComment(patch.name)}")
         sb.appendLine(" *")
         val commentLines = SourceExporter.formatPatchComments(patch)
         if (commentLines.isNotEmpty()) {
@@ -193,37 +220,36 @@ object KSynSourceExporter {
                 sb.appendLine("    private val ${info.passThroughVarName} = PassThrough()")
             }
         }
+        if (pitchPassThrough != null) {
+            sb.appendLine("    private val $pitchPassThrough = PassThrough()")
+        }
         if (ampPassThrough != null) {
             sb.appendLine("    private val $ampPassThrough = PassThrough()")
         }
         for (mix in outputMixes) {
             sb.appendLine("    private val ${mix.mixVarName} = PassThrough()")
         }
-        if (isStereoPatch) {
-            sb.appendLine("    private val twoInDualOut = TwoInDualOut()")
+        if (twoInDualOutVar != null) {
+            sb.appendLine("    private val $twoInDualOutVar = TwoInDualOut()")
         }
         sb.appendLine()
 
         // Ports
-        val exportedPortNames = mutableSetOf<String>()
         if (isPoly) {
             sb.appendLine("    val pitch: UnitInputPort")
             sb.appendLine("    val amplitude: UnitInputPort")
-            exportedPortNames.add("pitch")
-            exportedPortNames.add("amplitude")
         }
         for (info in customInputs) {
             val declaration = if (info.isSinkInput) "override var" else "val"
             sb.appendLine("    $declaration ${info.varName}: UnitInputPort")
-            exportedPortNames.add(info.varName)
         }
         if (!isPoly) {
             for (outputMod in audioOutputs) {
-                val propName = SourceExporter.sanitizeIdentifier(outputMod.name)
+                val propName = audioOutputVarMap.getValue(outputMod)
                 sb.appendLine("    val $propName: UnitOutputPort")
             }
-            if (isStereoPatch) {
-                sb.appendLine("    val output: UnitOutputPort")
+            if (stereoOutputVar != null) {
+                sb.appendLine("    val $stereoOutputVar: UnitOutputPort")
             }
         }
         sb.appendLine()
@@ -246,14 +272,17 @@ object KSynSourceExporter {
                 sb.appendLine("        add(${info.passThroughVarName})")
             }
         }
+        if (pitchPassThrough != null) {
+            sb.appendLine("        add($pitchPassThrough)")
+        }
         if (ampPassThrough != null) {
             sb.appendLine("        add($ampPassThrough)")
         }
         for (mix in outputMixes) {
             sb.appendLine("        add(${mix.mixVarName})")
         }
-        if (isStereoPatch) {
-            sb.appendLine("        add(twoInDualOut)")
+        if (twoInDualOutVar != null) {
+            sb.appendLine("        add($twoInDualOutVar)")
         }
         sb.appendLine()
 
@@ -300,7 +329,10 @@ object KSynSourceExporter {
             }
         }
         val passThroughWiring = customInputs.map { it.passThroughVarName to it.targets } +
-            listOfNotNull(amplitudeFanOut?.let { it.passThroughVarName to it.targets })
+            listOfNotNull(
+                pitchFanOut?.let { it.passThroughVarName to it.targets },
+                amplitudeFanOut?.let { it.passThroughVarName to it.targets }
+            )
         for ((passThroughVarName, targets) in passThroughWiring) {
             if (passThroughVarName != null) {
                 for (target in targets) {
@@ -312,16 +344,16 @@ object KSynSourceExporter {
                 }
             }
         }
-        if (isStereoPatch) {
+        if (twoInDualOutVar != null) {
             val output2Mod = audioOutputs2.first()
             val in0Conns = connections.filter { it.input.module === output2Mod && it.input.name == "in0" }
             for (conn in in0Conns) {
                 val source = resolveOutputEndpoint(conn.output.module, conn.output, unitMap, p2fVarMap, envSegMap)
                 if (source != null) {
                     if (source.partIndex == 0) {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(twoInDualOut.inputA)")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect($twoInDualOutVar.inputA)")
                     } else {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, twoInDualOut.inputA, 0)")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, $twoInDualOutVar.inputA, 0)")
                     }
                 }
             }
@@ -330,9 +362,9 @@ object KSynSourceExporter {
                 val source = resolveOutputEndpoint(conn.output.module, conn.output, unitMap, p2fVarMap, envSegMap)
                 if (source != null) {
                     if (source.partIndex == 0) {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(twoInDualOut.inputB)")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect($twoInDualOutVar.inputB)")
                     } else {
-                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, twoInDualOut.inputB, 0)")
+                        sb.appendLine("        ${source.varName}.${source.portName}.connect(${source.partIndex}, $twoInDualOutVar.inputB, 0)")
                     }
                 }
             }
@@ -341,21 +373,48 @@ object KSynSourceExporter {
 
         // Setup pitch port
         if (isPoly) {
-            val p2fUnit = p2fVarMap.values.firstOrNull()
-                ?: unitMap.values.firstOrNull { it.className == "PitchToFrequency" }?.varName
+            fun isAudioSourceModule(module: Module): Boolean =
+                module in unitMap || module in p2fVarMap || module in envSegMap ||
+                    customInputs.any { it.module === module }
 
-            if (p2fUnit != null) {
-                sb.appendLine("        pitch = $p2fUnit.input")
+            fun hasInternalAudioSource(jack: InputJack?): Boolean =
+                jack != null && connections.any { it.input === jack && isAudioSourceModule(it.output.module) }
+
+            val pitchTarget = pitchFanOut?.targets?.firstOrNull()
+            val shouldSetPitchValueAdded: Boolean
+            if (pitchPassThrough != null) {
+                sb.appendLine("        pitch = $pitchPassThrough.input")
+                shouldSetPitchValueAdded = true
+            } else if (pitchTarget != null) {
+                sb.appendLine("        pitch = ${ksynAccessor(pitchTarget)}")
+                val targetJack = pitchConns.firstOrNull {
+                    resolveInputEndpoint(it.input.module, it.input, unitMap, p2fVarMap, envSegMap) == pitchTarget
+                }?.input
+                shouldSetPitchValueAdded = !hasInternalAudioSource(targetJack)
             } else {
-                // Fallback to first oscillator frequency
-                val firstOsc = unitMap.values.firstOrNull { it.className.contains("Oscillator") }
-                if (firstOsc != null) {
-                    sb.appendLine("        pitch = ${firstOsc.varName}.frequency")
+                val p2fModuleEntry = p2fVarMap.entries.firstOrNull()
+                val p2fUnitEntry = unitMap.entries.firstOrNull { it.value.className == "PitchToFrequency" }
+                if (p2fModuleEntry != null) {
+                    sb.appendLine("        pitch = ${p2fModuleEntry.value}.input")
+                    shouldSetPitchValueAdded = !hasInternalAudioSource(p2fModuleEntry.key.inputs.firstOrNull())
+                } else if (p2fUnitEntry != null) {
+                    sb.appendLine("        pitch = ${p2fUnitEntry.value.varName}.input")
+                    shouldSetPitchValueAdded = !hasInternalAudioSource(p2fUnitEntry.key.inputs.firstOrNull())
                 } else {
-                    sb.appendLine("        pitch = UnitInputPort(\"Pitch\")")
+                    // Fallback to first oscillator frequency without forcing isValueAdded onto a Hz port
+                    val firstOsc = unitMap.values.firstOrNull { it.className.contains("Oscillator") }
+                    if (firstOsc != null) {
+                        sb.appendLine("        pitch = ${firstOsc.varName}.frequency")
+                        shouldSetPitchValueAdded = false
+                    } else {
+                        sb.appendLine("        pitch = UnitInputPort(\"Pitch\")")
+                        shouldSetPitchValueAdded = true
+                    }
                 }
             }
-            sb.appendLine("        pitch.isValueAdded = true")
+            if (shouldSetPitchValueAdded) {
+                sb.appendLine("        pitch.isValueAdded = true")
+            }
             sb.appendLine("        addPort(pitch, \"Pitch\")")
             sb.appendLine()
 
@@ -365,8 +424,7 @@ object KSynSourceExporter {
             if (ampPassThrough != null) {
                 sb.appendLine("        amplitude = $ampPassThrough.input")
             } else if (ampTarget != null) {
-                val accessor = if (ampTarget.partIndex == 0) "${ampTarget.varName}.${ampTarget.portName}" else "${ampTarget.varName}.${ampTarget.portName}[${ampTarget.partIndex}]"
-                sb.appendLine("        amplitude = $accessor")
+                sb.appendLine("        amplitude = ${ksynAccessor(ampTarget)}")
             } else {
                 val firstOsc = unitMap.values.firstOrNull { it.className.contains("Oscillator") }
                 if (firstOsc != null) {
@@ -381,16 +439,15 @@ object KSynSourceExporter {
             sb.appendLine()
 
             for (info in customInputs) {
+                val portLabel = SourceExporter.escapeStringLiteral(info.portName, isKotlin = true)
                 if (info.passThroughVarName != null) {
                     sb.appendLine("        ${info.varName} = ${info.passThroughVarName}.input")
                 } else if (info.targets.size == 1) {
-                    val target = info.targets[0]
-                    val accessor = if (target.partIndex == 0) "${target.varName}.${target.portName}" else "${target.varName}.${target.portName}[${target.partIndex}]"
-                    sb.appendLine("        ${info.varName} = $accessor")
+                    sb.appendLine("        ${info.varName} = ${ksynAccessor(info.targets[0])}")
                 } else {
-                    sb.appendLine("        ${info.varName} = UnitInputPort(\"${info.portName}\")")
+                    sb.appendLine("        ${info.varName} = UnitInputPort(\"$portLabel\")")
                 }
-                sb.appendLine("        addPort(${info.varName}, \"${info.portName}\")")
+                sb.appendLine("        addPort(${info.varName}, \"$portLabel\")")
             }
             if (customInputs.isNotEmpty()) {
                 sb.appendLine()
@@ -398,38 +455,40 @@ object KSynSourceExporter {
         } else {
             // Standard patch audio input/output ports
             for (info in customInputs) {
+                val portLabel = SourceExporter.escapeStringLiteral(info.portName, isKotlin = true)
                 if (info.passThroughVarName != null) {
                     sb.appendLine("        ${info.varName} = ${info.passThroughVarName}.input")
                 } else if (info.targets.size == 1) {
-                    val target = info.targets[0]
-                    val accessor = if (target.partIndex == 0) "${target.varName}.${target.portName}" else "${target.varName}.${target.portName}[${target.partIndex}]"
-                    sb.appendLine("        ${info.varName} = $accessor")
+                    sb.appendLine("        ${info.varName} = ${ksynAccessor(info.targets[0])}")
                 } else {
-                    sb.appendLine("        ${info.varName} = UnitInputPort(\"${info.portName}\")")
+                    sb.appendLine("        ${info.varName} = UnitInputPort(\"$portLabel\")")
                 }
-                sb.appendLine("        addPort(${info.varName}, \"${info.portName}\")")
+                sb.appendLine("        addPort(${info.varName}, \"$portLabel\")")
             }
             for (outputMod in audioOutputs) {
-                val propName = SourceExporter.sanitizeIdentifier(outputMod.name)
+                val propName = audioOutputVarMap.getValue(outputMod)
+                val outLabel = SourceExporter.escapeStringLiteral(outputMod.name, isKotlin = true)
                 val accessor = outputAccessor(outputMod)
                 if (accessor != null) {
                     sb.appendLine("        $propName = $accessor")
                 } else {
-                    sb.appendLine("        $propName = UnitOutputPort(\"${outputMod.name}\")")
+                    sb.appendLine("        $propName = UnitOutputPort(\"$outLabel\")")
                 }
-                sb.appendLine("        addPort($propName, \"${outputMod.name}\")")
+                sb.appendLine("        addPort($propName, \"$outLabel\")")
             }
-            if (isStereoPatch) {
-                sb.appendLine("        output = twoInDualOut.output")
-                sb.appendLine("        addPort(output, \"output\")")
+            if (stereoOutputVar != null && twoInDualOutVar != null) {
+                sb.appendLine("        $stereoOutputVar = $twoInDualOutVar.output")
+                sb.appendLine("        addPort($stereoOutputVar, \"$stereoOutputVar\")")
             }
             sb.appendLine()
         }
 
         // Export envelopes. A voice only exposes the ports defined by its input modules.
         if (!isPoly) {
+            val usedPrefixes = mutableSetOf<String>()
             for (env in envelopes) {
-                val prefix = if (env.varName.contains("amp", ignoreCase = true)) "Amp" else "Env"
+                val basePrefix = if (env.varName.contains("amp", ignoreCase = true)) "Amp" else "Env"
+                val prefix = SourceExporter.makeUniqueVar(basePrefix, usedPrefixes).also { usedPrefixes.add(it) }
                 sb.appendLine("        ${env.varName}.export(this, \"$prefix\")")
             }
             sb.appendLine()
@@ -492,6 +551,9 @@ object KSynSourceExporter {
             sb.appendLine("        ${info.varName}.setup(${SourceExporter.formatDouble(min)}, ${SourceExporter.formatDouble(value)}, ${SourceExporter.formatDouble(max)})")
         }
         // A PassThrough input has no range of its own, so give it one.
+        pitchFanOut?.range?.let { (min, value, max) ->
+            sb.appendLine("        pitch.setup(${SourceExporter.formatDouble(min)}, ${SourceExporter.formatDouble(value)}, ${SourceExporter.formatDouble(max)})")
+        }
         amplitudeFanOut?.range?.let { (min, value, max) ->
             sb.appendLine("        amplitude.setup(${SourceExporter.formatDouble(min)}, ${SourceExporter.formatDouble(value)}, ${SourceExporter.formatDouble(max)})")
         }
@@ -583,13 +645,7 @@ object KSynSourceExporter {
             } else emptyList()
 
             sb.appendLine("    override fun noteOn(pitch: Double, amplitude: Double, timeStamp: TimeStamp) {")
-            val p2fUnit = p2fVarMap.values.firstOrNull()
-                ?: unitMap.values.firstOrNull { it.className == "PitchToFrequency" }?.varName
-            if (p2fUnit != null) {
-                sb.appendLine("        $p2fUnit.input.set(pitch, timeStamp)")
-            } else {
-                sb.appendLine("        this.pitch.set(pitch, timeStamp)")
-            }
+            sb.appendLine("        this.pitch.set(pitch, timeStamp)")
             sb.appendLine("        this.amplitude.set(amplitude, timeStamp)")
 
             var hasOn = false
@@ -629,8 +685,8 @@ object KSynSourceExporter {
 
             // getOutputPort()
             sb.appendLine("    override fun getOutputPort(): UnitOutputPort {")
-            if (isStereoPatch) {
-                sb.appendLine("        return twoInDualOut.output")
+            if (twoInDualOutVar != null) {
+                sb.appendLine("        return $twoInDualOutVar.output")
             } else {
                 val outAccessor = outputAccessor(audioOutputs.firstOrNull())
                 if (outAccessor != null) {
@@ -687,7 +743,7 @@ object KSynSourceExporter {
             sb.appendLine()
             sb.appendLine("    private object MyVoiceDescription : VoiceDescription(\"$className\", presetNames) {")
             sb.appendLine("        override val voiceClassName: String")
-            sb.appendLine("            get() = \"$packageName.$className\"")
+            sb.appendLine("            get() = \"${SourceExporter.escapeStringLiteral(packageName, isKotlin = true)}.$className\"")
             sb.appendLine()
             sb.appendLine("        private val tags = arrayOf(\"electronic\")")
             sb.appendLine()
@@ -725,6 +781,10 @@ object KSynSourceExporter {
         sb.appendLine("}")
         return sb.toString()
     }
+
+    private fun ksynAccessor(target: SourceExporter.PortEndpoint): String =
+        if (target.partIndex == 0) "${target.varName}.${target.portName}"
+        else "${target.varName}.${target.portName}[${target.partIndex}]"
 
     private fun resolveOutputEndpoint(
         module: Module,

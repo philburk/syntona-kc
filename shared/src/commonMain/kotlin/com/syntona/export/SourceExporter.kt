@@ -236,8 +236,8 @@ object SourceExporter {
         for (comment in comments) {
             if (lines.isNotEmpty()) lines.add(" *")
             for (line in comment.text.trim().lines()) {
-                // A "*/" in the text would end the doc comment early.
-                val safe = line.trimEnd().replace("*/", "* /")
+                // A "*/" ends a doc comment early, and "/*" opens a nested KDoc comment.
+                val safe = line.trimEnd().replace("*/", "* /").replace("/*", "/ *")
                 lines.add(if (safe.isEmpty()) " *" else " * $safe")
             }
         }
@@ -372,11 +372,43 @@ object SourceExporter {
     }
 
     /**
+     * Escapes text so it is safe inside a single-line Java/Kotlin doc comment header.
+     */
+    fun escapeDocComment(text: String): String = text
+        .replace("\r\n", " ")
+        .replace('\n', ' ')
+        .replace('\r', ' ')
+        .replace("*/", "* /")
+        .replace("/*", "/ *")
+
+    /**
+     * Escapes [text] for safe interpolation inside a Java or Kotlin double-quoted string literal.
+     */
+    fun escapeStringLiteral(text: String, isKotlin: Boolean): String = buildString(text.length) {
+        for (ch in text) {
+            when {
+                ch == '\\' -> append("\\\\")
+                ch == '"' -> append("\\\"")
+                ch == '\n' -> append("\\n")
+                ch == '\r' -> append("\\r")
+                ch == '\t' -> append("\\t")
+                ch == '\b' -> append("\\b")
+                isKotlin && ch == '$' -> append("\\$")
+                ch.code < 0x20 -> {
+                    val hex = ch.code.toString(16).padStart(4, '0')
+                    append("\\u").append(hex)
+                }
+                else -> append(ch)
+            }
+        }
+    }
+
+    /**
      * Formats a Double into a clean Kotlin/Java double literal string.
      */
     fun formatDouble(v: Double): String {
         if (v.isNaN()) return "0.0"
-        if (v.isInfinite()) return if (v > 0) "Double.MAX_VALUE" else "Double.MIN_VALUE"
+        if (v.isInfinite()) return if (v > 0) "Double.MAX_VALUE" else "-Double.MAX_VALUE"
         val s = v.toString()
         return if (!s.contains('.') && !s.contains('e') && !s.contains('E')) {
             "$s.0"
@@ -427,11 +459,7 @@ object SourceExporter {
                     }
                 }
                 is OutputModule -> {
-                    if (isPoly) {
-                        audio.add(module)
-                    } else {
-                        unsupported.add(module)
-                    }
+                    unsupported.add(module)
                 }
                 else -> {
                     if (module.name.equals("pitchToHz", ignoreCase = true) ||
@@ -489,44 +517,42 @@ object SourceExporter {
         return rawName.replaceFirstChar { it.lowercase() }
     }
 
+    private fun resolveAudioPortName(jackName: String, numParts: Int, partIndex: Int): Pair<String, Int> {
+        val baseName = if (numParts > 1) {
+            val suffix = partIndex.toString()
+            if (jackName.endsWith(suffix)) jackName.dropLast(suffix.length) else jackName
+        } else {
+            jackName
+        }
+        return Pair(normalizeJackPortName(baseName), partIndex)
+    }
+
+    private fun resolveNumberedPortName(jackName: String): Pair<String, Int> {
+        val lastDigits = jackName.takeLastWhile { it.isDigit() }
+        return if (lastDigits.isNotEmpty()) {
+            val baseName = jackName.dropLast(lastDigits.length)
+            val index = lastDigits.toIntOrNull() ?: 0
+            Pair(normalizeJackPortName(baseName), index)
+        } else {
+            Pair(normalizeJackPortName(jackName), 0)
+        }
+    }
+
     /**
      * Resolves the variable name and port name for a given [UnitGeneratorModule] jack.
      */
     fun resolveJackPortName(jack: InputJack): Pair<String, Int> {
-        val jackName = jack.name
-        val cleanName: String
-        val partIndex: Int
-
-        // Handle numbered ports e.g. in0, in1, gain0, gain1, out0, out1
-        val lastDigits = jackName.takeLastWhile { it.isDigit() }
-        if (lastDigits.isNotEmpty()) {
-            val baseName = jackName.dropLast(lastDigits.length)
-            val index = lastDigits.toIntOrNull() ?: 0
-            cleanName = normalizeJackPortName(baseName)
-            partIndex = index
-        } else {
-            cleanName = normalizeJackPortName(jackName)
-            partIndex = if (jack is AudioInputJack) jack.partIndex else 0
+        if (jack is AudioInputJack) {
+            return resolveAudioPortName(jack.name, jack.unitInputPort.numParts, jack.partIndex)
         }
-        return Pair(cleanName, partIndex)
+        return resolveNumberedPortName(jack.name)
     }
 
     fun resolveOutputJackPortName(jack: OutputJack): Pair<String, Int> {
-        val jackName = jack.name
-        val cleanName: String
-        val partIndex: Int
-
-        val lastDigits = jackName.takeLastWhile { it.isDigit() }
-        if (lastDigits.isNotEmpty()) {
-            val baseName = jackName.dropLast(lastDigits.length)
-            val index = lastDigits.toIntOrNull() ?: 0
-            cleanName = normalizeJackPortName(baseName)
-            partIndex = index
-        } else {
-            cleanName = normalizeJackPortName(jackName)
-            partIndex = if (jack is AudioOutputJack) jack.partIndex else 0
+        if (jack is AudioOutputJack) {
+            return resolveAudioPortName(jack.name, jack.unitOutputPort.numParts, jack.partIndex)
         }
-        return Pair(cleanName, partIndex)
+        return resolveNumberedPortName(jack.name)
     }
 
     /**
