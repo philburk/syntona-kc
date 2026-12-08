@@ -1,6 +1,6 @@
 {
-  "version": "0.8.5 beta",
-  "versionCode": 524293,
+  "version": "0.8.6 beta",
+  "versionCode": 524294,
   "modules": [
     {
       "id": 0,
@@ -249,7 +249,6 @@
           "staffCount": 1,
           "clef": "TREBLE",
           "lowerClef": "BASS",
-          "monitored": true,
           "musicXmlSound": "strings.violin",
           "midiProgram": 41,
           "measures": [
@@ -532,7 +531,7 @@
             {
               "num": 11,
               "items": [
-                ["N", "E", 0, 5, "WHOLE", 0, 0.25, 0]
+                ["N", "G", 0, 4, "WHOLE", 0, 0.25, 0]
               ]
             }
           ]
@@ -673,6 +672,7 @@
           "staffCount": 1,
           "clef": "BASS",
           "lowerClef": "BASS",
+          "monitored": true,
           "measures": [
             {
               "num": 1,
@@ -775,7 +775,7 @@
             {
               "num": 11,
               "items": [
-                ["N", "G", 0, 2, "WHOLE", 0, 0.25, 0]
+                ["N", "E", 0, 2, "WHOLE", 0, 0.25, 0]
               ]
             }
           ]
