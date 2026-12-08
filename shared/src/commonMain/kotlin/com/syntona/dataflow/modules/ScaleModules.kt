@@ -58,6 +58,7 @@ class ScaleModule(
         scaleDegrees = doubles.toDoubleArray()
         scaleString = scaleStr
         errorMessage = null
+        (parentPatch as? PolyPatchModule)?.syncScale(this, scaleStr, scaleDegrees)
         return true
     }
 

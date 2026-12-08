@@ -153,9 +153,10 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
 
     fun initializeVoices(maxVoices: Int, isStereo: Boolean = this.isStereo) {
         if (isInitialized) return
+        val safeMaxVoices = maxVoices.coerceAtLeast(1)
         this.isStereo = isStereo
-        this.maxVoices = maxVoices
-        this.voices = Array(maxVoices) { i -> PolyPatchVoice(i, this) }
+        this.maxVoices = safeMaxVoices
+        this.voices = Array(safeMaxVoices) { i -> PolyPatchVoice(i, this) }
         this.voiceAllocator = OnOffAllocator(this.voices)
 
         val currentEngine = graphState.engine
@@ -379,10 +380,10 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                 }
             }
         } else {
-            // Forward external input messages to the corresponding InputModule inside all voice patches
+            // Forward external input messages to the corresponding modules inside all voice patches;
+            // super.onMessageReceived delivers once to the template's linked module.
             val inputMod = inputLinks[jack]
             if (inputMod != null) {
-                inputMod.receive(msg)
                 for (voice in voices) {
                     val voiceInMod = voice.templateToVoiceMap[inputMod] as? InputModule
                     voiceInMod?.receive(msg)
@@ -390,7 +391,6 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
             }
             val cmdMod = commandLinks[jack]
             if (cmdMod != null) {
-                cmdMod.receive(msg)
                 for (voice in voices) {
                     val voiceCmdMod = voice.templateToVoiceMap[cmdMod] as? CommandModule
                     voiceCmdMod?.receive(msg)
@@ -912,10 +912,25 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                 }
             }
             is EquationModule -> {
-                EquationModule(templateModule.name).apply {
+                EquationModule(templateModule.type).apply {
+                    name = templateModule.name
                     equation = templateModule.equation
                     width = templateModule.width
                     height = templateModule.height
+                }
+            }
+            is TableModule -> {
+                val table = when (templateModule) {
+                    is Table4Module -> Table4Module()
+                    is Table8Module -> Table8Module()
+                    is Table16Module -> Table16Module()
+                    else -> TableModule(templateModule.numOutputs)
+                }
+                table.apply {
+                    name = templateModule.name
+                    for (i in 0 until templateModule.numOutputs) {
+                        values[i] = templateModule.values[i]
+                    }
                 }
             }
             is SequenceModule -> {
@@ -927,7 +942,10 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                 }
             }
             is ScaleModule -> {
-                ScaleModule(templateModule.name, templateModule.isEditable, templateModule.scaleDegrees.copyOf())
+                ScaleModule(templateModule.type, templateModule.isEditable, templateModule.scaleDegrees.copyOf()).apply {
+                    name = templateModule.name
+                    scaleString = templateModule.scaleString
+                }
             }
             // Must come before UnitGeneratorModule, whose branch rebuilds a plain module from the
             // unit factory and would silently drop the order chosen in the menu or the data jack.
@@ -995,7 +1013,8 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
                 voiceJack.max = templateJack.max
                 voiceJack.isInteger = templateJack.isInteger
                 voiceJack.isExponential = templateJack.isExponential
-                if (voiceJack !is CommandJack && !voiceJack.isKickable) {
+                val isStepValueInput = templateModule is StepValueModule && templateJack in templateModule.stepInputs
+                if (voiceJack !is CommandJack && !voiceJack.isKickable && !isStepValueInput) {
                     val v = if (templateModule is MixerModule && templateJack.name.startsWith("gain")) {
                         val idx = templateJack.name.substring(4).toIntOrNull()
                         if (idx != null && idx in 0 until templateModule.numInputs) templateModule.getChannelGain(idx) else templateJack.getValue()
@@ -1055,6 +1074,34 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         for (voice in voices) {
             val voiceMod = voice.templateToVoiceMap[templateMod] as? ChebyshevOscModule ?: continue
             voiceMod.order = order
+        }
+    }
+
+    fun syncEquation(templateMod: EquationModule, equation: String) {
+        if (!isInitialized) return
+        for (voice in voices) {
+            val voiceMod = voice.templateToVoiceMap[templateMod] as? EquationModule ?: continue
+            voiceMod.compile(equation)
+        }
+    }
+
+    fun syncScale(templateMod: ScaleModule, scaleString: String, scaleDegrees: DoubleArray) {
+        if (!isInitialized) return
+        for (voice in voices) {
+            val voiceMod = voice.templateToVoiceMap[templateMod] as? ScaleModule ?: continue
+            voiceMod.scaleDegrees = scaleDegrees.copyOf()
+            voiceMod.scaleString = scaleString
+            voiceMod.errorMessage = null
+        }
+    }
+
+    fun syncStepValue(templateMod: StepValueModule, index: Int, value: String) {
+        if (!isInitialized) return
+        for (voice in voices) {
+            val voiceMod = voice.templateToVoiceMap[templateMod] as? StepValueModule ?: continue
+            if (index in 0 until voiceMod.numOutputs) {
+                voiceMod.values[index] = value
+            }
         }
     }
 

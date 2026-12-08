@@ -1822,5 +1822,199 @@ class PolyPatchModuleTest {
         polyPatch.teardown()
         assertTrue(scheduledEvents[2].isCancelled, "teardown must cancel pending scheduled noteOff events")
     }
+
+    @Test
+    fun testExternalInputAndCommandDeliverOnceToTemplateAndOncePerVoice() {
+        val polyPatch = PolyPatchModule()
+        polyPatch.initializeVoices(3)
+
+        val modIn = InputModule().apply { name = "mod" }
+        val trigCmd = CommandModule().apply { name = "trig" }
+        polyPatch.graphState.addModule(modIn, androidx.compose.ui.geometry.Offset.Zero)
+        polyPatch.graphState.addModule(trigCmd, androidx.compose.ui.geometry.Offset(0f, 50f))
+
+        val templateModMsgs = mutableListOf<Double>()
+        modIn.output.connect(object : InputJack("spyMod", polyPatch) {
+            override fun receive(msg: Message) {
+                if (msg is Message.FloatValue) templateModMsgs.add(msg.value)
+            }
+        })
+        val templateTrigMsgs = mutableListOf<Double>()
+        trigCmd.output.connect(object : InputJack("spyTrig", polyPatch) {
+            override fun receive(msg: Message) {
+                if (msg is Message.FloatValue) templateTrigMsgs.add(msg.value)
+            }
+        })
+
+        val voiceModCounts = IntArray(3)
+        val voiceTrigCounts = IntArray(3)
+        polyPatch.voices.forEachIndexed { idx, voice ->
+            val vMod = voice.templateToVoiceMap[modIn] as InputModule
+            vMod.output.connect(object : InputJack("spyVMod$idx", voice) {
+                override fun receive(msg: Message) {
+                    voiceModCounts[idx]++
+                }
+            })
+            val vTrig = voice.templateToVoiceMap[trigCmd] as CommandModule
+            vTrig.output.connect(object : InputJack("spyVTrig$idx", voice) {
+                override fun receive(msg: Message) {
+                    voiceTrigCounts[idx]++
+                }
+            })
+        }
+
+        val extModJack = assertNotNull(polyPatch.inputs.find { it.name == "mod" })
+        val extTrigJack = assertNotNull(polyPatch.inputs.find { it.name == "trig" })
+
+        extModJack.receive(Message.FloatValue(com.syntona.core.model.ScoreTime.Zero, 42.0))
+        extTrigJack.receive(Message.FloatValue(com.syntona.core.model.ScoreTime.Zero, 1.0))
+
+        assertEquals(listOf(42.0), templateModMsgs, "Template InputModule should receive external input exactly once")
+        assertEquals(listOf(1.0), templateTrigMsgs, "Template CommandModule should receive external command exactly once")
+        assertEquals(listOf(1, 1, 1), voiceModCounts.toList(), "Each voice InputModule should receive once")
+        assertEquals(listOf(1, 1, 1), voiceTrigCounts.toList(), "Each voice CommandModule should receive once")
+
+        polyPatch.teardown()
+    }
+
+    @Test
+    fun testRenamedEquationModulePreservesTypeJacksAndSyncsEditsToVoices() {
+        // Renaming an f(x) module must not relax AST variable validation
+        val fx = EquationModule("f(x)").apply { name = "customFx" }
+        assertFalse(fx.compile("x + y"), "Renamed f(x) module must still reject y")
+
+        val polyPatch = PolyPatchModule()
+        polyPatch.initializeVoices(2)
+
+        val eq2 = EquationModule("f(x,y)").apply {
+            name = "myCalc"
+            assertTrue(compile("x + y"))
+        }
+        val eq3 = EquationModule("f(x,y,z)").apply {
+            name = "my3d"
+            assertTrue(compile("x + y + z"))
+        }
+        polyPatch.graphState.addModule(eq2, androidx.compose.ui.geometry.Offset.Zero)
+        polyPatch.graphState.addModule(eq3, androidx.compose.ui.geometry.Offset(0f, 80f))
+
+        eq2.inputY!!.setValue(3.0)
+        eq3.inputY!!.setValue(2.0)
+        eq3.inputZ!!.setValue(4.0)
+
+        for (voice in polyPatch.voices) {
+            val vEq2 = voice.templateToVoiceMap[eq2] as EquationModule
+            assertEquals("f(x,y)", vEq2.type)
+            assertEquals("myCalc", vEq2.name)
+            assertNotNull(vEq2.inputY)
+
+            val vEq3 = voice.templateToVoiceMap[eq3] as EquationModule
+            assertEquals("f(x,y,z)", vEq3.type)
+            assertEquals("my3d", vEq3.name)
+            assertNotNull(vEq3.inputY)
+            assertNotNull(vEq3.inputZ)
+
+            vEq2.inputX.setValue(5.0)
+            assertEquals(8.0, vEq2.output.getValue(), 1e-6)
+            vEq3.inputX.setValue(10.0)
+            assertEquals(16.0, vEq3.output.getValue(), 1e-6)
+        }
+
+        // Editing the template equation syncs immediately to all voice clones
+        assertTrue(eq2.compile("x * y + 1"))
+        for (voice in polyPatch.voices) {
+            val vEq2 = voice.templateToVoiceMap[eq2] as EquationModule
+            assertEquals("x * y + 1", vEq2.equation)
+            vEq2.inputX.setValue(5.0)
+            assertEquals(16.0, vEq2.output.getValue(), 1e-6)
+        }
+
+        polyPatch.teardown()
+    }
+
+    @Test
+    fun testRenamedScaleModulePreservesTypeAndSyncsEditsToVoices() {
+        val polyPatch = PolyPatchModule()
+        polyPatch.initializeVoices(2)
+
+        val scale = ScaleModule("scale", isEditable = true, doubleArrayOf(0.0, 2.0, 4.0)).apply {
+            name = "myScale"
+            assertTrue(updateScale("0, 3, 7"))
+        }
+        polyPatch.graphState.addModule(scale, androidx.compose.ui.geometry.Offset.Zero)
+
+        for (voice in polyPatch.voices) {
+            val vScale = voice.templateToVoiceMap[scale] as ScaleModule
+            assertEquals("scale", vScale.type)
+            assertEquals("myScale", vScale.name)
+            assertEquals("0, 3, 7", vScale.scaleString)
+            assertEquals(listOf(0.0, 3.0, 7.0), vScale.scaleDegrees.toList())
+        }
+
+        assertTrue(scale.updateScale("0, 5, 7, 10"))
+        for (voice in polyPatch.voices) {
+            val vScale = voice.templateToVoiceMap[scale] as ScaleModule
+            assertEquals("0, 5, 7, 10", vScale.scaleString)
+            assertEquals(listOf(0.0, 5.0, 7.0, 10.0), vScale.scaleDegrees.toList())
+        }
+
+        polyPatch.teardown()
+    }
+
+    @Test
+    fun testTableAndSequenceModulesCloneValuesAndSyncEditsToVoices() {
+        val polyPatch = PolyPatchModule()
+        polyPatch.initializeVoices(2)
+
+        val table = Table4Module().apply {
+            name = "myTable"
+            values[0] = "10,20"
+            values[1] = "42"
+        }
+        val seq = SequenceModule(4).apply {
+            name = "mySeq"
+            values[2] = "7,9"
+        }
+        polyPatch.graphState.addModule(table, androidx.compose.ui.geometry.Offset.Zero)
+        polyPatch.graphState.addModule(seq, androidx.compose.ui.geometry.Offset(0f, 80f))
+
+        for (voice in polyPatch.voices) {
+            val vTable = assertIs<Table4Module>(voice.templateToVoiceMap[table])
+            assertEquals("myTable", vTable.name)
+            assertEquals("10,20", vTable.values[0])
+            assertEquals("42", vTable.values[1])
+
+            val vSeq = assertIs<SequenceModule>(voice.templateToVoiceMap[seq])
+            assertEquals("mySeq", vSeq.name)
+            assertEquals("7,9", vSeq.values[2])
+        }
+
+        table.setStepValue(1, "99")
+        seq.setStepValue(2, "12,14")
+        for (voice in polyPatch.voices) {
+            val vTable = voice.templateToVoiceMap[table] as Table4Module
+            val vSeq = voice.templateToVoiceMap[seq] as SequenceModule
+            assertEquals("99", vTable.values[1])
+            assertEquals("12,14", vSeq.values[2])
+        }
+
+        polyPatch.teardown()
+    }
+
+    @Test
+    fun testInitializeVoicesClampsZeroAndNegativeMaxVoices() {
+        val polyZero = PolyPatchModule("zeroVoices")
+        polyZero.initializeVoices(0)
+        assertTrue(polyZero.isInitialized)
+        assertEquals(1, polyZero.maxVoices)
+        assertEquals(1, polyZero.voices.size)
+        polyZero.teardown()
+
+        val polyNeg = PolyPatchModule("negVoices")
+        polyNeg.initializeVoices(-5)
+        assertTrue(polyNeg.isInitialized)
+        assertEquals(1, polyNeg.maxVoices)
+        assertEquals(1, polyNeg.voices.size)
+        polyNeg.teardown()
+    }
 }
 

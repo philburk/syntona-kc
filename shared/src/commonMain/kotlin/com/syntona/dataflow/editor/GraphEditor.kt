@@ -2981,7 +2981,7 @@ fun StepValueModuleNode(module: StepValueModule, state: GraphState) {
                         SequenceStepTextField(
                             value = module.values[i],
                             onCommit = { text ->
-                                module.values[i] = text
+                                module.setStepValue(i, text)
                                 val numVal = text.toDoubleOrNull()
                                 if (numVal != null) {
                                     val e = state.engine

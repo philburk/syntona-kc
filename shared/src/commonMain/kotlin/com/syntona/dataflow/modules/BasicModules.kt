@@ -72,6 +72,12 @@ abstract class StepValueModule(
         repeat(numOutputs) { add("1.0") }
     }
 
+    fun setStepValue(index: Int, value: String) {
+        if (index !in 0 until numOutputs) return
+        values[index] = value
+        (parentPatch as? PolyPatchModule)?.syncStepValue(this, index, value)
+    }
+
     init {
         if (numOutputs > 0) {
             stepOutputs[0].isHighlighted = true

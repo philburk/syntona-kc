@@ -1565,7 +1565,7 @@ object GraphSerializer {
                 (obj?.map?.get("stepValues") as? JsonValue.Arr)?.items?.forEachIndexed { idx, item ->
                     val strVal = (item as? JsonValue.Str)?.value ?: (item as? JsonValue.Num)?.value?.toString()
                     if (strVal != null && idx < module.numOutputs) {
-                        module.values[idx] = strVal
+                        module.setStepValue(idx, strVal)
                     }
                 }
             }
@@ -2172,9 +2172,9 @@ object GraphSerializer {
                 val idx = jackName.substring(2).toIntOrNull()
                 if (idx != null && idx in 0 until module.numOutputs) {
                     when (jackValue) {
-                        is JsonValue.Num -> module.values[idx] = jackValue.value.toString()
+                        is JsonValue.Num -> module.setStepValue(idx, jackValue.value.toString())
                         is JsonValue.Obj -> {
-                            (jackValue.map["v"] as? JsonValue.Num)?.value?.let { module.values[idx] = it.toString() }
+                            (jackValue.map["v"] as? JsonValue.Num)?.value?.let { module.setStepValue(idx, it.toString()) }
                         }
                         else -> {}
                     }

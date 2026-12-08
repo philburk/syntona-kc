@@ -69,6 +69,7 @@ class EquationModule(type: String) : Module(type) {
             parsedAst = ast
             _equation = eq
             errorMessage = null
+            (parentPatch as? PolyPatchModule)?.syncEquation(this, eq)
             true
         } catch (e: Exception) {
             errorMessage = e.message ?: e.toString()
@@ -95,14 +96,14 @@ class EquationModule(type: String) : Module(type) {
         when (node) {
             is NumericNode -> {}
             is VariableNode -> {
-                val allowed = when (name) {
+                val allowed = when (type) {
                     "f(x)" -> listOf("x")
                     "f(x,y)" -> listOf("x", "y")
                     "f(x,y,z)" -> listOf("x", "y", "z")
                     else -> listOf("x", "y", "z")
                 }
                 if (node.name !in allowed) {
-                    throw IllegalArgumentException("Variable '${node.name}' not allowed in $name module")
+                    throw IllegalArgumentException("Variable '${node.name}' not allowed in $type module")
                 }
             }
             is NullaryNode -> {
