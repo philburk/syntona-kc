@@ -20,10 +20,19 @@ class BeatClockModuleTest {
     // A test engine that allows us to intercept scheduling and step time manually
     private class TestEngine : DataFlowEngine(CoroutineScope(EmptyCoroutineContext)) {
         val scheduled = mutableListOf<Pair<ScoreTime, () -> Unit>>()
+        val scheduledEvents = mutableListOf<Pair<ScoreTime, ScheduledEvent>>()
 
         override fun schedule(time: ScoreTime, action: () -> Unit): ScheduledEvent {
             scheduled.add(time to action)
-            return ScheduledEvent(action)
+            return ScheduledEvent(action).also { scheduledEvents.add(time to it) }
+        }
+
+        fun activeEvents(): List<ScheduledEvent> =
+            scheduledEvents.map { it.second }.filter { !it.isCancelled }
+
+        fun fireEvent(event: ScheduledEvent) {
+            scheduledEvents.removeAll { it.second === event }
+            event.fire()
         }
     }
 
@@ -366,5 +375,88 @@ class BeatClockModuleTest {
         val expectedDelayNs = 500_000_000L
         assertTrue(scheduledTime.nanoseconds >= beforeStart.nanoseconds + expectedDelayNs)
         assertTrue(scheduledTime.nanoseconds <= afterStart.nanoseconds + expectedDelayNs)
+    }
+
+    @Test
+    fun testSynchronousSelfStopDoesNotScheduleAnotherTick() {
+        val module = BeatClockModule()
+        val engine = TestEngine()
+        module.setEngine(engine)
+
+        var ticks = 0
+        val observer = object : com.syntona.dataflow.model.Module("obs") {
+            val input = addInput("in", isKickable = true)
+            override fun execute(triggerMessage: Message) {
+                ticks++
+                module.stop.receive(Message.FloatValue(triggerMessage.time, 1.0))
+            }
+        }
+        module.countOut.connect(observer.input)
+
+        module.start.receive(Message.FloatValue(ScoreTime(1_000_000L), 1.0))
+        engine.fireEvent(engine.activeEvents().single())
+
+        assertEquals(1, ticks)
+        assertTrue(engine.activeEvents().isEmpty(), "Self-stop must not schedule another tick")
+    }
+
+    @Test
+    fun testSynchronousSelfStopAndRestartDoesNotSpawnDuplicateLoop() {
+        val module = BeatClockModule()
+        val engine = TestEngine()
+        module.setEngine(engine)
+
+        var ticks = 0
+        var restartOnce = true
+        val observer = object : com.syntona.dataflow.model.Module("obs") {
+            val input = addInput("in", isKickable = true)
+            override fun execute(triggerMessage: Message) {
+                ticks++
+                if (restartOnce) {
+                    restartOnce = false
+                    module.stop.receive(Message.FloatValue(triggerMessage.time, 1.0))
+                    module.start.receive(Message.FloatValue(triggerMessage.time, 1.0))
+                }
+            }
+        }
+        module.countOut.connect(observer.input)
+
+        module.start.receive(Message.FloatValue(ScoreTime(1_000_000L), 1.0))
+        engine.fireEvent(engine.activeEvents().single())
+
+        assertEquals(1, ticks)
+        assertEquals(1, engine.activeEvents().size, "Must have strictly one active tick loop after self-stop + restart")
+        val nextActive = engine.activeEvents().single()
+
+        module.stop.receive(Message.FloatValue(ScoreTime(2_000_000L), 1.0))
+        assertTrue(nextActive.isCancelled)
+        assertTrue(engine.activeEvents().isEmpty())
+
+        engine.scheduled.forEach { it.second.invoke() }
+        assertEquals(1, ticks)
+        assertTrue(engine.activeEvents().isEmpty())
+    }
+
+    @Test
+    fun testTeardownDuringTickDoesNotReschedule() {
+        val module = BeatClockModule()
+        val engine = TestEngine()
+        module.setEngine(engine)
+
+        var ticks = 0
+        val observer = object : com.syntona.dataflow.model.Module("obs") {
+            val input = addInput("in", isKickable = true)
+            override fun execute(triggerMessage: Message) {
+                ticks++
+                module.teardown()
+            }
+        }
+        module.countOut.connect(observer.input)
+
+        module.start.receive(Message.FloatValue(ScoreTime(1_000_000L), 1.0))
+        engine.fireEvent(engine.activeEvents().single())
+
+        assertEquals(1, ticks)
+        assertTrue(engine.activeEvents().isEmpty(), "Teardown during tick must not schedule another tick")
     }
 }

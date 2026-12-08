@@ -28,6 +28,7 @@ class BeatClockModule : Module("beatClock"), EngineAware {
     private var engine: DataFlowEngine? = null
     private var pendingEvent: ScheduledEvent? = null
     private var running = false
+    private var runGeneration = 0L
     private var count = 0L
     private var remainderNs = 0.0
 
@@ -37,8 +38,10 @@ class BeatClockModule : Module("beatClock"), EngineAware {
 
     override fun teardown() {
         running = false
+        runGeneration++
         pendingEvent?.cancel()
         pendingEvent = null
+        super.teardown()
     }
 
     override fun execute(triggerMessage: Message) {
@@ -46,17 +49,19 @@ class BeatClockModule : Module("beatClock"), EngineAware {
             start.isKicked -> {
                 if (!running) {
                     running = true
+                    val generation = ++runGeneration
                     remainderNs = 0.0
                     val interval = getIntervalNanos()
                     val baseTime = if (triggerMessage.time == ScoreTime.Zero) ScoreClock.now() else triggerMessage.time
                     val stepNs = interval
                     val delayNs = if (stepNs.isFinite()) stepNs.roundToLong().coerceAtLeast(1_000_000L) else 500_000_000L
                     remainderNs = if (stepNs.isFinite()) stepNs - delayNs else 0.0
-                    scheduleNext(baseTime + ScoreTime(delayNs))
+                    scheduleNext(baseTime + ScoreTime(delayNs), generation)
                 }
             }
             stop.isKicked -> {
                 running = false
+                runGeneration++
                 pendingEvent?.cancel()
                 pendingEvent = null
             }
@@ -128,20 +133,23 @@ class BeatClockModule : Module("beatClock"), EngineAware {
         }
     }
 
-    private fun scheduleNext(fireTime: ScoreTime) {
+    private fun scheduleNext(fireTime: ScoreTime, generation: Long) {
         val e = engine ?: return
-        pendingEvent = e.schedule(fireTime) { onClockFire(fireTime) }
+        pendingEvent?.cancel()
+        pendingEvent = e.schedule(fireTime) { onClockFire(fireTime, generation) }
     }
 
-    private fun onClockFire(fireTime: ScoreTime) {
-        if (!running) return
+    private fun onClockFire(fireTime: ScoreTime, generation: Long) {
+        if (!running || generation != runGeneration) return
+        pendingEvent = null
         count++
         countOut.send(Message.FloatValue(fireTime, count.toDouble()))
+        if (!running || generation != runGeneration) return
         val interval = getIntervalNanos()
         if (!remainderNs.isFinite()) remainderNs = 0.0
         val stepNs = interval + remainderNs
         val delayNs = if (stepNs.isFinite()) stepNs.roundToLong().coerceAtLeast(1_000_000L) else 500_000_000L
         remainderNs = if (stepNs.isFinite()) stepNs - delayNs else 0.0
-        scheduleNext(fireTime + ScoreTime(delayNs))
+        scheduleNext(fireTime + ScoreTime(delayNs), generation)
     }
 }

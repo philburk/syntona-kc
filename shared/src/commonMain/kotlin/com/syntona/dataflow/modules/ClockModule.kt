@@ -22,6 +22,7 @@ class ClockModule : Module("clock"), EngineAware {
     private var engine: DataFlowEngine? = null
     private var pendingEvent: ScheduledEvent? = null
     private var running = false
+    private var runGeneration = 0L
     private var count = 0L
 
     override fun setEngine(engine: DataFlowEngine) {
@@ -30,8 +31,10 @@ class ClockModule : Module("clock"), EngineAware {
 
     override fun teardown() {
         running = false
+        runGeneration++
         pendingEvent?.cancel()
         pendingEvent = null
+        super.teardown()
     }
 
     override fun execute(triggerMessage: Message) {
@@ -39,12 +42,14 @@ class ClockModule : Module("clock"), EngineAware {
             start.isKicked -> {
                 if (!running) {
                     running = true
+                    val generation = ++runGeneration
                     val delayNs = rateToNanos()
-                    scheduleNext(ScoreClock.now() + ScoreTime(delayNs))
+                    scheduleNext(ScoreClock.now() + ScoreTime(delayNs), generation)
                 }
             }
             stop.isKicked -> {
                 running = false
+                runGeneration++
                 pendingEvent?.cancel()
                 pendingEvent = null
             }
@@ -62,16 +67,19 @@ class ClockModule : Module("clock"), EngineAware {
         return if (rawNs.isFinite()) rawNs.coerceIn(1_000_000.0, MAX_INTERVAL_NS).toLong() else 500_000_000L
     }
 
-    private fun scheduleNext(fireTime: ScoreTime) {
+    private fun scheduleNext(fireTime: ScoreTime, generation: Long) {
         val e = engine ?: return
-        pendingEvent = e.schedule(fireTime) { onClockFire(fireTime) }
+        pendingEvent?.cancel()
+        pendingEvent = e.schedule(fireTime) { onClockFire(fireTime, generation) }
     }
 
-    private fun onClockFire(fireTime: ScoreTime) {
-        if (!running) return
+    private fun onClockFire(fireTime: ScoreTime, generation: Long) {
+        if (!running || generation != runGeneration) return
+        pendingEvent = null
         count++
         countOut.send(Message.FloatValue(fireTime, count.toDouble()))
-        scheduleNext(fireTime + ScoreTime(rateToNanos()))
+        if (!running || generation != runGeneration) return
+        scheduleNext(fireTime + ScoreTime(rateToNanos()), generation)
     }
 
     companion object {
