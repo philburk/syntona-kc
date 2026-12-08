@@ -996,7 +996,7 @@ class TimelineTrackTest {
             ratio = Ratio(3, 2),
             rootPitch = 60.0
         )
-        secData.pianoRoll.notes.add(n2)
+        secData.pianoRoll.addNote(n2)
         assertEquals(2, secData.pianoRoll.notes.size)
         val p2 = secData.pianoRoll.pitchOf(n2)
         assertTrue(p2 > 67.0 && p2 < 67.03, "Note 2 should be at ~67.02 semitones, was $p2")
@@ -2195,7 +2195,7 @@ class TimelineTrackTest {
         val secData = sec.data as MidiSectionData
         val n1 = secData.addNote(startTicks = 0, durationTicks = 240, pitch = 48.0)
         val nid = secData.pianoRoll.allocateNoteId()
-        secData.pianoRoll.notes.add(
+        secData.pianoRoll.addNote(
             PianoRollNote(
                 id = nid,
                 startTicks = 240,

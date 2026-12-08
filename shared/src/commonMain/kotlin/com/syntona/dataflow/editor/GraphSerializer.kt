@@ -1433,6 +1433,7 @@ object GraphSerializer {
                         val voiceEventsArr = (secObj.map["voiceEvents"] as? JsonValue.Arr)?.items?.mapNotNull { it as? JsonValue.Arr }
                         if (notesArr != null || voiceEventsArr != null || track is MidiTrack) {
                             val midiData = MidiSectionData()
+                            val parsedNotes = mutableListOf<PianoRollNote>()
                             notesArr?.forEach { noteRow ->
                                 val items = noteRow.items
                                 if (items.size >= 7) {
@@ -1444,7 +1445,7 @@ object GraphSerializer {
                                     val rd = (items[5] as? JsonValue.Num)?.value?.toInt() ?: 1
                                     val rp = (items[6] as? JsonValue.Num)?.value ?: 60.0
                                     val amp = (items.getOrNull(7) as? JsonValue.Num)?.value ?: PianoRollModule.NOTE_AMPLITUDE
-                                    midiData.pianoRoll.notes.add(
+                                    parsedNotes.add(
                                         PianoRollNote(
                                             id = nid,
                                             startTicks = st,
@@ -1457,6 +1458,7 @@ object GraphSerializer {
                                     )
                                 }
                             }
+                            midiData.pianoRoll.notes = parsedNotes
                             midiData.pianoRoll.resetNextNoteId()
                             voiceEventsArr?.forEach { row ->
                                 val items = row.items
@@ -1810,6 +1812,7 @@ object GraphSerializer {
                 (obj?.map?.get("windowHeight") as? JsonValue.Num)?.value?.let { module.windowHeight = it.toFloat() }
                 val notesArr = (obj?.map?.get("notes") as? JsonValue.Arr)?.items
                 if (notesArr != null) {
+                    val parsedNotes = mutableListOf<PianoRollNote>()
                     for (row in notesArr) {
                         val fields = (row as? JsonValue.Arr)?.items
                         if (fields == null || fields.size < 7) {
@@ -1821,7 +1824,7 @@ object GraphSerializer {
                             problems.add("pianoRoll '${module.name}': skipping non-numeric note entry.")
                             continue
                         }
-                        module.notes.add(
+                        parsedNotes.add(
                             PianoRollNote(
                                 id = nums[0]!!.toInt(),
                                 startTicks = nums[1]!!.toInt(),
@@ -1833,6 +1836,7 @@ object GraphSerializer {
                             )
                         )
                     }
+                    module.notes = parsedNotes
                     // Defensive: orphaned parent references become root notes at their current pitch.
                     for (note in module.notes) {
                         if (!note.isRoot && module.findNote(note.parentId) == null) {

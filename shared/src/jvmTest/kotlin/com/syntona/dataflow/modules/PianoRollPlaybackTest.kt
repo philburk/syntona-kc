@@ -48,8 +48,8 @@ class PianoRollPlaybackTest {
 
             // Two notes at 240 BPM-ish speeds: keep everything short.
             module.tempo.setValue(120.0) // nsPerTick ≈ 2.08ms; a 16th (60 ticks) ≈ 125ms
-            module.notes.add(PianoRollNote(id = 0, startTicks = 0, durationTicks = 60, rootPitch = 60.0))
-            module.notes.add(
+            module.addNote(PianoRollNote(id = 0, startTicks = 0, durationTicks = 60, rootPitch = 60.0))
+            module.addNote(
                 PianoRollNote(id = 1, startTicks = 60, durationTicks = 60, parentId = 0, ratio = Ratio(3, 2))
             )
 
@@ -89,8 +89,8 @@ class PianoRollPlaybackTest {
 
             assertEquals(PianoRollModule.NoteOutputMode.NOTE, module.noteOutputMode)
             module.tempo.setValue(120.0) // 60 ticks = 0.125s
-            module.notes.add(PianoRollNote(id = 0, startTicks = 0, durationTicks = 60, rootPitch = 60.0, amplitude = 0.75))
-            module.notes.add(
+            module.addNote(PianoRollNote(id = 0, startTicks = 0, durationTicks = 60, rootPitch = 60.0, amplitude = 0.75))
+            module.addNote(
                 PianoRollNote(id = 1, startTicks = 60, durationTicks = 120, parentId = 0, ratio = Ratio(3, 2), amplitude = 0.35)
             )
 
@@ -129,7 +129,7 @@ class PianoRollPlaybackTest {
             module.output.connect(probe.input)
 
             // One long note (4 beats ≈ 2s at 120 BPM) that we stop early.
-            module.notes.add(PianoRollNote(id = 0, startTicks = 0, durationTicks = 960, rootPitch = 60.0))
+            module.addNote(PianoRollNote(id = 0, startTicks = 0, durationTicks = 960, rootPitch = 60.0))
 
             engine.post(KickJackCommand(module.start, ScoreClock.now()))
             waitUntil {
@@ -166,8 +166,8 @@ class PianoRollPlaybackTest {
             val probe = ProbeModule()
             module.output.connect(probe.input)
 
-            module.notes.add(PianoRollNote(id = 0, startTicks = 0, durationTicks = 60, rootPitch = 60.0))
-            module.notes.add(PianoRollNote(id = 1, startTicks = 240, durationTicks = 60, rootPitch = 64.0))
+            module.addNote(PianoRollNote(id = 0, startTicks = 0, durationTicks = 60, rootPitch = 60.0))
+            module.addNote(PianoRollNote(id = 1, startTicks = 240, durationTicks = 60, rootPitch = 64.0))
             module.playStartTicks = 120 // past the end of note 0
 
             engine.post(KickJackCommand(module.start, ScoreClock.now()))

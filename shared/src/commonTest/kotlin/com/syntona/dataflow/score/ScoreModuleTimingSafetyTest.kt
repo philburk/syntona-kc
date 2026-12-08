@@ -100,7 +100,7 @@ class ScoreModuleTimingSafetyTest {
         // PianoRollModule
         val pianoRoll = PianoRollModule()
         pianoRoll.setEngine(engine)
-        pianoRoll.notes.add(PianoRollNote(id = 0, startTicks = 0, durationTicks = 240))
+        pianoRoll.addNote(PianoRollNote(id = 0, startTicks = 0, durationTicks = 240))
         pianoRoll.tempo.receive(Message.FloatValue(ScoreTime(100L), Double.NaN))
         pianoRoll.start.receive(Message.FloatValue(ScoreTime(1_000_000L), 1.0))
         assertTrue(engine.scheduled.isNotEmpty())

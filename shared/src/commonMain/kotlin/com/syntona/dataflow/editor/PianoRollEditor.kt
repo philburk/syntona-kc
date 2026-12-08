@@ -185,6 +185,7 @@ private sealed interface DragState {
 fun PianoRollEditor(
     module: PianoRollModule,
     state: GraphState,
+    windowId: Any = module,
     noteOutputMode: PianoRollModule.NoteOutputMode = module.noteOutputMode,
     onNoteOutputModeChange: ((PianoRollModule.NoteOutputMode) -> Unit)? = null,
 ) {
@@ -271,8 +272,8 @@ fun PianoRollEditor(
     }
 
     // Route the global Edit menu / shortcuts to this editor while its window is frontmost.
-    DisposableEffect(module) {
-        val window = mdiState.windows.find { it.id == module }
+    DisposableEffect(mdiState, module, windowId) {
+        val window = mdiState.windows.find { it.id == windowId }
         val handler = object : EditActionHandler {
             override fun canCopy() = module.notes.any { it.selected }
             override fun canPaste() = !PianoRollClipboard.notes.isNullOrEmpty()
@@ -733,13 +734,16 @@ fun PianoRollEditor(
                 )
             }
 
+            val notesSnapshot = module.notes
+            val notesById = notesSnapshot.associateBy { it.id }
+
             // --- Connector lines with ratio labels ------------------------------
             val ratioStyle = TextStyle(color = PR_RATIO_TEXT, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-            for (note in module.notes) {
+            for (note in notesSnapshot) {
                 if (note.isRoot) continue
-                val parent = module.findNote(note.parentId) ?: continue
-                val parentY = view.yOf(module.pitchOf(parent).toFloat())
-                val childY = view.yOf(module.pitchOf(note).toFloat())
+                val parent = notesById[note.parentId] ?: continue
+                val parentY = view.yOf(module.pitchOf(parent, notesSnapshot).toFloat())
+                val childY = view.yOf(module.pitchOf(note, notesSnapshot).toFloat())
                 val parentRightX = view.xOf(parent.endTicks.toFloat())
                 val childX = view.xOf(note.startTicks.toFloat())
                 drawLine(PR_CONNECTOR, Offset(parentRightX, parentY), Offset(parentRightX, childY), strokeWidth = 1.5f)
@@ -755,10 +759,10 @@ fun PianoRollEditor(
             // --- Chain drag line -------------------------------------------------
             (dragState as? DragState.ChainDrag)?.let { drag ->
                 val sourceX = view.xOf(drag.source.startTicks.toFloat())
-                val sourceY = view.yOf(module.pitchOf(drag.source).toFloat())
-                val target = module.findNote(drag.hoverTargetId)
+                val sourceY = view.yOf(module.pitchOf(drag.source, notesSnapshot).toFloat())
+                val target = notesById[drag.hoverTargetId]
                 val endPoint = if (target != null) {
-                    Offset(view.xOf(target.endTicks.toFloat()), view.yOf(module.pitchOf(target).toFloat()))
+                    Offset(view.xOf(target.endTicks.toFloat()), view.yOf(module.pitchOf(target, notesSnapshot).toFloat()))
                 } else drag.cursor
                 drawLine(
                     color = if (target != null) PR_CHAIN_LINE else PR_GHOST,
@@ -768,7 +772,7 @@ fun PianoRollEditor(
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
                 )
                 if (target != null) {
-                    val ratio = RatioMath.closestRatio(module.pitchOf(drag.source) - module.pitchOf(target))
+                    val ratio = RatioMath.closestRatio(module.pitchOf(drag.source, notesSnapshot) - module.pitchOf(target, notesSnapshot))
                     drawText(
                         textMeasurer = textMeasurer,
                         text = "Link: $ratio",
@@ -781,8 +785,8 @@ fun PianoRollEditor(
             // --- Notes -----------------------------------------------------------
             val labelStyle = TextStyle(color = PR_NOTE_TEXT, fontSize = 9.sp)
             val playhead = playheadTicks
-            for (note in module.notes) {
-                val pitch = module.pitchOf(note)
+            for (note in notesSnapshot) {
+                val pitch = module.pitchOf(note, notesSnapshot)
                 val x = view.xOf(note.startTicks.toFloat())
                 val w = note.durationTicks * view.zoom
                 val y = view.yOf(pitch.toFloat()) - noteH / 2f

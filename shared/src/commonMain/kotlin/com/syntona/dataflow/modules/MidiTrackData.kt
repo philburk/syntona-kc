@@ -33,9 +33,7 @@ class MidiSectionData(
         val newModule = PianoRollModule()
         newModule.name = pianoRoll.name
         newModule.tempo.setValue(pianoRoll.tempo.getDoubleValue(PianoRollTiming.DEFAULT_TEMPO))
-        pianoRoll.notes.forEach { note ->
-            newModule.notes.add(note.copyData())
-        }
+        newModule.notes = pianoRoll.notes.map { it.copyData() }
         newModule.resetNextNoteId()
         val copyData = MidiSectionData(newModule)
         copyData.voiceEvents.addAll(voiceEvents.map { it.copy() })
@@ -61,7 +59,7 @@ class MidiSectionData(
             rootPitch = pitch,
             amplitude = amplitude,
         )
-        pianoRoll.notes.add(note)
+        pianoRoll.addNote(note)
         return note
     }
 

@@ -51,6 +51,7 @@ object FileState {
         while (patch != null) {
             documents.firstOrNull { it.rootPatch === patch }?.let { return it }
             patch = patch.parentPatch
+                ?: (patch as? com.syntona.dataflow.modules.TrackPatchModule)?.track?.timeline?.parentPatch
         }
         return null
     }

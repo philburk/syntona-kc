@@ -4800,6 +4800,7 @@ fun TrackHeaderView(
                 color = Color.Gray,
                 fontSize = 10.sp,
                 modifier = Modifier.clickable {
+                    mdiState.closeWindowsForTrack(track)
                     if (state.selectedSectionInfo?.second === track) state.clearSectionSelection()
                     module.runOnEngine { module.removeTrack(track) }
                     FileState.markDirty()
@@ -4879,6 +4880,7 @@ fun TrackSectionView(
     density: Float,
     onEditSection: (() -> Unit)? = null
 ) {
+    val mdiState = LocalMdiState.current
     val sectionH = height - 6.dp
     val isSelected = state.selectedSectionInfo?.third === section
     // A section sharing another section's audio is drawn dimmed, like a repeat
@@ -5040,6 +5042,7 @@ fun TrackSectionView(
                         lineHeight = 9.sp,
                         color = Color.White.copy(alpha = 0.7f),
                         modifier = Modifier.clickable {
+                            mdiState.close(section)
                             val e = state.engine
                             if (e != null) {
                                 e.post(DeleteSectionCommand(track, section))
@@ -5665,6 +5668,8 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
             width = patch.windowWidth?.dp ?: 650.dp,
             height = patch.windowHeight?.dp ?: 480.dp,
             graphState = patch.graphState,
+            ownerModule = module,
+            ownerDocument = FileState.documentFor(state),
             onClose = { state.clearSelection() },
             content = { GraphEditor(state = patch.graphState) }
         )
@@ -5704,6 +5709,8 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
             width = 480.dp,
             height = 280.dp,
             graphState = null,
+            ownerModule = module,
+            ownerDocument = FileState.documentFor(state),
             onClose = { state.clearSelection() },
             content = { MessageColumnEditor(section = sec, track = track) }
         )
@@ -5732,11 +5739,14 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
             width = prModule.windowWidth?.dp ?: 800.dp,
             height = prModule.windowHeight?.dp ?: 500.dp,
             graphState = state,
+            ownerModule = module,
+            ownerDocument = FileState.documentFor(state),
             onClose = { state.clearSelection() },
             content = {
                 PianoRollEditor(
                     module = prModule,
                     state = state,
+                    windowId = sec,
                     noteOutputMode = track.noteOutputMode,
                     onNoteOutputModeChange = { mode ->
                         module.runOnEngine {

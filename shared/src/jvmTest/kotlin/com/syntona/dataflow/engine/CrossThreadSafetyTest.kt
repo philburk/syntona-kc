@@ -9,8 +9,13 @@ import com.syntona.dataflow.editor.GraphState
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.modules.AddModule
+import com.syntona.dataflow.modules.AddNotesCommand
+import com.syntona.dataflow.modules.DeleteNotesCommand
 import com.syntona.dataflow.modules.FaderModule
 import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.PianoRollModule
+import com.syntona.dataflow.modules.PianoRollNote
+import com.syntona.dataflow.modules.Ratio
 import com.syntona.dataflow.modules.ShowManyModule
 import com.syntona.dataflow.modules.TimelineModule
 import com.syntona.dataflow.modules.TrackType
@@ -281,6 +286,69 @@ class CrossThreadSafetyTest {
                 override fun undo() {}
             })
             delay(30)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun pianoRollConcurrentDeleteAndDrawIterationDoesNotThrow() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val engine = DataFlowEngine(scope)
+        val pianoRoll = PianoRollModule().apply { setEngine(engine) }
+        try {
+            val stopReader = AtomicBoolean(false)
+            val readerStarted = CountDownLatch(1)
+            val readerError = AtomicReference<Throwable?>(null)
+
+            val uiReader = Thread({
+                readerStarted.countDown()
+                try {
+                    while (!stopReader.get()) {
+                        val snapshot = pianoRoll.notes
+                        val byId = snapshot.associateBy { it.id }
+                        for (note in snapshot) {
+                            if (!note.isRoot) {
+                                byId[note.parentId]?.let { parent ->
+                                    pianoRoll.pitchOf(parent, snapshot)
+                                }
+                            }
+                            pianoRoll.pitchOf(note, snapshot)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    readerError.compareAndSet(null, t)
+                }
+            }, "FakePianoRollUiReader")
+            uiReader.start()
+            assertTrue(readerStarted.await(2, TimeUnit.SECONDS))
+
+            val done = AtomicBoolean(false)
+            repeat(200) { iter ->
+                val rootId = iter * 2
+                val childId = iter * 2 + 1
+                val root = PianoRollNote(id = rootId, startTicks = iter * 120, durationTicks = 240, rootPitch = 60.0)
+                val child = PianoRollNote(
+                    id = childId,
+                    startTicks = iter * 120 + 60,
+                    durationTicks = 120,
+                    parentId = rootId,
+                    ratio = Ratio(3, 2)
+                )
+                engine.post(AddNotesCommand(pianoRoll, listOf(root, child)))
+                engine.post(DeleteNotesCommand(pianoRoll, listOf(rootId, childId)))
+            }
+            engine.post(object : SyntonaCommand {
+                override val isUndoable = false
+                override fun execute() { done.set(true) }
+                override fun undo() {}
+            })
+
+            assertTrue(awaitTrue { done.get() }, "PianoRoll command batch should complete")
+            stopReader.set(true)
+            uiReader.join(2_000)
+            assertNull(readerError.get(), "Concurrent PianoRoll draw iteration must not throw: ${readerError.get()}")
+        } finally {
+            pianoRoll.teardown()
             scope.cancel()
         }
     }

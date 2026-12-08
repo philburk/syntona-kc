@@ -39,13 +39,13 @@ class AddNotesCommand(
     override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
 
     override fun execute() {
-        module.notes.addAll(newNotes)
+        module.addNotes(newNotes)
         FileState.markDirty()
     }
 
     override fun undo() {
         val ids = newNotes.map { it.id }.toSet()
-        module.notes.removeAll { it.id in ids }
+        module.removeNotesByIds(ids)
         FileState.markDirty()
     }
 }
@@ -74,13 +74,12 @@ class DeleteNotesCommand(
     val deletedIds: Set<Int> get() = toDelete.map { it.id }.toSet()
 
     override fun execute() {
-        val ids = deletedIds
-        module.notes.removeAll { it.id in ids }
+        module.removeNotesByIds(deletedIds)
         FileState.markDirty()
     }
 
     override fun undo() {
-        module.notes.addAll(toDelete)
+        module.addNotes(toDelete)
         FileState.markDirty()
     }
 }

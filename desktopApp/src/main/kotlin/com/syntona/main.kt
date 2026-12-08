@@ -173,6 +173,7 @@ fun main() {
                                 current.rootPatch.graphState.engine?.clearHistory()
                                 current.rootPatch.clearModifiedRecursively()
                                 current.markNew()
+                                state.syncDocumentWindowTitle(current)
                                 state.closeSubWindows(current)
                                 com.syntona.setUrlPatchPath(null)
                             }
@@ -284,6 +285,7 @@ fun main() {
                                             rootPatch.filePath = path
                                             rootPatch.clearModifiedRecursively()
                                             FileState.markSaved(path)
+                                            state.syncDocumentWindowTitle(FileState.activeDocument)
                                         } else {
                                             showSaveFileDialog(
                                                 DEFAULT_PATCH_FILENAME,
@@ -301,6 +303,7 @@ fun main() {
                                                 rootPatch.filePath = savedPath
                                                 rootPatch.clearModifiedRecursively()
                                                 FileState.markSaved(savedPath)
+                                                state.syncDocumentWindowTitle(FileState.activeDocument)
                                             }
                                         }
                                     }
@@ -319,6 +322,7 @@ fun main() {
                                         rootPatch.filePath = path
                                         rootPatch.clearModifiedRecursively()
                                         FileState.markSaved(path)
+                                        state.syncDocumentWindowTitle(FileState.activeDocument)
                                     } else {
                                         showSaveFileDialog(
                                             DEFAULT_PATCH_FILENAME,
@@ -336,6 +340,7 @@ fun main() {
                                             rootPatch.filePath = savedPath
                                             rootPatch.clearModifiedRecursively()
                                             FileState.markSaved(savedPath)
+                                            state.syncDocumentWindowTitle(FileState.activeDocument)
                                         }
                                     }
                                 }
@@ -369,6 +374,7 @@ fun main() {
                                             rootPatch.filePath = savedPath
                                             rootPatch.clearModifiedRecursively()
                                             FileState.markSaved(savedPath)
+                                            state.syncDocumentWindowTitle(FileState.activeDocument)
                                         }
                                     }
                                 } else {
@@ -388,6 +394,7 @@ fun main() {
                                         rootPatch.filePath = savedPath
                                         rootPatch.clearModifiedRecursively()
                                         FileState.markSaved(savedPath)
+                                        state.syncDocumentWindowTitle(FileState.activeDocument)
                                     }
                                 }
                             }
@@ -411,13 +418,24 @@ fun main() {
                                                     rootWindowX = rootPatch.windowX,
                                                     rootWindowY = rootPatch.windowY,
                                                     rootWindowWidth = rootPatch.windowWidth,
-                                                    rootWindowHeight = rootPatch.windowHeight
+                                                    rootWindowHeight = rootPatch.windowHeight,
+                                                    writeAudioFiles = false
                                                 ),
                                                 FileState.currentFileName ?: DEFAULT_PATCH_FILENAME
                                             ) { savedPath ->
+                                                val finalJson = GraphSerializer.serialize(
+                                                    gs, gs.modules.toList(), density,
+                                                    rootWindowX = rootPatch.windowX,
+                                                    rootWindowY = rootPatch.windowY,
+                                                    rootWindowWidth = rootPatch.windowWidth,
+                                                    rootWindowHeight = rootPatch.windowHeight,
+                                                    basePath = savedPath
+                                                )
+                                                saveFileDirect(savedPath, finalJson)
                                                 rootPatch.filePath = savedPath
                                                 rootPatch.clearModifiedRecursively()
                                                 FileState.markSaved(savedPath)
+                                                state.syncDocumentWindowTitle(FileState.activeDocument)
                                             }
                                         }
                                     } else {
@@ -427,13 +445,24 @@ fun main() {
                                                 rootWindowX = rootPatch.windowX,
                                                 rootWindowY = rootPatch.windowY,
                                                 rootWindowWidth = rootPatch.windowWidth,
-                                                rootWindowHeight = rootPatch.windowHeight
+                                                rootWindowHeight = rootPatch.windowHeight,
+                                                writeAudioFiles = false
                                             ),
                                             FileState.currentFileName ?: DEFAULT_PATCH_FILENAME
                                         ) { savedPath ->
+                                            val finalJson = GraphSerializer.serialize(
+                                                gs, gs.modules.toList(), density,
+                                                rootWindowX = rootPatch.windowX,
+                                                rootWindowY = rootPatch.windowY,
+                                                rootWindowWidth = rootPatch.windowWidth,
+                                                rootWindowHeight = rootPatch.windowHeight,
+                                                basePath = savedPath
+                                            )
+                                            saveFileDirect(savedPath, finalJson)
                                             rootPatch.filePath = savedPath
                                             rootPatch.clearModifiedRecursively()
                                             FileState.markSaved(savedPath)
+                                            state.syncDocumentWindowTitle(FileState.activeDocument)
                                         }
                                     }
                                 }
@@ -468,6 +497,7 @@ fun main() {
                                     target.filePath = path
                                     target.clearModifiedRecursively()
                                     FileState.markSaved(path)
+                                    state.syncDocumentWindowTitle(FileState.activeDocument)
                                 } else {
                                     target.detachFile()
                                     target.clearModifiedRecursively()
@@ -481,26 +511,29 @@ fun main() {
                             val target = state.activeGraphState?.parentPatch
                             if (target != null) {
                                 state.syncChildWindowStates(target)
-                                val json = GraphSerializer.serializePatch(target, density)
+                                val json = GraphSerializer.serializePatch(target, density, writeAudioFiles = false)
                                 val defaultName = target.filePath?.let { p ->
                                     p.substringAfterLast('/').substringAfterLast('\\').ifEmpty { p }
                                 } ?: "${target.name}$SYNTONA_FILE_SUFFIX"
                                 showSaveAsResourceFileDialog(json, defaultName) { path ->
+                                    val finalJson = GraphSerializer.serializePatch(target, density, path)
+                                    saveFileDirect(path, finalJson)
                                     target.filePath = path
                                     target.clearModifiedRecursively()
                                     val rPath = com.syntona.dataflow.editor.resourceRelativePath(path)
                                     if (rPath != null) {
                                         if (rPath.startsWith("instruments/")) {
                                             val instrumentName = rPath.substringAfterLast('/').substringBeforeLast(".json").substringBeforeLast(SYNTONA_FILE_SUFFIX)
-                                            com.syntona.dataflow.registry.InstrumentRegistry.registerInstrument(instrumentName, json, path)
+                                            com.syntona.dataflow.registry.InstrumentRegistry.registerInstrument(instrumentName, finalJson, path)
                                         } else if (rPath.startsWith("sounds/")) {
                                             val soundName = rPath.substringAfterLast('/').substringBeforeLast(".json").substringBeforeLast(SYNTONA_FILE_SUFFIX)
-                                            com.syntona.dataflow.registry.SoundRegistry.registerSound(soundName, json, path)
+                                            com.syntona.dataflow.registry.SoundRegistry.registerSound(soundName, finalJson, path)
                                         }
                                     }
                                     val rootPatch = FileState.activeDocument?.rootPatch
                                     if (target === rootPatch) {
                                         FileState.markSaved(path)
+                                        state.syncDocumentWindowTitle(FileState.activeDocument)
                                     }
                                 }
                             }

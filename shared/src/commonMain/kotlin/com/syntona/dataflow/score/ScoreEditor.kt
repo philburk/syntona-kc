@@ -3851,6 +3851,19 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             )
         }
 
+        val scoreDialogOpen = customTupletDialogOpen ||
+            importErrorMessage != null ||
+            importMetadataWarning != null ||
+            instrumentDialog != null
+        DisposableEffect(mdiState, scoreDialogOpen) {
+            if (scoreDialogOpen) {
+                mdiState.openDialogCount++
+                onDispose { mdiState.openDialogCount = (mdiState.openDialogCount - 1).coerceAtLeast(0) }
+            } else {
+                onDispose {}
+            }
+        }
+
         if (customTupletDialogOpen) {
             CustomTupletDialog(
                 actualText = customTupletActualText,

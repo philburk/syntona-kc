@@ -103,7 +103,7 @@ class PianoRollModuleTest {
         val root = PianoRollNote(id = 0, startTicks = 0, durationTicks = 240, rootPitch = 60.0)
         val fifth = PianoRollNote(id = 1, startTicks = 240, durationTicks = 240, parentId = 0, ratio = Ratio(3, 2))
         val thirdOfFifth = PianoRollNote(id = 2, startTicks = 480, durationTicks = 240, parentId = 1, ratio = Ratio(5, 4))
-        m.notes.addAll(listOf(root, fifth, thirdOfFifth))
+        m.addNotes(listOf(root, fifth, thirdOfFifth))
 
         assertEquals(60.0, m.pitchOf(root))
         assertTrue(abs(m.pitchOf(fifth) - 67.02) < 0.01, "3/2 above 60.0 should be ~67.02, was ${m.pitchOf(fifth)}")
@@ -117,7 +117,7 @@ class PianoRollModuleTest {
     @Test
     fun testDescendantsAndCycleGuard() {
         val m = module()
-        m.notes.addAll(
+        m.addNotes(
             listOf(
                 PianoRollNote(id = 0, startTicks = 0, durationTicks = 240),
                 PianoRollNote(id = 1, startTicks = 0, durationTicks = 240, parentId = 0),
@@ -157,7 +157,7 @@ class PianoRollModuleTest {
     fun testChangeNotesCommandSymmetry() {
         val m = module()
         val note = PianoRollNote(id = 0, startTicks = 0, durationTicks = 240, rootPitch = 60.0)
-        m.notes.add(note)
+        m.addNote(note)
         val before = note.captureFields()
         val after = before.copy(startTicks = 480, rootPitch = 64.0)
         val cmd = ChangeNotesCommand(m, listOf(ChangeNotesCommand.Edit(0, before, after)))
@@ -172,7 +172,7 @@ class PianoRollModuleTest {
     @Test
     fun testExecuteWithoutEngineDoesNotCrash() {
         val m = module()
-        m.notes.add(PianoRollNote(id = 0, startTicks = 0, durationTicks = 240))
+        m.addNote(PianoRollNote(id = 0, startTicks = 0, durationTicks = 240))
         // No engine attached: kicking start must not throw or mark playing.
         m.start.receive(com.syntona.dataflow.model.Message.FloatValue(com.syntona.core.model.ScoreTime.Zero, 0.0))
         assertFalse(m.isPlaying)
@@ -194,7 +194,7 @@ class PianoRollSerializationTest {
         m.tempo.setValue(90.0)
         m.playStartTicks = 480
         m.windowWidth = 900f
-        m.notes.addAll(
+        m.addNotes(
             listOf(
                 PianoRollNote(id = 0, startTicks = 240, durationTicks = 240, rootPitch = 60.0),
                 PianoRollNote(id = 1, startTicks = 480, durationTicks = 120, parentId = 0, ratio = Ratio(3, 2)),
@@ -320,7 +320,7 @@ class PianoRollSerializationTest {
         val src = GraphState()
         val module = PianoRollModule()
         module.noteOutputMode = PianoRollModule.NoteOutputMode.NOTE_ON_OFF
-        module.notes.add(PianoRollNote(id = 0, startTicks = 0, durationTicks = 240, rootPitch = 62.0, amplitude = 0.65))
+        module.addNote(PianoRollNote(id = 0, startTicks = 0, durationTicks = 240, rootPitch = 62.0, amplitude = 0.65))
         src.addModule(module, Offset.Zero)
 
         val json = GraphSerializer.serialize(src, src.modules)

@@ -1,7 +1,6 @@
 package com.syntona.dataflow.modules
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.syntona.core.model.ScoreClock
@@ -33,7 +32,7 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
     }
     val output = addVoiceOutput("out")
 
-    val notes = mutableStateListOf<PianoRollNote>()
+    var notes by mutableStateOf<List<PianoRollNote>>(emptyList())
 
     /** Playback start marker position, set by clicking the timeline ruler. */
     var playStartTicks by mutableStateOf(0)
@@ -86,16 +85,16 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
     // ------------------------------------------------------------------ notes
 
     /** Absolute pitch of [note] in fractional semitones (60.0 = middle C). */
-    fun pitchOf(note: PianoRollNote): Double {
+    fun pitchOf(note: PianoRollNote, snapshot: List<PianoRollNote> = notes): Double {
         var pitch = 0.0
         var current: PianoRollNote? = note
         var hops = 0
-        while (current != null && hops <= notes.size) {
+        while (current != null && hops <= snapshot.size) {
             if (current.isRoot) {
                 return pitch + current.rootPitch
             }
             pitch += current.ratio.semitones
-            current = findNote(current.parentId)
+            current = snapshot.find { it.id == current.parentId }
             hops++
         }
         // Orphaned or cyclic chain: treat accumulated ratio as relative to middle C.
@@ -104,14 +103,29 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
 
     fun findNote(id: Int): PianoRollNote? = notes.find { it.id == id }
 
+    fun addNote(note: PianoRollNote) {
+        notes = notes + note
+    }
+
+    fun addNotes(newNotes: Collection<PianoRollNote>) {
+        if (newNotes.isEmpty()) return
+        notes = notes + newNotes
+    }
+
+    fun removeNotesByIds(ids: Set<Int>) {
+        if (ids.isEmpty()) return
+        notes = notes.filterNot { it.id in ids }
+    }
+
     /** All notes whose pitch depends (directly or transitively) on note [id]. */
     fun descendantsOf(id: Int): List<PianoRollNote> {
+        val snapshot = notes
         val result = mutableListOf<PianoRollNote>()
         val queue = ArrayDeque<Int>()
         queue.add(id)
         while (queue.isNotEmpty()) {
             val currentId = queue.removeFirst()
-            for (n in notes) {
+            for (n in snapshot) {
                 if (n.parentId == currentId && result.none { it.id == n.id }) {
                     result.add(n)
                     queue.add(n.id)

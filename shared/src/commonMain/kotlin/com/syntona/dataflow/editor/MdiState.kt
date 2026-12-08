@@ -11,6 +11,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.modules.PatchModule
+import com.syntona.dataflow.modules.PatchTrack
+import com.syntona.dataflow.modules.TimelineModule
+import com.syntona.dataflow.modules.TimelineTrack
+import com.syntona.dataflow.modules.TrackSection
 
 val LocalMdiState = compositionLocalOf<MdiState> { error("No MdiState provided") }
 
@@ -39,6 +43,9 @@ class MdiWindowInfo(
     width: Dp = 600.dp,
     height: Dp = 450.dp,
     val graphState: GraphState? = null,
+    val ownerModule: Module? = id as? Module,
+    val ownerDocument: DocumentState? = FileState.documentFor(graphState)
+        ?: ownerModule?.let { FileState.documentFor(it.parentPatch?.graphState) },
     val onClose: (() -> Unit)? = null,
     val content: @Composable () -> Unit
 ) {
@@ -92,6 +99,7 @@ class MdiWindowInfo(
 class MdiState {
     val windows = mutableStateListOf<MdiWindowInfo>()
     var activeGraphState by mutableStateOf<GraphState?>(null)
+    var openDialogCount by mutableStateOf(0)
 
     /**
      * Edit handler of the frontmost (non-minimized) window, or null when that window
@@ -245,9 +253,27 @@ class MdiState {
             windows.add(window)
             window.graphState?.let { focusGraph(it) }
         }
-        window.graphState?.addModuleRemovedListener(::onModuleRemovedFromGraph)
-        (window.id as? Module)?.parentPatch?.graphState?.addModuleRemovedListener(::onModuleRemovedFromGraph)
+        window.graphState?.let {
+            it.addModuleRemovedListener(::onModuleRemovedFromGraph)
+            it.addSectionRemovedListener(::onSectionRemovedFromGraph)
+        }
+        (window.id as? Module)?.parentPatch?.graphState?.let {
+            it.addModuleRemovedListener(::onModuleRemovedFromGraph)
+            it.addSectionRemovedListener(::onSectionRemovedFromGraph)
+        }
+        window.ownerModule?.parentPatch?.graphState?.let {
+            it.addModuleRemovedListener(::onModuleRemovedFromGraph)
+            it.addSectionRemovedListener(::onSectionRemovedFromGraph)
+        }
         window.graphState?.let { graph -> graph.onSelectionMade = { clearSelectionsExcept(graph) } }
+    }
+
+    private fun MdiWindowInfo.belongsToDocument(document: DocumentState): Boolean {
+        if (ownerDocument === document) return true
+        if (FileState.documentFor(graphState) === document) return true
+        val moduleGraph = ownerModule?.parentPatch?.graphState
+        if (moduleGraph != null && FileState.documentFor(moduleGraph) === document) return true
+        return false
     }
 
     /**
@@ -276,12 +302,20 @@ class MdiState {
                     collect(child)
                 }
             }
+            if (m is TimelineModule) {
+                for (track in m.tracks) {
+                    if (track is PatchTrack) {
+                        collect(track.patch)
+                    }
+                }
+            }
         }
         deletedModules.forEach { collect(it) }
 
         val doomed = windows.filter { w ->
             w.closable && (
                 w.id in allDeleted ||
+                (w.ownerModule != null && w.ownerModule in allDeleted) ||
                 (w.graphState != null && allDeleted.any { it is PatchModule && it.graphState === w.graphState })
             )
         }
@@ -302,8 +336,21 @@ class MdiState {
         closeWindowsForModules(listOf(deletedModule))
     }
 
+    fun closeWindowsForTrack(track: TimelineTrack) {
+        track.sections.toList().forEach { section ->
+            close(section)
+        }
+        if (track is PatchTrack) {
+            closeWindowsForModule(track.patch)
+        }
+    }
+
     private fun onModuleRemovedFromGraph(module: Module) {
         closeWindowsForModule(module)
+    }
+
+    private fun onSectionRemovedFromGraph(section: TrackSection) {
+        close(section)
     }
 
     fun close(id: Any) {
@@ -328,7 +375,7 @@ class MdiState {
         // sub patch windows that are still open, and tears down its root patch to stop and disconnect modules.
         val closedDocument = FileState.documents.firstOrNull { it.rootPatch === id }
         if (closedDocument != null && removed.isNotEmpty()) {
-            val orphans = windows.filter { FileState.documentFor(it.graphState) === closedDocument }
+            val orphans = windows.filter { it.belongsToDocument(closedDocument) }
             orphans.forEach {
                 (it.id as? com.syntona.dataflow.modules.PatchModule)?.isWindowOpen = false
                 if (it.graphState == activeGraphState) activeGraphState = null
@@ -402,13 +449,20 @@ class MdiState {
         val doomed = windows.filter { w ->
             w.closable &&
                 w.id !== document.rootPatch &&
-                FileState.documentFor(w.graphState) === document
+                w.belongsToDocument(document)
         }
         doomed.forEach { w ->
             (w.id as? com.syntona.dataflow.modules.PatchModule)?.isWindowOpen = false
         }
         windows.removeAll { w -> doomed.any { it === w } }
         activeGraphState = document.rootPatch.graphState
+    }
+
+    fun syncDocumentWindowTitle(document: DocumentState?) {
+        if (document == null) return
+        windows.firstOrNull { it.id === document.rootPatch }?.let { win ->
+            win.title = document.displayName
+        }
     }
 
     /**

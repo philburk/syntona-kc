@@ -522,7 +522,19 @@ fun App(
             } else {
                 CompositionLocalProvider(LocalMdiState provides mdiState) {
                     val appFocusRequester = remember { FocusRequester() }
-                    LaunchedEffect(Unit) { appFocusRequester.requestFocus() }
+                    val anyDialogOpen =
+                        FileState.patchesToConfirmSave.isNotEmpty() ||
+                        FileState.pendingAction != null ||
+                        FileState.loadingProblemsReport != null ||
+                        exportWarningMessage != null ||
+                        com.syntona.ui.SettingsDialogState.isVisible ||
+                        com.syntona.ui.AboutDialogState.isVisible ||
+                        com.syntona.dataflow.modules.PolyPatchPrompter.activePromptModule != null ||
+                        mdiState.openDialogCount > 0
+                    val currentAnyDialogOpen by rememberUpdatedState(anyDialogOpen)
+                    LaunchedEffect(anyDialogOpen) {
+                        if (!anyDialogOpen) appFocusRequester.requestFocus()
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -532,9 +544,10 @@ fun App(
                             // Compose has nothing focused - which happens after clicking around
                             // the canvas and menus - no shortcut or Delete would ever fire again.
                             // hasFocus covers the whole subtree, so a focused text field inside
-                            // keeps its focus and is not fought over.
+                            // keeps its focus and is not fought over. Do not steal focus while a
+                            // modal dialog is open (its text inputs live in a separate popup/root).
                             .onFocusChanged { focusState ->
-                                if (!focusState.hasFocus) appFocusRequester.requestFocus()
+                                if (!focusState.hasFocus && !currentAnyDialogOpen) appFocusRequester.requestFocus()
                             }
                             .focusable()
                             // WebAudio cannot start until after the user has clicked.
@@ -679,6 +692,7 @@ fun App(
                                                               currentGs.engine?.clearHistory(current.undoScopeKey)
                                                               current.rootPatch.clearModifiedRecursively()
                                                               current.markNew()
+                                                              mdiState.syncDocumentWindowTitle(current)
                                                               mdiState.closeSubWindows(current)
                                                               setUrlPatchPath(null)
                                                           }
@@ -851,6 +865,7 @@ fun App(
                                                                   docRoot.filePath = path
                                                                   docRoot.clearModifiedRecursively()
                                                                   FileState.markSaved(path)
+                                                                  mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                               } else {
                                                                   showSaveFileDialog(
                                                                       DEFAULT_PATCH_FILENAME,
@@ -868,6 +883,7 @@ fun App(
                                                                       docRoot.filePath = savedPath
                                                                       docRoot.clearModifiedRecursively()
                                                                       FileState.markSaved(savedPath)
+                                                                      mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                                   }
                                                               }
                                                           }
@@ -886,6 +902,7 @@ fun App(
                                                               docRoot.filePath = path
                                                               docRoot.clearModifiedRecursively()
                                                               FileState.markSaved(path)
+                                                              mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                           } else {
                                                               showSaveFileDialog(
                                                                   DEFAULT_PATCH_FILENAME,
@@ -903,6 +920,7 @@ fun App(
                                                                   docRoot.filePath = savedPath
                                                                   docRoot.clearModifiedRecursively()
                                                                   FileState.markSaved(savedPath)
+                                                                  mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                               }
                                                           }
                                                       }
@@ -936,6 +954,7 @@ fun App(
                                                                    docRoot.filePath = savedPath
                                                                    docRoot.clearModifiedRecursively()
                                                                    FileState.markSaved(savedPath)
+                                                                   mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                                }
                                                            }
                                                        } else {
@@ -955,6 +974,7 @@ fun App(
                                                                docRoot.filePath = savedPath
                                                                docRoot.clearModifiedRecursively()
                                                                FileState.markSaved(savedPath)
+                                                               mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                            }
                                                        }
                                                    }
@@ -977,7 +997,8 @@ fun App(
                                                                            rootWindowX = docRoot.windowX,
                                                                            rootWindowY = docRoot.windowY,
                                                                            rootWindowWidth = docRoot.windowWidth,
-                                                                           rootWindowHeight = docRoot.windowHeight
+                                                                           rootWindowHeight = docRoot.windowHeight,
+                                                                           writeAudioFiles = false
                                                                        ),
                                                                        FileState.currentFileName ?: DEFAULT_PATCH_FILENAME
                                                                    ) { savedPath ->
@@ -993,9 +1014,7 @@ fun App(
                                                                        docRoot.filePath = savedPath
                                                                        docRoot.clearModifiedRecursively()
                                                                        FileState.markSaved(savedPath)
-                                                                       mdiState.windows.firstOrNull { it.id == docRoot }?.let { win ->
-                                                                           win.title = FileState.activeDocument?.displayName ?: docRoot.name
-                                                                       }
+                                                                       mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                                    }
                                                                }
                                                            } else {
@@ -1005,7 +1024,8 @@ fun App(
                                                                        rootWindowX = docRoot.windowX,
                                                                        rootWindowY = docRoot.windowY,
                                                                        rootWindowWidth = docRoot.windowWidth,
-                                                                       rootWindowHeight = docRoot.windowHeight
+                                                                       rootWindowHeight = docRoot.windowHeight,
+                                                                       writeAudioFiles = false
                                                                    ),
                                                                    FileState.currentFileName ?: DEFAULT_PATCH_FILENAME
                                                                ) { savedPath ->
@@ -1021,9 +1041,7 @@ fun App(
                                                                    docRoot.filePath = savedPath
                                                                    docRoot.clearModifiedRecursively()
                                                                    FileState.markSaved(savedPath)
-                                                                   mdiState.windows.firstOrNull { it.id == docRoot }?.let { win ->
-                                                                       win.title = FileState.activeDocument?.displayName ?: docRoot.name
-                                                                   }
+                                                                   mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                                }
                                                            }
                                                        }
@@ -1058,6 +1076,7 @@ fun App(
                                                                   target.filePath = path
                                                                   target.clearModifiedRecursively()
                                                                   FileState.markSaved(path)
+                                                                  mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                               } else {
                                                                   target.detachFile()
                                                                   target.clearModifiedRecursively()
@@ -1074,7 +1093,7 @@ fun App(
                                                           fileExpanded = false
                                                           val target = mdiState.activeGraphState?.parentPatch
                                                           if (target != null) {
-                                                              val json = GraphSerializer.serializePatch(target, appDensity, target.filePath)
+                                                              val json = GraphSerializer.serializePatch(target, appDensity, target.filePath, writeAudioFiles = false)
                                                               val defaultName = target.filePath?.let { p ->
                                                                   p.substringAfterLast('/').substringAfterLast('\\').ifEmpty { p }
                                                               } ?: "${target.name}$SYNTONA_FILE_SUFFIX"
@@ -1095,6 +1114,7 @@ fun App(
                                                                   }
                                                                   if (target === docRoot) {
                                                                       FileState.markSaved(path)
+                                                                      mdiState.syncDocumentWindowTitle(FileState.activeDocument)
                                                                   }
                                                               }
                                                           }

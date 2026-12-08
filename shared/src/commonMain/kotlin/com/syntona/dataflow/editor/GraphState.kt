@@ -90,6 +90,8 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
     var onModuleRemovedCallback: ((Module) -> Unit)? = null
     @Volatile
     private var moduleRemovedListeners: List<(Module) -> Unit> = emptyList()
+    @Volatile
+    private var sectionRemovedListeners: List<(TrackSection) -> Unit> = emptyList()
 
     fun addModuleRemovedListener(listener: (Module) -> Unit) {
         val current = moduleRemovedListeners
@@ -103,6 +105,24 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
         if (current.contains(listener)) {
             moduleRemovedListeners = current - listener
         }
+    }
+
+    fun addSectionRemovedListener(listener: (TrackSection) -> Unit) {
+        val current = sectionRemovedListeners
+        if (!current.contains(listener)) {
+            sectionRemovedListeners = current + listener
+        }
+    }
+
+    fun removeSectionRemovedListener(listener: (TrackSection) -> Unit) {
+        val current = sectionRemovedListeners
+        if (current.contains(listener)) {
+            sectionRemovedListeners = current - listener
+        }
+    }
+
+    internal fun notifySectionRemoved(section: TrackSection) {
+        sectionRemovedListeners.forEach { it(section) }
     }
 
     private fun runOnEngine(action: () -> Unit) {
@@ -876,6 +896,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
                 track.removeSection(section)
             }
             selectedSectionInfo = null
+            notifySectionRemoved(section)
             notifyChanged()
             FileState.markDirty()
             return
