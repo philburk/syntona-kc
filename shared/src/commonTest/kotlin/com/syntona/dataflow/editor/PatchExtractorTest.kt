@@ -25,12 +25,12 @@ import com.syntona.dataflow.modules.PackNoteModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.SampleReaderModule
 import com.syntona.dataflow.modules.UnpackNoteOnModule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -433,8 +433,20 @@ class PatchExtractorTest {
         assertEquals(69.0, unpack.pitch.getValue())
     }
 
+    private suspend fun flushEngine(engine: DataFlowEngine) {
+        val done = CompletableDeferred<Unit>()
+        engine.post(object : com.syntona.dataflow.engine.SyntonaCommand {
+            override val isUndoable = false
+            override fun execute() {
+                done.complete(Unit)
+            }
+            override fun undo() {}
+        })
+        done.await()
+    }
+
     @Test
-    fun testExtractToPatchIsUndoableAndRedoableWithEngine() = runBlocking {
+    fun testExtractToPatchIsUndoableAndRedoableWithEngine() = runTest {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
             val engine = DataFlowEngine(scope)
@@ -455,19 +467,13 @@ class PatchExtractorTest {
             val patch = PatchExtractor.extractToPatch(graphState, listOf(add, mult))
             assertNotNull(patch)
 
-            for (i in 0..100) {
-                if (patch in graphState.modules && add !in graphState.modules) break
-                delay(10)
-            }
+            flushEngine(engine)
             assertEquals(setOf<Module>(knob, patch, fader), graphState.modules.toSet())
             assertEquals(3, graphState.modules.size)
             assertEquals(2, graphState.connections.size)
 
             engine.undo()
-            for (i in 0..100) {
-                if (add in graphState.modules && patch !in graphState.modules) break
-                delay(10)
-            }
+            flushEngine(engine)
             assertEquals(setOf<Module>(knob, add, mult, fader), graphState.modules.toSet())
             assertEquals(4, graphState.modules.size)
             assertEquals(3, graphState.connections.size)
@@ -476,10 +482,7 @@ class PatchExtractorTest {
             assertTrue(graphState.connections.any { it.output === mult.output && it.input === fader.valueIn })
 
             engine.redo()
-            for (i in 0..100) {
-                if (patch in graphState.modules && add !in graphState.modules) break
-                delay(10)
-            }
+            flushEngine(engine)
             assertEquals(setOf<Module>(knob, patch, fader), graphState.modules.toSet())
             assertEquals(3, graphState.modules.size)
             assertEquals(2, graphState.connections.size)

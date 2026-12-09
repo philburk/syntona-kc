@@ -11,6 +11,7 @@ import com.syntona.dataflow.model.CommandJack
 import com.syntona.dataflow.model.SequentialDataInputJack
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.registry.ModuleRegistry
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -58,7 +59,7 @@ class SampleReaderModuleTest {
     }
 
     @Test
-    fun testOffsetOrDurationChangeWhileLoopingRetriggersLoop() = kotlinx.coroutines.runBlocking {
+    fun testOffsetOrDurationChangeWhileLoopingRetriggersLoop() = runTest {
         val sampleModule = FloatSampleModule()
         val readerModule = SampleReaderModule()
 
@@ -91,7 +92,7 @@ class SampleReaderModuleTest {
     }
 
     @Test
-    fun testOffsetSecChangeWhileLoopingRetriggersLoop() = kotlinx.coroutines.runBlocking {
+    fun testOffsetSecChangeWhileLoopingRetriggersLoop() = runTest {
         val sampleModule = FloatSampleModule()
         val readerModule = SampleReaderModule()
 
@@ -161,7 +162,7 @@ class SampleReaderModuleTest {
     }
 
     @Test
-    fun testSampleReaderWithRecorderData() = kotlinx.coroutines.runBlocking {
+    fun testSampleReaderWithRecorderData() = runTest {
         val graphState = GraphState()
         val recorderModule = RecorderModule()
         val readerModule = SampleReaderModule()
@@ -239,7 +240,7 @@ class SampleReaderModuleTest {
     }
 
     @Test
-    fun testAudioOutputAtRateOne() = kotlinx.coroutines.runBlocking {
+    fun testAudioOutputAtRateOne() = runTest {
         val readerModule = SampleReaderModule()
         val sample = FloatSample(100).apply {
             frameRate = 48000.0
@@ -268,7 +269,7 @@ class SampleReaderModuleTest {
     }
 
     @Test
-    fun testStereoSamplePlayback() = kotlinx.coroutines.runBlocking {
+    fun testStereoSamplePlayback() = runTest {
         val readerModule = SampleReaderModule()
         // 2 channels stereo sample
         val stereoSample = FloatSample(100, 2).apply {
@@ -301,7 +302,7 @@ class SampleReaderModuleTest {
     }
 
     @Test
-    fun testDisplayCursorSecondsAndIsActive() = kotlinx.coroutines.runBlocking {
+    fun testDisplayCursorSecondsAndIsActive() = runTest {
         val readerModule = SampleReaderModule()
         val sample = FloatSample(44100, 1).apply {
             frameRate = 44100.0

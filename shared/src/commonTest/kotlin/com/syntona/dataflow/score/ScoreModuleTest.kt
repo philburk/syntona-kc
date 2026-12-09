@@ -7432,7 +7432,7 @@ class ScoreModuleTest {
     }
 
     @Test
-    fun testRealTimeBarCommitRecordsUndoSynchronouslyAndNoDuplicateCarry() = kotlinx.coroutines.runBlocking {
+    fun testRealTimeBarCommitRecordsUndoSynchronouslyAndNoDuplicateCarry() = kotlinx.coroutines.test.runTest {
         val bgScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
         val engine = object : DataFlowEngine(bgScope) {
             val scheduled = mutableListOf<Pair<ScoreTime, () -> Unit>>()
@@ -7489,15 +7489,16 @@ class ScoreModuleTest {
 
             // Undo last committed bar (Bar 2) via DataFlowEngine and verify Bar 1 stays committed while Bar 2 reverts!
             engine.undo()
-            var bar2Reverted = false
-            for (i in 0..100) {
-                if (module.scoreData.measures[1].items.isEmpty()) {
-                    bar2Reverted = true
-                    break
+            val undoDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+            engine.post(object : com.syntona.dataflow.engine.SyntonaCommand {
+                override val isUndoable = false
+                override fun execute() {
+                    undoDone.complete(Unit)
                 }
-                kotlinx.coroutines.delay(10)
-            }
-            assertTrue(bar2Reverted, "Synchronous recordUndoable must allow undoing Bar 2 cleanly")
+                override fun undo() {}
+            })
+            undoDone.await()
+            assertTrue(module.scoreData.measures[1].items.isEmpty(), "Synchronous recordUndoable must allow undoing Bar 2 cleanly")
             assertTrue(
                 module.scoreData.measures[0].items.isNotEmpty(),
                 "Undoing Bar 2 must preserve committed Bar 1",

@@ -13,7 +13,7 @@ import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 
 class LatencyMeasurementTest {
 
@@ -32,7 +32,7 @@ class LatencyMeasurementTest {
     }
 
     @Test
-    fun testCancelWhileRecordingResetsStatusAndAllowsRetry() = runBlocking {
+    fun testCancelWhileRecordingResetsStatusAndAllowsRetry() = runTest {
         LatencyMeasurement.clear()
         try {
             var installed: LatencyAnalyzer? = null
@@ -83,7 +83,7 @@ class LatencyMeasurementTest {
     }
 
     @Test
-    fun testAnalyzeRunsOnAnalyzeDispatcherAndMeasuresLoopbackLatency() = runBlocking {
+    fun testAnalyzeRunsOnAnalyzeDispatcherAndMeasuresLoopbackLatency() = runTest {
         LatencyMeasurement.clear()
         try {
             var dispatchedToAnalyzer = false
@@ -121,7 +121,7 @@ class LatencyMeasurementTest {
     }
 
     @Test
-    fun testCancelDuringAnalysisResetsStatusToIdle() = runBlocking {
+    fun testCancelDuringAnalysisResetsStatusToIdle() = runTest {
         LatencyMeasurement.clear()
         try {
             var cleared = 0

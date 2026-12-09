@@ -15,6 +15,7 @@ import com.syntona.dataflow.modules.FaderModule
 import com.syntona.dataflow.modules.FloatSampleModule
 import com.syntona.dataflow.modules.SampleReaderModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -78,7 +79,7 @@ class ConnectionTest {
     }
 
     @Test
-    fun testWrappedUnitQueuesSequentialDataOnItsPort() = kotlinx.coroutines.runBlocking {
+    fun testWrappedUnitQueuesSequentialDataOnItsPort() = runTest {
         val reader = VariableRateMonoReader()
         val module = UnitGeneratorModule("monoReader", reader)
         val dataIn = module.inputs.first { it is SequentialDataInputJack }

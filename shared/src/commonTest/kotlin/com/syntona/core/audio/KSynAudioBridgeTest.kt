@@ -2,7 +2,7 @@ package com.syntona.core.audio
 
 import com.softsynth.ksyn.KSyn
 import com.softsynth.ksyn.unitgen.LineIn
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -10,7 +10,7 @@ import kotlin.test.assertNotEquals
 class KSynAudioBridgeTest {
 
     @Test
-    fun testStereoInputSeparationInKSyn() = runBlocking {
+    fun testStereoInputSeparationInKSyn() = runTest {
         val synth = KSyn.createSynthesizer()
         val lineIn = LineIn()
         synth.add(lineIn)
@@ -43,7 +43,7 @@ class KSynAudioBridgeTest {
     }
 
     @Test
-    fun testMonoInputDuplicatesToBothOutputsInKSyn() = runBlocking {
+    fun testMonoInputDuplicatesToBothOutputsInKSyn() = runTest {
         val synth = KSyn.createSynthesizer()
         val lineIn = LineIn()
         synth.add(lineIn)

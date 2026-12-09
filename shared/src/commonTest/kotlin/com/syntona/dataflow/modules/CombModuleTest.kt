@@ -25,7 +25,7 @@ class CombModuleTest {
     }
 
     @Test
-    fun anImpulseRingsAtTheTunedPeriod() = kotlinx.coroutines.runBlocking {
+    fun anImpulseRingsAtTheTunedPeriod() = kotlinx.coroutines.test.runTest {
         // Tuned so the loop is exactly 100 frames long at whatever rate the synth runs, so a
         // single impulse comes back around every 100 frames.
         val engine = com.syntona.core.audio.SynthKSyn.synth as com.softsynth.ksyn.engine.SynthesisEngine

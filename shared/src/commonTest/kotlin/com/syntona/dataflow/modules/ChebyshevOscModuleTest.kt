@@ -83,7 +83,7 @@ class ChebyshevOscModuleTest {
     }
 
     @Test
-    fun anOrderChangeReachesTheAudioThread() = kotlinx.coroutines.runBlocking {
+    fun anOrderChangeReachesTheAudioThread() = kotlinx.coroutines.test.runTest {
         val a = ChebyshevOscModule()
         val b = ChebyshevOscModule()
         val stillEleven = ChebyshevOscModule()

@@ -1,3 +1,11 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -34,13 +42,6 @@ kotlin {
     }
 
     sourceSets {
-        val audioMain by creating {
-            dependsOn(commonMain.get())
-        }
-        androidMain.get().dependsOn(audioMain)
-        jvmMain.get().dependsOn(audioMain)
-        wasmJsMain.get().dependsOn(audioMain)
-
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
         }
@@ -58,11 +59,12 @@ kotlin {
             implementation("com.softsynth:midi-bridge:0.1.1")
             implementation("com.softsynth.ksyn:ksyn:1.3.6")
             implementation("com.softsynth.ksyn.compose:ksyn-compose:1.3.6")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0")
+            implementation(libs.kotlinx.coroutinesCore)
 
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutinesTest)
         }
     }
 }
@@ -71,15 +73,20 @@ dependencies {
     androidRuntimeClasspath(libs.compose.uiTooling)
 }
 
-val generateFilesIndexTask = tasks.register("generateFilesIndex") {
-    val resourcesDir = file("src/commonMain/composeResources/files")
-    val indexFile = file("src/commonMain/composeResources/files/files_index.txt")
+abstract class GenerateFilesIndexTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val resourcesDir: DirectoryProperty
 
-    inputs.dir(resourcesDir)
-    outputs.file(indexFile)
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
 
-    doLast {
-        if (resourcesDir.exists()) {
+    @TaskAction
+    fun generate() {
+        val rootDir = resourcesDir.get().asFile
+        val indexFile = outputDir.file("files/files_index.txt").get().asFile
+        indexFile.parentFile.mkdirs()
+        if (rootDir.exists()) {
             val allFiles = mutableListOf<File>()
             fun addFilesRecursively(dir: File) {
                 dir.listFiles()?.sortedBy { it.name }?.forEach { file ->
@@ -87,7 +94,7 @@ val generateFilesIndexTask = tasks.register("generateFilesIndex") {
                         return@forEach
                     }
                     if (file.isFile) {
-                        if (file != indexFile) {
+                        if (file.name != "files_index.txt") {
                             allFiles.add(file)
                         }
                     } else if (file.isDirectory) {
@@ -95,9 +102,9 @@ val generateFilesIndexTask = tasks.register("generateFilesIndex") {
                     }
                 }
             }
-            addFilesRecursively(resourcesDir)
+            addFilesRecursively(rootDir)
             val relativePaths = allFiles.map { file ->
-                file.relativeTo(resourcesDir).path.replace('\\', '/')
+                file.relativeTo(rootDir).path.replace('\\', '/')
             }.filter { !it.startsWith(".") && it != "files_index.txt" }.sorted()
             indexFile.writeText(relativePaths.joinToString("\n"))
         } else {
@@ -106,10 +113,22 @@ val generateFilesIndexTask = tasks.register("generateFilesIndex") {
     }
 }
 
-tasks.matching {
-    it.name.startsWith("generateComposeResClass") ||
-    it.name.startsWith("copyNonXmlValueResources") ||
-    it.name.startsWith("prepareComposeResources")
-}.configureEach {
-    dependsOn(generateFilesIndexTask)
+val generateFilesIndexTask = tasks.register<GenerateFilesIndexTask>("generateFilesIndex") {
+    resourcesDir.set(layout.projectDirectory.dir("src/commonMain/composeResources/files"))
+    outputDir.set(layout.buildDirectory.dir("generated/composeResources/filesIndex"))
+}
+
+val mergeComposeResources = tasks.register<Sync>("mergeComposeResources") {
+    from(layout.projectDirectory.dir("src/commonMain/composeResources")) {
+        exclude("**/.DS_Store", "files/files_index.txt")
+    }
+    from(generateFilesIndexTask.flatMap { it.outputDir })
+    into(layout.buildDirectory.dir("generated/composeResources/mergedCommonMain"))
+}
+
+compose.resources {
+    customDirectory(
+        sourceSetName = "commonMain",
+        directoryProvider = layout.dir(mergeComposeResources.map { it.destinationDir })
+    )
 }

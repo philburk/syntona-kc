@@ -11,6 +11,7 @@ import com.syntona.dataflow.model.SequentialDataInputJack
 import com.syntona.dataflow.model.IntegerInputJack
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.registry.ModuleRegistry
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -57,7 +58,7 @@ class SampleWriterModuleTest {
     }
 
     @Test
-    fun testSampleWriterWritesAudioToSampleBuffer() = kotlinx.coroutines.runBlocking {
+    fun testSampleWriterWritesAudioToSampleBuffer() = runTest {
         val sampleModule = FloatSampleModule()
         val writerModule = SampleWriterModule()
 
@@ -92,7 +93,7 @@ class SampleWriterModuleTest {
     }
 
     @Test
-    fun testSampleWriterLoopingAndStop() = kotlinx.coroutines.runBlocking {
+    fun testSampleWriterLoopingAndStop() = runTest {
         val sampleModule = FloatSampleModule()
         val writerModule = SampleWriterModule()
 
@@ -118,7 +119,7 @@ class SampleWriterModuleTest {
     }
 
     @Test
-    fun testSampleWriterWithRecorderData() = kotlinx.coroutines.runBlocking {
+    fun testSampleWriterWithRecorderData() = runTest {
         val graphState = GraphState()
         val recorderModule = RecorderModule()
         val writerModule = SampleWriterModule()
@@ -146,7 +147,7 @@ class SampleWriterModuleTest {
     }
 
     @Test
-    fun testDisplayCursorSecondsAndIsActive() = kotlinx.coroutines.runBlocking {
+    fun testDisplayCursorSecondsAndIsActive() = runTest {
         val sampleModule = FloatSampleModule()
         val writerModule = SampleWriterModule()
 

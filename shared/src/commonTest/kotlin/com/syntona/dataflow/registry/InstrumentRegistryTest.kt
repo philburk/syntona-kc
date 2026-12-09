@@ -5,7 +5,7 @@ import com.syntona.dataflow.modules.PolyPatchModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
 import com.syntona.dataflow.model.AudioInputJack
 import com.syntona.dataflow.model.AudioOutputJack
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -90,7 +90,7 @@ class InstrumentRegistryTest {
     }
 
     @Test
-    fun testLoadInstrumentsFromResources() = runBlocking {
+    fun testLoadInstrumentsFromResources() = runTest {
         InstrumentRegistry.loadInstrumentsIndex()
 
         val music = ModuleRegistry.root.subBundles.find { it.name == "music" }!!
@@ -99,7 +99,7 @@ class InstrumentRegistryTest {
     }
 
     @Test
-    fun testTwoOpFMLoadingAndValuePropagation() = runBlocking {
+    fun testTwoOpFMLoadingAndValuePropagation() = runTest {
         val engine = com.syntona.core.audio.SynthKSyn.synth as com.softsynth.ksyn.engine.SynthesisEngine
         if (!engine.isRunning) engine.start()
         try {
@@ -160,7 +160,7 @@ class InstrumentRegistryTest {
     }
 
     @Test
-    fun testMinimalSawStartsOff() = runBlocking {
+    fun testMinimalSawStartsOff() = runTest {
         val engine = com.syntona.core.audio.SynthKSyn.synth as com.softsynth.ksyn.engine.SynthesisEngine
         if (!engine.isRunning) engine.start()
         val rootGraph = com.syntona.dataflow.editor.GraphState()
@@ -220,7 +220,7 @@ class InstrumentRegistryTest {
     }
 
     @Test
-    fun testSawTremoloEnvelopeSharedWithVoices() = runBlocking {
+    fun testSawTremoloEnvelopeSharedWithVoices() = runTest {
         InstrumentRegistry.loadInstrumentsIndex()
         val music = ModuleRegistry.root.subBundles.find { it.name == "music" }!!
         val instruments = music.subBundles.find { it.name == "instruments" }!!

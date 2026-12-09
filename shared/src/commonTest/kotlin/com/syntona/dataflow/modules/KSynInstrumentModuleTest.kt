@@ -16,7 +16,7 @@ import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.VoiceInputJack
 import com.syntona.dataflow.registry.InstrumentRegistry
 import com.syntona.dataflow.registry.ModuleRegistry
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -42,7 +42,7 @@ class KSynInstrumentModuleTest {
     }
 
     @Test
-    fun testSoloStringRegisteredInMusicInstruments() = runBlocking {
+    fun testSoloStringRegisteredInMusicInstruments() = runTest {
         val creator = ModuleRegistry.findCreator("music.instruments.soloString")
             ?: ModuleRegistry.findCreator("soloString")
         assertNotNull(creator, "soloString should be registered in ModuleRegistry")
@@ -163,7 +163,7 @@ class KSynInstrumentModuleTest {
     }
 
     @Test
-    fun testNoteOnProducesAudioOutput() = runBlocking {
+    fun testNoteOnProducesAudioOutput() = runTest {
         val rootGraph = GraphState()
         val soloString = KSynInstrumentModule("soloString", BowedStringVoice.getVoiceDescription())
         val lineOut = UnitGeneratorModule("lineOut", LineOut())
@@ -201,7 +201,7 @@ class KSynInstrumentModuleTest {
     }
 
     @Test
-    fun testNoteOnAndNoteForwardArticulationToSoloString() = runBlocking {
+    fun testNoteOnAndNoteForwardArticulationToSoloString() = runTest {
         val rootGraph = GraphState()
         val soloString = KSynInstrumentModule("soloString", BowedStringVoice.getVoiceDescription())
         val lineOut = UnitGeneratorModule("lineOut", LineOut())

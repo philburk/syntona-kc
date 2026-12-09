@@ -2,7 +2,7 @@ package com.syntona.dataflow.registry
 
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PolyPatchModule
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -60,7 +60,7 @@ class SoundRegistryTest {
     }
 
     @Test
-    fun testLoadSoundsFromResources() = runBlocking {
+    fun testLoadSoundsFromResources() = runTest {
         SoundRegistry.loadSoundsIndex()
 
         val music = ModuleRegistry.root.subBundles.find { it.name == "music" }!!

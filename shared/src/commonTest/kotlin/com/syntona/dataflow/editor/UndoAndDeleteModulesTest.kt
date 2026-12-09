@@ -20,12 +20,12 @@ import com.syntona.dataflow.modules.ReceiveModule
 import com.syntona.dataflow.modules.ScopeModule
 import com.syntona.dataflow.modules.SendModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,23 +35,19 @@ import kotlin.test.assertTrue
 class UndoAndDeleteModulesTest {
 
     private suspend fun flushEngine(engine: DataFlowEngine) {
-        var done = false
+        val done = CompletableDeferred<Unit>()
         engine.post(object : SyntonaCommand {
             override val isUndoable = false
             override fun execute() {
-                done = true
+                done.complete(Unit)
             }
             override fun undo() {}
         })
-        for (i in 0..200) {
-            if (done) return
-            delay(5)
-        }
-        error("Timed out waiting for DataFlowEngine")
+        done.await()
     }
 
     @Test
-    fun duplicateDeleteCommandsDoNotInsertDuplicateModulesOnUndo() = runBlocking {
+    fun duplicateDeleteCommandsDoNotInsertDuplicateModulesOnUndo() = runTest {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
             val engine = DataFlowEngine(scope)
@@ -136,7 +132,7 @@ class UndoAndDeleteModulesTest {
     }
 
     @Test
-    fun undoHistoryScopedPerDocumentAndIsolatedOnClear() = runBlocking {
+    fun undoHistoryScopedPerDocumentAndIsolatedOnClear() = runTest {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
             val engine = DataFlowEngine(scope)
@@ -189,7 +185,7 @@ class UndoAndDeleteModulesTest {
     }
 
     @Test
-    fun undoHistoryCapEvictsOldestAndTearsDownDetachedModules() = runBlocking {
+    fun undoHistoryCapEvictsOldestAndTearsDownDetachedModules() = runTest {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
             val engine = DataFlowEngine(scope, maxHistorySize = 2)
@@ -232,7 +228,7 @@ class UndoAndDeleteModulesTest {
     }
 
     @Test
-    fun detachedModulesPauseWhileOnUndoStackAndResumeOnUndo() = runBlocking {
+    fun detachedModulesPauseWhileOnUndoStackAndResumeOnUndo() = runTest {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val mockEngine = object : DataFlowEngine(scope) {
             val scheduled = mutableListOf<ScheduledEvent>()

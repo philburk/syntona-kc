@@ -17,6 +17,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runTest
 
 class PolyPatchModuleTest {
 
@@ -233,7 +234,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testPitchBendVoiceSumming() = kotlinx.coroutines.runBlocking {
+    fun testPitchBendVoiceSumming() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(2)
 
@@ -321,7 +322,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testOnOffSignalAndEnvelopeExplicitTriggering() = kotlinx.coroutines.runBlocking {
+    fun testOnOffSignalAndEnvelopeExplicitTriggering() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(1)
         polyPatch.polyphonicInstrument!!.start()
@@ -397,7 +398,7 @@ class PolyPatchModuleTest {
 
     /** Like playGrainFarm.sntn: delete a polyPatch, undo, then play a note. */
     @Test
-    fun testPolyPatchStillSoundsAfterUndoDelete() = kotlinx.coroutines.runBlocking {
+    fun testPolyPatchStillSoundsAfterUndoDelete() = runTest {
         val root = GraphState()
         val polyPatch = PolyPatchModule()
         root.addModule(polyPatch, androidx.compose.ui.geometry.Offset.Zero)
@@ -429,7 +430,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testOnOffDirectToEnvelopeOnOffJacks() = kotlinx.coroutines.runBlocking {
+    fun testOnOffDirectToEnvelopeOnOffJacks() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(1)
         polyPatch.polyphonicInstrument!!.start()
@@ -491,7 +492,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testEnvelopeStartsOffWhenOffConnectedBeforeOn() = kotlinx.coroutines.runBlocking {
+    fun testEnvelopeStartsOffWhenOffConnectedBeforeOn() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(1)
         polyPatch.polyphonicInstrument!!.start()
@@ -590,7 +591,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testCutTriOscFromPolyPatchAndPasteToParent() = kotlinx.coroutines.runBlocking {
+    fun testCutTriOscFromPolyPatchAndPasteToParent() = runTest {
         val rootGraph = GraphState()
         val polyPatch = PolyPatchModule()
         rootGraph.addModule(polyPatch, androidx.compose.ui.geometry.Offset.Zero)
@@ -744,7 +745,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testCustomAudioInputConnectionToVoices() = kotlinx.coroutines.runBlocking {
+    fun testCustomAudioInputConnectionToVoices() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(2)
 
@@ -983,7 +984,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testSegEnvAndMonoRdrInPolyPatch() = kotlinx.coroutines.runBlocking {
+    fun testSegEnvAndMonoRdrInPolyPatch() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(2)
 
@@ -1043,7 +1044,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testEquationModuleInPolyPatch() = kotlinx.coroutines.runBlocking {
+    fun testEquationModuleInPolyPatch() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(2)
 
@@ -1128,7 +1129,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testIsValueAddedPropagationToVoices() = kotlinx.coroutines.runBlocking {
+    fun testIsValueAddedPropagationToVoices() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(2)
 
@@ -1188,7 +1189,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testPolyPatchVoiceCircuitAutoDisableLifecycle() = kotlinx.coroutines.runBlocking {
+    fun testPolyPatchVoiceCircuitAutoDisableLifecycle() = runTest {
         val polyPatch = PolyPatchModule("autoDisableTest")
         polyPatch.initializeVoices(2)
 
@@ -1246,7 +1247,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testPolyPatchVoiceCircuitAutoDisableLifecycleWithEnvSeg() = kotlinx.coroutines.runBlocking {
+    fun testPolyPatchVoiceCircuitAutoDisableLifecycleWithEnvSeg() = runTest {
         val polyPatch = PolyPatchModule("autoDisableEnvSegTest")
         polyPatch.initializeVoices(2)
         polyPatch.polyphonicInstrument!!.start()
@@ -1400,7 +1401,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testLoadStereoPatchExample() = kotlinx.coroutines.runBlocking {
+    fun testLoadStereoPatchExample() = runTest {
         val rootGraph = GraphState()
         try {
             checkStereoPatchExample(rootGraph)
@@ -1411,13 +1412,7 @@ class PolyPatchModuleTest {
     }
 
     private suspend fun checkStereoPatchExample(rootGraph: GraphState) {
-        val resourceFile = listOf(
-            java.io.File("src/commonMain/composeResources/files/examples/stereoPatch.json"),
-            java.io.File("shared/src/commonMain/composeResources/files/examples/stereoPatch.json"),
-            java.io.File("../shared/src/commonMain/composeResources/files/examples/stereoPatch.json")
-        ).firstOrNull { it.exists() }
-        assertNotNull(resourceFile, "Resource file stereoPatch.json should exist")
-        val json = resourceFile.readText()
+        val json = com.syntona.SharedResources.readBytes("files/examples/stereoPatch.json").decodeToString()
         val deserialized = GraphSerializer.deserialize(rootGraph, json)
         val polyPatch = deserialized.filterIsInstance<PolyPatchModule>().first()
         assertTrue(polyPatch.isStereo)
@@ -1503,7 +1498,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testTeardownSubpatchWithPolyPatchAndOscillatorDoesNotCrashAudio() = kotlinx.coroutines.runBlocking {
+    fun testTeardownSubpatchWithPolyPatchAndOscillatorDoesNotCrashAudio() = runTest {
         val testScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
         try {
             val engine = com.syntona.core.audio.SynthKSyn.synth as com.softsynth.ksyn.engine.SynthesisEngine
@@ -1622,7 +1617,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testDelayInVoicesHasABuffer() = kotlinx.coroutines.runBlocking {
+    fun testDelayInVoicesHasABuffer() = runTest {
         // Voices are rebuilt from ModuleRegistry.ksynFactories, not copied from the template, so
         // a delay whose buffer is only allocated by the palette entry was silent in every voice.
         val polyPatch = PolyPatchModule()
@@ -1651,7 +1646,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testNoteCommandDurationAndDispatchOrder() = kotlinx.coroutines.runBlocking {
+    fun testNoteCommandDurationAndDispatchOrder() = runTest {
         val polyPatch = PolyPatchModule()
         val durTemplate = polyPatch.graphState.modules.find { it.name == "duration" }
         assertNotNull(durTemplate, "polyPatch should have an intrinsic 'duration' input module")
@@ -1742,7 +1737,7 @@ class PolyPatchModuleTest {
     }
 
     @Test
-    fun testNoteCancelsStaleScheduledNoteOffOnEarlyOffAndRetrigger() = kotlinx.coroutines.runBlocking {
+    fun testNoteCancelsStaleScheduledNoteOffOnEarlyOffAndRetrigger() = runTest {
         val polyPatch = PolyPatchModule()
         polyPatch.initializeVoices(2)
         val engine = com.syntona.core.audio.SynthKSyn.synth as com.softsynth.ksyn.engine.SynthesisEngine
