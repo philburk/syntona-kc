@@ -1964,9 +1964,50 @@ object ScoreRenderer {
         includeInstrumentLabelGutter = includeInstrumentLabelGutter,
     ).second
 
+    internal fun visibleMeasureRange(
+        measures: List<ScorePlacedMeasure>,
+        cullLeft: Float,
+        cullRight: Float,
+    ): IntRange {
+        if (measures.isEmpty()) return IntRange.EMPTY
+
+        // Binary search for the first measure whose barline reaches cullLeft.
+        var lo = 0
+        var hi = measures.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (measures[mid].barlineX < cullLeft) {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        val firstVisible = lo
+        if (firstVisible >= measures.size) return IntRange.EMPTY
+
+        // Binary search for the last measure whose left edge does not exceed cullRight.
+        lo = firstVisible
+        hi = measures.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            val measureLeft = if (mid == 0) measures[0].startX else measures[mid - 1].barlineX
+            if (measureLeft <= cullRight) {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        val lastVisible = lo - 1
+        return if (lastVisible < firstVisible) IntRange.EMPTY else firstVisible..lastVisible
+    }
+
     /**
      * Renders [score] onto [target] using SMuFL coordinates scaled by [staffSpacePx]
      * (`1.0 staffSpace = 1/4 em`).
+     *
+     * When [precomputedLayout] is supplied, [render] skips recomputing the score layout and draws
+     * directly from it. When both [viewportLeftPx] and [viewportRightPx] are provided, off-screen
+     * measures, tempos, barlines, and ties outside the horizontal viewport (plus margin) are culled.
      */
     fun render(
         score: ScoreData,
@@ -1990,19 +2031,26 @@ object ScoreRenderer {
         recordingMeasureIdx: Int? = null,
         recordingInstrumentIdx: Int? = null,
         includeInstrumentLabelGutter: Boolean = true,
+        precomputedLayout: ScoreLayout? = null,
+        viewportLeftPx: Float? = null,
+        viewportRightPx: Float? = null,
     ): ScoreLayout {
-        val (_, layout) = computeHeaderAndMeasures(
+        val layout = precomputedLayout ?: computeHeaderAndMeasures(
             score = score,
             staffSpacePx = staffSpacePx,
             minWidthPx = minWidthPx,
             measureGlyphWidth = target::measureGlyphWidth,
             activeTupletRatio = activeTupletRatio,
             includeInstrumentLabelGutter = includeInstrumentLabelGutter,
-        )
+        ).second
         val sp = layout.staffSpacePx
         val emPx = sp * 4f
         val changeEmPx = emPx * CLEF_CHANGE_SCALE
         val staffEndX = layout.staffEndX
+        val hasViewport = viewportLeftPx != null && viewportRightPx != null
+        val cullMargin = max(sp * 12f, 120f)
+        val cullLeft = if (hasViewport) viewportLeftPx - cullMargin else Float.NEGATIVE_INFINITY
+        val cullRight = if (hasViewport) viewportRightPx + cullMargin else Float.POSITIVE_INFINITY
         val staffLineThick = SmuflGlyphs.STAFF_LINE_THICKNESS * sp
         val thinBar = SmuflGlyphs.THIN_BARLINE_THICKNESS * sp
         val thickBar = SmuflGlyphs.THICK_BARLINE_THICKNESS * sp
@@ -2011,35 +2059,38 @@ object ScoreRenderer {
         val ledgerExt = SmuflGlyphs.LEGER_LINE_EXTENSION * sp
 
         // 0. Draw instrument labels (when inline gutter is active) & Grand Staff braces
-        for (grp in layout.instrumentGroups) {
-            if (layout.showInstrumentLabels) {
-                val midY = (grp.topStaffY + grp.bottomStaffY) * 0.5f
-                target.drawText(
-                    text = grp.instrument.name,
-                    x = grp.labelLeft,
-                    baselineY = midY + sp * 0.15f,
-                    fontSizePx = sp * 1.35f,
-                    color = colors.ink,
-                )
-                val rangeText = "${ScoreInstrumentPart.formatMidiPitch(grp.instrument.minMidiPitch)}–" +
-                    ScoreInstrumentPart.formatMidiPitch(grp.instrument.maxMidiPitch)
-                target.drawText(
-                    text = rangeText,
-                    x = grp.labelLeft,
-                    baselineY = midY + sp * 1.45f,
-                    fontSizePx = sp * 0.95f,
-                    color = colors.measureNumber,
-                )
-            }
-            if (grp.instrument.staffCount >= 2) {
-                drawGrandStaffBrace(
-                    target = target,
-                    x = grp.braceX,
-                    topY = grp.topStaffY,
-                    bottomY = grp.bottomStaffY,
-                    sp = sp,
-                    color = colors.ink,
-                )
+        if (layout.leftBarX >= cullLeft) {
+            for (grp in layout.instrumentGroups) {
+                if (min(grp.labelLeft, grp.braceX) > cullRight) continue
+                if (layout.showInstrumentLabels) {
+                    val midY = (grp.topStaffY + grp.bottomStaffY) * 0.5f
+                    target.drawText(
+                        text = grp.instrument.name,
+                        x = grp.labelLeft,
+                        baselineY = midY + sp * 0.15f,
+                        fontSizePx = sp * 1.35f,
+                        color = colors.ink,
+                    )
+                    val rangeText = "${ScoreInstrumentPart.formatMidiPitch(grp.instrument.minMidiPitch)}–" +
+                        ScoreInstrumentPart.formatMidiPitch(grp.instrument.maxMidiPitch)
+                    target.drawText(
+                        text = rangeText,
+                        x = grp.labelLeft,
+                        baselineY = midY + sp * 1.45f,
+                        fontSizePx = sp * 0.95f,
+                        color = colors.measureNumber,
+                    )
+                }
+                if (grp.instrument.staffCount >= 2) {
+                    drawGrandStaffBrace(
+                        target = target,
+                        x = grp.braceX,
+                        topY = grp.topStaffY,
+                        bottomY = grp.bottomStaffY,
+                        sp = sp,
+                        color = colors.ink,
+                    )
+                }
             }
         }
 
@@ -2048,25 +2099,33 @@ object ScoreRenderer {
             val staffActiveIdx = activeItemsByStaff[ps.staffId]
                 ?: if (ps.staffId == ScoreStaffId(0, 0)) activeItemGlobalIndex else null
 
-            for (lineIdx in 0..4) {
-                val y = ps.yForStep(lineIdx * 2)
-                target.drawLine(ps.leftBarX, y, staffEndX, y, staffLineThick, colors.staffLine)
+            val lineStart = max(ps.leftBarX, cullLeft)
+            val lineEnd = min(staffEndX, cullRight)
+            if (lineStart < lineEnd) {
+                for (lineIdx in 0..4) {
+                    val y = ps.yForStep(lineIdx * 2)
+                    target.drawLine(lineStart, y, lineEnd, y, staffLineThick, colors.staffLine)
+                }
             }
 
-            val clefBaselineY = ps.yForStep(ps.openingClef.glyphLineFromBottom * 2)
-            target.drawGlyph(ps.openingClef.glyph, ps.clefX, clefBaselineY, emPx, colors.ink)
+            if (ps.timeSigX + ps.timeSigWidth >= cullLeft && ps.clefX <= cullRight) {
+                val clefBaselineY = ps.yForStep(ps.openingClef.glyphLineFromBottom * 2)
+                target.drawGlyph(ps.openingClef.glyph, ps.clefX, clefBaselineY, emPx, colors.ink)
 
-            ps.keySteps.forEachIndexed { idx, stepOffset ->
-                val kx = ps.keyStartX + idx * ps.keyGlyphStepWidth
-                target.drawGlyph(ps.keyGlyph, kx, ps.yForStep(stepOffset), emPx, colors.ink)
+                ps.keySteps.forEachIndexed { idx, stepOffset ->
+                    val kx = ps.keyStartX + idx * ps.keyGlyphStepWidth
+                    target.drawGlyph(ps.keyGlyph, kx, ps.yForStep(stepOffset), emPx, colors.ink)
+                }
+
+                val headerNumX = ps.timeSigX + (ps.timeSigWidth - ps.numWidth) * 0.5f
+                val headerDenX = ps.timeSigX + (ps.timeSigWidth - ps.denWidth) * 0.5f
+                target.drawGlyph(ps.numStr, headerNumX, ps.yForStep(6), emPx, colors.ink)
+                target.drawGlyph(ps.denStr, headerDenX, ps.yForStep(2), emPx, colors.ink)
             }
 
-            val headerNumX = ps.timeSigX + (ps.timeSigWidth - ps.numWidth) * 0.5f
-            val headerDenX = ps.timeSigX + (ps.timeSigWidth - ps.denWidth) * 0.5f
-            target.drawGlyph(ps.numStr, headerNumX, ps.yForStep(6), emPx, colors.ink)
-            target.drawGlyph(ps.denStr, headerDenX, ps.yForStep(2), emPx, colors.ink)
-
-            for ((idx, pm) in ps.placedMeasures.withIndex()) {
+            val measureRange = visibleMeasureRange(ps.placedMeasures, cullLeft, cullRight)
+            for (idx in measureRange) {
+                val pm = ps.placedMeasures[idx]
                 if (pm.measureIdx in selectedMeasureIndices) {
                     val hlLeft = if (idx == 0) pm.startX else ps.placedMeasures[idx - 1].barlineX
                     val hlTop = ps.topStaffY - sp * 0.55f
@@ -2308,6 +2367,9 @@ object ScoreRenderer {
             drawTies(
                 target = target,
                 staffMeasures = ps.placedMeasures,
+                measureRange = measureRange,
+                cullLeft = cullLeft,
+                cullRight = cullRight,
                 sp = sp,
                 colors = colors,
                 selectedLocations = selectedLocations,
@@ -2318,6 +2380,7 @@ object ScoreRenderer {
         // 1b. Metronome tempo markings above top staff
         val metroEmPx = emPx * 0.68f
         for (pt in layout.placedTempos) {
+            if (pt.boxRight < cullLeft || pt.boxLeft > cullRight) continue
             val isTempoSelected = pt.measureIdx in selectedTempoMeasures
             if (isTempoSelected) {
                 val pad = sp * 0.2f
@@ -2349,7 +2412,9 @@ object ScoreRenderer {
 
         // 2. Shared barlines per instrument group (spanning single or Grand Staff height cleanly)
         val firstMeasures = layout.staves.firstOrNull()?.placedMeasures.orEmpty()
-        for ((idx, pm) in firstMeasures.withIndex()) {
+        val barlineRange = visibleMeasureRange(firstMeasures, cullLeft, cullRight)
+        for (idx in barlineRange) {
+            val pm = firstMeasures[idx]
             val isLast = idx == firstMeasures.lastIndex
             for (grp in layout.instrumentGroups) {
                 if (isLast) {
@@ -2366,9 +2431,11 @@ object ScoreRenderer {
         }
 
         // Initial left system barline connecting all staves cleanly
-        val sysTopY = layout.staves.firstOrNull()?.topStaffY ?: layout.topStaffY
-        val sysBottomY = layout.staves.lastOrNull()?.bottomStaffY ?: layout.bottomStaffY
-        target.drawLine(layout.leftBarX, sysTopY, layout.leftBarX, sysBottomY, thinBar, colors.ink)
+        if (layout.leftBarX in cullLeft..cullRight) {
+            val sysTopY = layout.staves.firstOrNull()?.topStaffY ?: layout.topStaffY
+            val sysBottomY = layout.staves.lastOrNull()?.bottomStaffY ?: layout.bottomStaffY
+            target.drawLine(layout.leftBarX, sysTopY, layout.leftBarX, sysBottomY, thinBar, colors.ink)
+        }
 
         // Optional ghost preview while hovering in entry mode
         if (ghostPreview != null) {
@@ -2924,11 +2991,15 @@ object ScoreRenderer {
     private fun drawTies(
         target: ScoreDrawTarget,
         staffMeasures: List<ScorePlacedMeasure>,
+        measureRange: IntRange,
+        cullLeft: Float,
+        cullRight: Float,
         sp: Float,
         colors: ScoreRenderColors,
         selectedLocations: Set<ScoreItemLocation>,
         activeItemGlobalIndex: Int?,
     ) {
+        if (measureRange.isEmpty()) return
         val tieStroke = (sp * 0.18f).coerceAtLeast(1.5f)
         data class TieNotePos(
             val midiPitch: Int,
@@ -2966,7 +3037,9 @@ object ScoreRenderer {
             is ScoreItem.Rest -> emptyList()
         }
 
-        for ((pmIdx, pm) in staffMeasures.withIndex()) {
+        val startMeasureIdx = (measureRange.first - 1).coerceAtLeast(0)
+        for (pmIdx in startMeasureIdx..measureRange.last) {
+            val pm = staffMeasures[pmIdx]
             for ((piIdx, pi) in pm.items.withIndex()) {
                 val srcNotes = tieNotesForItem(pi)
                 if (srcNotes.none { it.isTied }) continue
@@ -3003,6 +3076,7 @@ object ScoreRenderer {
                         x2 = dst.headX + dst.width * 0.35f
                         yOffset = sp * 0.65f
                     }
+                    if (x2 < cullLeft || x1 > cullRight) continue
                     val y1 = src.y + curveDir * yOffset
                     val y2 = dst.y + curveDir * yOffset
                     val span = (x2 - x1).coerceAtLeast(sp)

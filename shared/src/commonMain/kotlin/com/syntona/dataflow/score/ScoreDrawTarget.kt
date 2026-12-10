@@ -218,12 +218,13 @@ class ComposeScoreDrawTarget(
         bold: Boolean = false,
     ) {
         val fontSizeSp = with(density) { fontSizePx.toSp() }
+        // Omit color from the measured TextStyle so measureGlyphWidth and drawGlyph/drawText across
+        // ink/active/selected/overflow colors share one TextMeasurer cache entry.
         val measured = textMeasurer.measure(
             text = text,
             style = TextStyle(
                 fontFamily = family,
                 fontSize = fontSizeSp,
-                color = color,
                 fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
                 fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
             ),

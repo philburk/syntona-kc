@@ -353,7 +353,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
 
     val lelandFont = Font(Res.font.leland)
     val musicFontFamily = remember(lelandFont) { FontFamily(lelandFont) }
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer(cacheSize = 256)
     val density = LocalDensity.current
     val mdiState = LocalMdiState.current
     val focusRequester = remember { FocusRequester() }
@@ -2520,9 +2520,11 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         score.clef,
                         score.keySignature,
                         score.timeSignature,
+                        score.tempo,
                         staffSpacePx,
                         minWidthPx,
                         layoutTupletRatio,
+                        measureGlyphWidth,
                     ) {
                         ScoreRenderer.computeLayout(
                             score = score,
@@ -3568,6 +3570,8 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         density = density,
                         musicFontFamily = musicFontFamily,
                     )
+                    val scrollLeftPx = scrollState.value.toFloat()
+                    val viewportWidthPx = with(density) { scoreViewportWidth.toPx() }
                     ScoreRenderer.render(
                         score = score,
                         target = target,
@@ -3590,6 +3594,9 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         recordingMeasureIdx = module.activeRecordingMeasureIdx,
                         recordingInstrumentIdx = if (module.isRealTimeRecording) module.recordArmedInstrumentIdx else null,
                         includeInstrumentLabelGutter = false,
+                        precomputedLayout = layout,
+                        viewportLeftPx = scrollLeftPx,
+                        viewportRightPx = scrollLeftPx + viewportWidthPx,
                     )
                 }
 
@@ -5715,7 +5722,7 @@ private fun KeySignaturesPalettePopup(
     val popupBg = if (isDark) Color(0xFF161832) else Color(0xFFFFFFFF)
     val tileBg = if (isDark) Color(0xFF202446) else Color(0xFFF1F5F9)
     val titleColor = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer(cacheSize = 64)
 
     val sortedNums = targetMeasures.map { it + 1 }.sorted()
     val targetDescription = when {
@@ -5968,7 +5975,7 @@ private fun ClefsPalettePopup(
     val popupBg = if (isDark) Color(0xFF161832) else Color(0xFFFFFFFF)
     val tileBg = if (isDark) Color(0xFF202446) else Color(0xFFF1F5F9)
     val titleColor = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer(cacheSize = 64)
 
     val targetDescription = when {
         targetLocation.measureIdx == 0 && targetLocation.itemIdx == 0 -> "Opening clef"
