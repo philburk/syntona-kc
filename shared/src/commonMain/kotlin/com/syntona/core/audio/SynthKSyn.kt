@@ -157,6 +157,7 @@ object SynthKSyn {
 
     /** Long enough for a real enumeration, short enough not to stall the first sound. */
     private const val DEVICE_QUERY_TIMEOUT_MILLIS = 1500L
+    private const val MAX_SLEEP_SLICE_MILLIS = 50L
 
     suspend fun stop() = lifecycleMutex.withLock {
         withContext(NonCancellable) {
@@ -170,15 +171,30 @@ object SynthKSyn {
         get() = synth.currentTime
 
     suspend fun sleepUntilTime(time: Double) {
-        var timeToSleep = time - synth.currentTime
-        while (timeToSleep > 0.0) {
-            val msecToSleep = (1000 * timeToSleep).toLong()
-            if (msecToSleep > 0) {
+        sleepUntilTimeWith(
+            time = time,
+            isRunning = { synth.isRunning },
+            currentTimeProvider = { synth.currentTime },
+        )
+    }
+
+    internal suspend fun sleepUntilTimeWith(
+        time: Double,
+        isRunning: () -> Boolean,
+        currentTimeProvider: () -> Double,
+    ) {
+        if (!time.isFinite()) return
+        while (isRunning()) {
+            val now = currentTimeProvider()
+            if (!now.isFinite()) return
+            val remaining = time - now
+            if (remaining <= 0.0) return
+            val msecToSleep = (1000.0 * remaining).toLong().coerceAtMost(MAX_SLEEP_SLICE_MILLIS)
+            if (msecToSleep > 0L) {
                 delay(msecToSleep)
             } else {
                 yield()
             }
-            timeToSleep = time - synth.currentTime
         }
     }
 
