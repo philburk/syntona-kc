@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import com.syntona.dataflow.modules.OneShotModule
 import com.syntona.dataflow.modules.RecorderModule
@@ -281,12 +282,16 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
 
         val localDensity = LocalDensity.current
         val density = localDensity.density
-        val extent = state.computeContentExtent(density)
+        val extent by remember(state, density) {
+            derivedStateOf { state.computeContentExtent(density) }
+        }
         val totalContentWidth = maxOf(viewportWidth, extent.width)
         val totalContentHeight = maxOf(viewportHeight, extent.height)
 
         val maxScrollX = maxOf(0f, totalContentWidth - viewportWidth)
         val maxScrollY = maxOf(0f, totalContentHeight - viewportHeight)
+        val latestMaxScrollX by rememberUpdatedState(maxScrollX)
+        val latestMaxScrollY by rememberUpdatedState(maxScrollY)
 
         // Clamp scroll positions if viewport size changes or modules are moved
         LaunchedEffect(maxScrollX) {
@@ -309,7 +314,7 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                     viewportWidth = size.width.toFloat()
                     viewportHeight = size.height.toFloat()
                 }
-                .pointerInput(maxScrollX, maxScrollY) {
+                .pointerInput(state) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
@@ -319,18 +324,20 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                                     val isShift = event.keyboardModifiers.isShiftPressed
                                     val dx = if (isShift) delta.y else delta.x
                                     val dy = if (isShift) 0f else delta.y
+                                    val currentMaxScrollX = latestMaxScrollX
+                                    val currentMaxScrollY = latestMaxScrollY
 
                                     var scrolled = false
-                                    if (maxScrollX > 0f && dx != 0f) {
-                                        state.scrollX = (state.scrollX + dx * 24f).coerceIn(0f, maxScrollX)
+                                    if (currentMaxScrollX > 0f && dx != 0f) {
+                                        state.scrollX = (state.scrollX + dx * 24f).coerceIn(0f, currentMaxScrollX)
                                         scrolled = true
                                     }
-                                    if (maxScrollY > 0f && dy != 0f) {
-                                        state.scrollY = (state.scrollY + dy * 24f).coerceIn(0f, maxScrollY)
+                                    if (currentMaxScrollY > 0f && dy != 0f) {
+                                        state.scrollY = (state.scrollY + dy * 24f).coerceIn(0f, currentMaxScrollY)
                                         scrolled = true
                                     }
-                                    if (!scrolled && maxScrollX > 0f && maxScrollY <= 0f && delta.y != 0f) {
-                                        state.scrollX = (state.scrollX + delta.y * 24f).coerceIn(0f, maxScrollX)
+                                    if (!scrolled && currentMaxScrollX > 0f && currentMaxScrollY <= 0f && delta.y != 0f) {
+                                        state.scrollX = (state.scrollX + delta.y * 24f).coerceIn(0f, currentMaxScrollX)
                                     }
                                 }
                             }
@@ -506,34 +513,14 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                 EndpointJackRings(state)
 
                 // Draw selection rectangle (in screen space, account for rootOffset)
-                val selRectStart = state.selectionRectStart
-                val selRectEnd = state.selectionRectEnd
-                if (selRectStart != null && selRectEnd != null) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val left = minOf(selRectStart.x, selRectEnd.x)
-                        val top = minOf(selRectStart.y, selRectEnd.y)
-                        val right = maxOf(selRectStart.x, selRectEnd.x)
-                        val bottom = maxOf(selRectStart.y, selRectEnd.y)
-                        drawRect(
-                            color = colors.selectionRect,
-                            topLeft = Offset(left, top),
-                            size = Size(right - left, bottom - top),
-                            style = Stroke(width = 1.dp.toPx())
-                        )
-                        drawRect(
-                            color = colors.selectionRect.copy(alpha = 0.1f),
-                            topLeft = Offset(left, top),
-                            size = Size(right - left, bottom - top)
-                        )
-                    }
-                }
+                SelectionRectOverlay(state = state, color = colors.selectionRect)
             }
 
             // Scrollbars (only appear when needed)
             val scrollbarThickness = 15.dp
             if (maxScrollY > 0f) {
                 GraphVerticalScrollbar(
-                    scrollOffset = state.scrollY,
+                    scrollOffsetProvider = { state.scrollY },
                     maxScroll = maxScrollY,
                     viewportLength = viewportHeight,
                     contentLength = totalContentHeight,
@@ -552,7 +539,7 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
 
             if (maxScrollX > 0f) {
                 GraphHorizontalScrollbar(
-                    scrollOffset = state.scrollX,
+                    scrollOffsetProvider = { state.scrollX },
                     maxScroll = maxScrollX,
                     viewportLength = viewportWidth,
                     contentLength = totalContentWidth,
@@ -588,8 +575,37 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun SelectionRectOverlay(state: GraphState, color: Color) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val selRectStart = state.selectionRectStart ?: return@Canvas
+        val selRectEnd = state.selectionRectEnd ?: return@Canvas
+        val left = minOf(selRectStart.x, selRectEnd.x)
+        val top = minOf(selRectStart.y, selRectEnd.y)
+        val right = maxOf(selRectStart.x, selRectEnd.x)
+        val bottom = maxOf(selRectStart.y, selRectEnd.y)
+        drawRect(
+            color = color,
+            topLeft = Offset(left, top),
+            size = Size(right - left, bottom - top),
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawRect(
+            color = color.copy(alpha = 0.1f),
+            topLeft = Offset(left, top),
+            size = Size(right - left, bottom - top)
+        )
+    }
+}
+
+private fun Modifier.modulePositionOffset(state: GraphState, module: Module): Modifier =
+    offset {
+        val pos = state.modulePositions[module] ?: Offset.Zero
+        IntOffset((pos.x * density).roundToInt(), (pos.y * density).roundToInt())
+    }
+
+@Composable
 fun GraphVerticalScrollbar(
-    scrollOffset: Float,
+    scrollOffsetProvider: () -> Float,
     maxScroll: Float,
     viewportLength: Float,
     contentLength: Float,
@@ -601,7 +617,7 @@ fun GraphVerticalScrollbar(
 
     val colors = LocalGraphColors.current
     val density = LocalDensity.current
-    val latestScrollOffset by rememberUpdatedState(scrollOffset)
+    val latestScrollOffsetProvider by rememberUpdatedState(scrollOffsetProvider)
     val latestMaxScroll by rememberUpdatedState(maxScroll)
     val latestViewportLength by rememberUpdatedState(viewportLength)
     val latestContentLength by rememberUpdatedState(contentLength)
@@ -640,7 +656,7 @@ fun GraphVerticalScrollbar(
                     val scrollRange = trackHeight - thumbHeight
                     if (scrollRange <= 0f) return@awaitEachGesture
 
-                    val startScroll = latestScrollOffset.coerceIn(0f, currentMaxScroll)
+                    val startScroll = latestScrollOffsetProvider().coerceIn(0f, currentMaxScroll)
                     val currentRatio = (startScroll / currentMaxScroll).coerceIn(0f, 1f)
                     val thumbY = scrollRange * currentRatio
 
@@ -710,7 +726,7 @@ fun GraphVerticalScrollbar(
         val minThumbHeight = 24.dp.toPx()
         val thumbHeight = maxOf(minThumbHeight, trackHeight * visibleRatio).coerceAtMost(trackHeight)
         val scrollRange = trackHeight - thumbHeight
-        val scrollRatio = if (maxScroll > 0f) (scrollOffset / maxScroll).coerceIn(0f, 1f) else 0f
+        val scrollRatio = if (maxScroll > 0f) (scrollOffsetProvider() / maxScroll).coerceIn(0f, 1f) else 0f
         val thumbY = scrollRange * scrollRatio
 
         val thumbColor = if (colors.isDark) {
@@ -731,7 +747,7 @@ fun GraphVerticalScrollbar(
 
 @Composable
 fun GraphHorizontalScrollbar(
-    scrollOffset: Float,
+    scrollOffsetProvider: () -> Float,
     maxScroll: Float,
     viewportLength: Float,
     contentLength: Float,
@@ -743,7 +759,7 @@ fun GraphHorizontalScrollbar(
 
     val colors = LocalGraphColors.current
     val density = LocalDensity.current
-    val latestScrollOffset by rememberUpdatedState(scrollOffset)
+    val latestScrollOffsetProvider by rememberUpdatedState(scrollOffsetProvider)
     val latestMaxScroll by rememberUpdatedState(maxScroll)
     val latestViewportLength by rememberUpdatedState(viewportLength)
     val latestContentLength by rememberUpdatedState(contentLength)
@@ -782,7 +798,7 @@ fun GraphHorizontalScrollbar(
                     val scrollRange = trackWidth - thumbWidth
                     if (scrollRange <= 0f) return@awaitEachGesture
 
-                    val startScroll = latestScrollOffset.coerceIn(0f, currentMaxScroll)
+                    val startScroll = latestScrollOffsetProvider().coerceIn(0f, currentMaxScroll)
                     val currentRatio = (startScroll / currentMaxScroll).coerceIn(0f, 1f)
                     val thumbX = scrollRange * currentRatio
 
@@ -852,7 +868,7 @@ fun GraphHorizontalScrollbar(
         val minThumbWidth = 24.dp.toPx()
         val thumbWidth = maxOf(minThumbWidth, trackWidth * visibleRatio).coerceAtMost(trackWidth)
         val scrollRange = trackWidth - thumbWidth
-        val scrollRatio = if (maxScroll > 0f) (scrollOffset / maxScroll).coerceIn(0f, 1f) else 0f
+        val scrollRatio = if (maxScroll > 0f) (scrollOffsetProvider() / maxScroll).coerceIn(0f, 1f) else 0f
         val thumbX = scrollRange * scrollRatio
 
         val thumbColor = if (colors.isDark) {
@@ -1120,10 +1136,44 @@ fun EndpointJackRings(state: GraphState) {
 }
 
 @Composable
+private fun TransportCursorDisplay(
+    key: Any,
+    readCursorSeconds: () -> Double,
+    readIsActive: () -> Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+) {
+    var cursorText by remember(key) { mutableStateOf(formatMinutesSecondsMillis(0.0)) }
+    var isActive by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        while (true) {
+            cursorText = formatMinutesSecondsMillis(readCursorSeconds())
+            isActive = readIsActive()
+            delay(50)
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .background(Color.Black),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = cursorText,
+            color = if (isActive) activeColor else inactiveColor,
+            fontSize = 12.sp,
+            // Monospace keeps every digit the same width, so the module does not
+            // change size as the time advances.
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+@Composable
 fun ModuleNode(module: Module, state: GraphState, headerColor: Color? = null, label: String = module.name) {
     val colors = LocalGraphColors.current
     val resolvedHeaderColor = headerColor ?: colors.headerDefault
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
@@ -1137,7 +1187,7 @@ fun ModuleNode(module: Module, state: GraphState, headerColor: Color? = null, la
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .then(if (growOnlyWidth) Modifier.widthIn(min = widestSoFar) else Modifier)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
@@ -1205,83 +1255,35 @@ fun ModuleNode(module: Module, state: GraphState, headerColor: Color? = null, la
             // Show the transport position for RecorderModule. The cursor is advanced on the audio
             // thread and is not Compose state, so poll it rather than expecting a recomposition.
             if (module is RecorderModule) {
-                var cursorText by remember { mutableStateOf(formatMinutesSecondsMillis(0.0)) }
-                LaunchedEffect(module) {
-                    while (true) {
-                        cursorText = formatMinutesSecondsMillis(module.displayCursorSeconds)
-                        delay(50)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .background(Color.Black),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = cursorText,
-                        color = if (module.unit.isRecording) Color.Red else Color.Green,
-                        fontSize = 12.sp,
-                        // Monospace keeps every digit the same width, so the module does not
-                        // change size as the time advances.
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
+                TransportCursorDisplay(
+                    key = module,
+                    readCursorSeconds = { module.displayCursorSeconds },
+                    readIsActive = { module.unit.isRecording },
+                    activeColor = Color.Red,
+                    inactiveColor = Color.Green,
+                )
             }
 
             // Show time display for SampleReaderModule. Changes color when active (playing).
             if (module is SampleReaderModule) {
-                var cursorText by remember { mutableStateOf(formatMinutesSecondsMillis(0.0)) }
-                var isActive by remember { mutableStateOf(false) }
-                LaunchedEffect(module) {
-                    while (true) {
-                        cursorText = formatMinutesSecondsMillis(module.displayCursorSeconds)
-                        isActive = module.isActive
-                        delay(50)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .background(Color.Black),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = cursorText,
-                        color = if (isActive) Color.Green else Color.DarkGray,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
+                TransportCursorDisplay(
+                    key = module,
+                    readCursorSeconds = { module.displayCursorSeconds },
+                    readIsActive = { module.isActive },
+                    activeColor = Color.Green,
+                    inactiveColor = Color.DarkGray,
+                )
             }
 
             // Show time display for SampleWriterModule. Changes color when active (writing).
             if (module is SampleWriterModule) {
-                var cursorText by remember { mutableStateOf(formatMinutesSecondsMillis(0.0)) }
-                var isActive by remember { mutableStateOf(false) }
-                LaunchedEffect(module) {
-                    while (true) {
-                        cursorText = formatMinutesSecondsMillis(module.displayCursorSeconds)
-                        isActive = module.isActive
-                        delay(50)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .background(Color.Black),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = cursorText,
-                        color = if (isActive) Color.Red else Color.DarkGray,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
+                TransportCursorDisplay(
+                    key = module,
+                    readCursorSeconds = { module.displayCursorSeconds },
+                    readIsActive = { module.isActive },
+                    activeColor = Color.Red,
+                    inactiveColor = Color.DarkGray,
+                )
             }
 
             // Show custom content for ShowManyModule: scrolling list of messages
@@ -1468,14 +1470,13 @@ private fun <T> ModuleOptionDropdown(
 @Composable
 fun KeyMatchModuleNode(module: KeyMatchModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .size(width = 80.dp, height = 80.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -1676,14 +1677,13 @@ fun FlashIndicator(
 @Composable
 fun MatchControlModuleNode(module: MatchControlModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -1730,14 +1730,13 @@ fun MatchControlModuleNode(module: MatchControlModule, state: GraphState) {
 @Composable
 fun MatchControlSequentialModuleNode(module: MatchControlSequentialModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -1793,14 +1792,13 @@ fun MatchControlSequentialModuleNode(module: MatchControlSequentialModule, state
 @Composable
 fun MatchNoteOnModuleNode(module: MatchNoteOnModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -1844,14 +1842,13 @@ fun MatchNoteOnModuleNode(module: MatchNoteOnModule, state: GraphState) {
 @Composable
 fun MatchNoteOnSequentialModuleNode(module: MatchNoteOnSequentialModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -1897,14 +1894,13 @@ fun MatchNoteOnSequentialModuleNode(module: MatchNoteOnSequentialModule, state: 
 @Composable
 fun MidiInModuleNode(module: MidiInModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -1980,14 +1976,13 @@ fun MidiInModuleNode(module: MidiInModule, state: GraphState) {
 @Composable
 fun MidiOutModuleNode(module: MidiOutModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -2676,14 +2671,13 @@ fun CompactJackConnector(jack: Jack, state: GraphState, isLeft: Boolean) {
 @Composable
 fun FaderModuleNode(module: FaderModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(70.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -2742,7 +2736,6 @@ fun FaderModuleNode(module: FaderModule, state: GraphState) {
 @Composable
 fun PatchModuleNode(module: PatchModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val mdiState = LocalMdiState.current
     val density = LocalDensity.current
     val isSelected = state.selectedModules.contains(module)
@@ -2751,7 +2744,7 @@ fun PatchModuleNode(module: PatchModule, state: GraphState) {
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density.density).roundToInt(), (position.y * density.density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .widthIn(min = 100.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
@@ -2886,14 +2879,13 @@ fun PatchModuleNode(module: PatchModule, state: GraphState) {
 @Composable
 fun NumberModuleNode(module: NumberModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(140.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -2932,14 +2924,13 @@ fun NumberModuleNode(module: NumberModule, state: GraphState) {
 @Composable
 fun StepValueModuleNode(module: StepValueModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(110.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -3059,14 +3050,13 @@ fun SequenceStepTextField(
 @Composable
 fun KnobModuleNode(module: KnobModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(90.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -3246,7 +3236,6 @@ fun ResizableModuleBox(
     content: @Composable BoxScope.(Dp, Dp) -> Unit
 ) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
@@ -3288,7 +3277,7 @@ fun ResizableModuleBox(
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density.density).roundToInt(), (position.y * density.density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(currentWidth)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -3476,11 +3465,59 @@ fun ScopeModuleNode(module: ScopeModule, state: GraphState) {
 @Composable
 fun VuMeterModuleNode(module: VuMeterModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
+    val width = if (module.numChannels == 1) 56.dp else 76.dp
+
+    Surface(
+        modifier = Modifier
+            .modulePositionOffset(state, module)
+            .width(width)
+            .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
+            .onSizeChanged { size ->
+                state.updateModuleSize(module, size.width.toFloat(), size.height.toFloat())
+            },
+        shape = RoundedCornerShape(4.dp),
+        color = colors.moduleBackground
+    ) {
+        Column {
+            ModuleHeader(module = module, state = state, headerColor = colors.headerAudio)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // One unlabelled audio "in" jack per channel on the side of the display
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(end = 4.dp)
+                ) {
+                    module.inputs.forEach { jack ->
+                        CompactJackConnector(jack, state, isLeft = true)
+                    }
+                }
+
+                VuMeterBars(
+                    module = module,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VuMeterBars(module: VuMeterModule, modifier: Modifier = Modifier) {
     var levels by remember(module) { mutableStateOf(FloatArray(module.numChannels)) }
     var clipHoldTicks by remember(module) { mutableStateOf(IntArray(module.numChannels)) }
     var clipPeakLevels by remember(module) { mutableStateOf(FloatArray(module.numChannels)) }
@@ -3513,64 +3550,23 @@ fun VuMeterModuleNode(module: VuMeterModule, state: GraphState) {
         }
     }
 
-    val width = if (module.numChannels == 1) 56.dp else 76.dp
-
-    Surface(
-        modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
-            .width(width)
-            .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
-            .onSizeChanged { size ->
-                state.updateModuleSize(module, size.width.toFloat(), size.height.toFloat())
-            },
-        shape = RoundedCornerShape(4.dp),
-        color = colors.moduleBackground
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column {
-            ModuleHeader(module = module, state = state, headerColor = colors.headerAudio)
-
-            Row(
+        for (ch in 0 until module.numChannels) {
+            val jack = module.inputs.getOrNull(ch)
+            val max = jack?.max?.toFloat()?.takeIf { it > 0f } ?: 1.0f
+            val level = levels.getOrElse(ch) { 0f }
+            VuMeterBar(
+                level = level,
+                max = max,
+                isOverRange = clipHoldTicks.getOrElse(ch) { 0 } > 0,
+                overRangePeak = clipPeakLevels.getOrElse(ch) { 0f },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // One unlabelled audio "in" jack per channel on the side of the display
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(end = 4.dp)
-                ) {
-                    module.inputs.forEach { jack ->
-                        CompactJackConnector(jack, state, isLeft = true)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    for (ch in 0 until module.numChannels) {
-                        val jack = module.inputs.getOrNull(ch)
-                        val max = jack?.max?.toFloat()?.takeIf { it > 0f } ?: 1.0f
-                        val level = levels.getOrElse(ch) { 0f }
-                        VuMeterBar(
-                            level = level,
-                            max = max,
-                            isOverRange = clipHoldTicks.getOrElse(ch) { 0 } > 0,
-                            overRangePeak = clipPeakLevels.getOrElse(ch) { 0f },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                    }
-                }
-            }
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
         }
     }
 }
@@ -3707,7 +3703,6 @@ fun VuMeterBar(
 @Composable
 fun EnvSegModuleNode(module: EnvSegModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val mdiState = LocalMdiState.current
     val density = LocalDensity.current
     val isSelected = state.selectedModules.contains(module)
@@ -3716,7 +3711,7 @@ fun EnvSegModuleNode(module: EnvSegModule, state: GraphState) {
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density.density).roundToInt(), (position.y * density.density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -3843,7 +3838,6 @@ private fun WindowedEditorModuleNode(
     editorContent: @Composable () -> Unit,
 ) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val mdiState = LocalMdiState.current
     val density = LocalDensity.current
     val isSelected = state.selectedModules.contains(module)
@@ -3852,7 +3846,7 @@ private fun WindowedEditorModuleNode(
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density.density).roundToInt(), (position.y * density.density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(IntrinsicSize.Max)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -4129,14 +4123,13 @@ fun Modifier.headerGestures(
 @Composable
 fun MixerModuleNode(module: MixerModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(150.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -4410,7 +4403,6 @@ fun ScaleModuleNode(module: ScaleModule, state: GraphState) {
         return
     }
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
@@ -4420,7 +4412,7 @@ fun ScaleModuleNode(module: ScaleModule, state: GraphState) {
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(moduleWidth)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -4536,14 +4528,13 @@ fun ScaleField(
 @Composable
 fun GlowModuleNode(module: GlowModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(80.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -4596,14 +4587,13 @@ fun GlowModuleNode(module: GlowModule, state: GraphState) {
 @Composable
 fun FlashModuleNode(module: FlashModule, state: GraphState) {
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density).roundToInt(), (position.y * density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(80.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -4657,11 +4647,11 @@ fun FlashModuleNode(module: FlashModule, state: GraphState) {
 fun TimelineTriggerJackView(
     jack: OutputJack,
     state: GraphState,
-    viewportLeftGraphX: Float,
-    viewportRightGraphX: Float,
+    viewportXRangeProvider: () -> Pair<Float, Float>,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalGraphColors.current
+    val latestViewportXRangeProvider by rememberUpdatedState(viewportXRangeProvider)
     var jackRootPosition by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier = modifier
@@ -4673,6 +4663,7 @@ fun TimelineTriggerJackView(
                 val pos = jackRootPosition - state.rootOffset
                 val bottomCenterOffset = Offset(size.width / 2f, size.height.toFloat())
                 val unclippedX = pos.x + bottomCenterOffset.x
+                val (viewportLeftGraphX, viewportRightGraphX) = latestViewportXRangeProvider()
                 val clippedX = unclippedX.coerceIn(viewportLeftGraphX, viewportRightGraphX)
                 val connectionOffset = Offset(clippedX, pos.y + bottomCenterOffset.y)
                 state.updateJackOffset(jack, connectionOffset, Size(size.width.toFloat(), size.height.toFloat()))
@@ -5247,7 +5238,6 @@ fun TrackLaneView(
     timelineWidth: Dp,
     height: Dp,
     density: Float,
-    currentPlayheadTime: Double,
     extraTime: Double,
     onEditSection: ((TrackSection) -> Unit)? = null
 ) {
@@ -5536,14 +5526,41 @@ fun TrackLaneView(
                 onEditSection = { onEditSection?.invoke(section) }
             )
         }
+    }
+}
 
-        val cursorPct = (currentPlayheadTime / (module.maxTime + extraTime)).toFloat().coerceIn(0f, 1f)
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(1.5.dp)
-                .offset(x = timelineWidth * cursorPct)
-                .background(Color.Red)
+@Composable
+private fun TimelinePlayheadOverlay(
+    module: TimelineModule,
+    extraTime: Double,
+    modifier: Modifier = Modifier
+) {
+    var playheadTime by remember(module) { mutableStateOf(module.getCurrentTime()) }
+    LaunchedEffect(module) {
+        module.isPlayingFlow.collectLatest { playing ->
+            if (!playing) {
+                playheadTime = module.seekTime
+                return@collectLatest
+            }
+            playheadTime = module.getCurrentTime()
+            while (true) {
+                withFrameNanos { }
+                playheadTime = module.getCurrentTime()
+            }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val sampled = playheadTime
+        val currentTime = if (module.isPlaying) sampled else module.seekTime
+        val totalTime = module.maxTime + extraTime
+        val cursorPct = if (totalTime > 0.0) (currentTime / totalTime).toFloat().coerceIn(0f, 1f) else 0f
+        val x = size.width * cursorPct
+        drawLine(
+            color = Color.Red,
+            start = Offset(x, 0f),
+            end = Offset(x, size.height),
+            strokeWidth = 1.5.dp.toPx()
         )
     }
 }
@@ -5607,7 +5624,6 @@ internal fun timelineViewportGraphXRange(
 fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
     val isBeats = module is BeatLineModule
     val colors = LocalGraphColors.current
-    val position = state.modulePositions[module] ?: Offset.Zero
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
@@ -5645,7 +5661,9 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
         }
     }
 
-    val (viewportLeftGraphX, viewportRightGraphX) = timelineViewportGraphXRange(position.x, layout, density.density)
+    val viewportXRangeProvider: () -> Pair<Float, Float> = {
+        timelineViewportGraphXRange(state.modulePositions[module]?.x ?: 0f, layout, density.density)
+    }
 
     val openPatchTrackEditor = { track: PatchTrack ->
         state.clearSelection()
@@ -5777,7 +5795,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
 
     Surface(
         modifier = Modifier
-            .offset { IntOffset((position.x * density.density).roundToInt(), (position.y * density.density).roundToInt()) }
+            .modulePositionOffset(state, module)
             .width(module.width.dp)
             .border(borderWidth, borderColor, RoundedCornerShape(4.dp))
             .onSizeChanged { size ->
@@ -6092,18 +6110,6 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                             Column(
                                 modifier = Modifier.width(timelineWidth)
                             ) {
-                                var currentPlayheadTime by remember { mutableStateOf(0.0) }
-                                if (module.isPlaying) {
-                                    LaunchedEffect(Unit) {
-                                        while (true) {
-                                            currentPlayheadTime = module.getCurrentTime()
-                                            kotlinx.coroutines.delay(16)
-                                        }
-                                    }
-                                } else {
-                                    currentPlayheadTime = module.seekTime
-                                }
-
                                 val centerTopRemaining = (topSectionHeight - 20.dp).coerceAtLeast(40.dp)
                                 Column(modifier = Modifier.fillMaxWidth().height(centerTopRemaining)) {
                                     Box(
@@ -6444,11 +6450,14 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                             }
                                         }
 
-                                        val thumbPct = (module.seekTime / (module.maxTime + extraTime)).toFloat()
                                         Box(
                                             modifier = Modifier
                                                 .size(8.dp, 20.dp)
-                                                .offset(x = timelineWidth * thumbPct - 4.dp)
+                                                .offset {
+                                                    val totalTime = module.maxTime + extraTime
+                                                    val thumbPct = if (totalTime > 0.0) (module.seekTime / totalTime).toFloat().coerceIn(0f, 1f) else 0f
+                                                    IntOffset((timelineWidth.toPx() * thumbPct - 4.dp.toPx()).roundToInt(), 0)
+                                                }
                                                 .background(Color.DarkGray.copy(alpha = 0.7f), RoundedCornerShape(1.dp))
                                         )
                                     }
@@ -6456,31 +6465,32 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
 
                                 Spacer(modifier = Modifier.height(4.dp))
 
-                                module.tracks.forEach { track ->
-                                    TrackLaneView(
-                                        track = track,
-                                        module = module,
-                                        state = state,
-                                        isBeats = isBeats,
-                                        coercedZoom = coercedZoom,
-                                        timelineWidth = timelineWidth,
-                                        height = trackHeight,
-                                        density = density.density,
-                                        currentPlayheadTime = currentPlayheadTime,
-                                        extraTime = extraTime,
-                                        onEditSection = { sec ->
-                                            when (track) {
-                                                is PatchTrack -> openPatchTrackEditor(track)
-                                                is MessageTrack -> openMessageTrackEditor(track, sec)
-                                                is MidiTrack -> openMidiTrackEditor(track, sec)
-                                                else -> {}
-                                            }
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        module.tracks.forEach { track ->
+                                            TrackLaneView(
+                                                track = track,
+                                                module = module,
+                                                state = state,
+                                                isBeats = isBeats,
+                                                coercedZoom = coercedZoom,
+                                                timelineWidth = timelineWidth,
+                                                height = trackHeight,
+                                                density = density.density,
+                                                extraTime = extraTime,
+                                                onEditSection = { sec ->
+                                                    when (track) {
+                                                        is PatchTrack -> openPatchTrackEditor(track)
+                                                        is MessageTrack -> openMessageTrackEditor(track, sec)
+                                                        is MidiTrack -> openMidiTrackEditor(track, sec)
+                                                        else -> {}
+                                                    }
+                                                }
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
                                         }
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                }
 
-                                Box(
+                                        Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(triggerHeight)
@@ -6670,15 +6680,6 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                         }
                                     }
 
-                                    val cursorPct = (currentPlayheadTime / (module.maxTime + extraTime)).toFloat().coerceIn(0f, 1f)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .width(2.dp)
-                                            .offset(x = timelineWidth * cursorPct)
-                                            .background(Color.Red)
-                                    )
-
                                     Box(
                                         modifier = Modifier
                                             .fillMaxHeight()
@@ -6722,10 +6723,17 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                                         .weight(1f)
                                                         .background(Color(0xFF4B5563))
                                                 )
-                                                TimelineTriggerJackView(trigger.outputJack, state, viewportLeftGraphX, viewportRightGraphX)
+                                                TimelineTriggerJackView(trigger.outputJack, state, viewportXRangeProvider)
                                             }
                                         }
                                     }
+                                        }
+                                    }
+                                    TimelinePlayheadOverlay(
+                                        module = module,
+                                        extraTime = extraTime,
+                                        modifier = Modifier.matchParentSize()
+                                    )
                                 }
                             }
                         }

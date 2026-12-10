@@ -21,6 +21,8 @@ import com.syntona.dataflow.model.OutputJack
 import com.syntona.dataflow.model.VoiceInputJack
 import com.syntona.dataflow.model.VoiceOutputJack
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
 class TimelineTrigger(
@@ -53,8 +55,15 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
     var zoom by mutableStateOf(1.0f)
     var seekTime by mutableStateOf(0.0)
 
-    var isPlaying by mutableStateOf(false)
-        private set
+    private val _isPlaying = mutableStateOf(false)
+    private val _isPlayingFlow = MutableStateFlow(false)
+    val isPlayingFlow: StateFlow<Boolean> get() = _isPlayingFlow
+    var isPlaying: Boolean
+        get() = _isPlaying.value
+        private set(value) {
+            _isPlaying.value = value
+            _isPlayingFlow.value = value
+        }
     var playbackStartPos by mutableStateOf(0.0)
         private set
     var playbackStartTimeNs by mutableStateOf(0L)
@@ -312,10 +321,10 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
             return
         }
 
-        isPlaying = true
         playbackStartPos = startPos
         playbackStartTimeNs = now.nanoseconds
         currentCycleEnd = cycleEnd
+        isPlaying = true
 
         // Schedule all triggers in the range [startPos, cycleEnd)
         triggers.toList().forEach { trigger ->

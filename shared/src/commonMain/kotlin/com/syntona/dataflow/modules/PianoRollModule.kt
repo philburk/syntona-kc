@@ -13,6 +13,8 @@ import com.syntona.dataflow.engine.SyntonaCommand
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.model.VoiceOutputJack
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.log2
 import kotlin.math.roundToLong
 
@@ -48,8 +50,15 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
     /** Playback output format: unified NOTE+duration (default) or discrete NOTE_ON/NOTE_OFF. */
     var noteOutputMode by mutableStateOf(NoteOutputMode.NOTE)
 
-    var isPlaying by mutableStateOf(false)
-        private set
+    private val _isPlaying = mutableStateOf(false)
+    private val _isPlayingFlow = MutableStateFlow(false)
+    val isPlayingFlow: StateFlow<Boolean> get() = _isPlayingFlow
+    var isPlaying: Boolean
+        get() = _isPlaying.value
+        private set(value) {
+            _isPlaying.value = value
+            _isPlayingFlow.value = value
+        }
 
     /** ScoreClock time when playback started; valid while [isPlaying]. */
     var playbackStartTime: ScoreTime = ScoreTime.Zero
@@ -160,8 +169,8 @@ class PianoRollModule : Module("pianoRoll"), EngineAware {
         val playable = notes.filter { it.endTicks > startTicks }
         if (playable.isEmpty()) return
 
-        isPlaying = true
         playbackStartTime = now
+        isPlaying = true
         var lastOffTime = now
 
         val mode = noteOutputMode

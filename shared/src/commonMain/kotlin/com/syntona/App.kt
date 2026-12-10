@@ -1497,46 +1497,7 @@ fun App(
                                  )
                                  Spacer(modifier = Modifier.width(4.dp))
 
-                                 var cpuUsage by remember { mutableStateOf(0.0) }
-                                 LaunchedEffect(Unit) {
-                                     while (true) {
-                                         cpuUsage = SynthKSyn.synth.usage
-                                         delay(100)
-                                     }
-                                 }
-                                 Row(
-                                     verticalAlignment = Alignment.CenterVertically,
-                                     modifier = Modifier.padding(horizontal = 4.dp)
-                                 ) {
-                                     Text(
-                                         text = "CPU: ${(cpuUsage * 100).toInt().toString().padStart(2, '0')}%",
-                                         color = graphColors.toolbarText,
-                                         style = MaterialTheme.typography.bodySmall.copy(
-                                             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                         ),
-                                         modifier = Modifier.padding(end = 4.dp).width(65.dp)
-                                     )
-                                     Box(
-                                         modifier = Modifier
-                                             .width(60.dp)
-                                             .height(10.dp)
-                                             .background(if (isDark) Color(0xFF2E2E2E) else Color(0xFFBDBDBD), RoundedCornerShape(2.dp))
-                                             .border(0.5.dp, Color.Gray, RoundedCornerShape(2.dp))
-                                     ) {
-                                         val fillWidth = (60.dp * cpuUsage.coerceIn(0.0, 1.0).toFloat())
-                                         val barColor = when {
-                                             cpuUsage >= 0.8 -> Color.Red
-                                             cpuUsage >= 0.6 -> Color(0xFFFFA500)
-                                             else -> if (isDark) Color.Green else Color(0xFF2E7D32)
-                                         }
-                                         Box(
-                                             modifier = Modifier
-                                                 .fillMaxHeight()
-                                                 .width(fillWidth)
-                                                 .background(barColor, RoundedCornerShape(2.dp))
-                                         )
-                                     }
-                                 }
+                                 CpuUsageMeter(isDark = isDark, textColor = graphColors.toolbarText)
                                  Spacer(modifier = Modifier.width(4.dp))
                                  Box(
                                      modifier = Modifier
@@ -2018,6 +1979,50 @@ fun RenderDropdownMenuNode(
                     })
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CpuUsageMeter(isDark: Boolean, textColor: Color) {
+    var cpuUsage by remember { mutableStateOf(0.0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            cpuUsage = SynthKSyn.synth.usage
+            delay(100)
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    ) {
+        Text(
+            text = "CPU: ${(cpuUsage * 100).toInt().toString().padStart(2, '0')}%",
+            color = textColor,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            ),
+            modifier = Modifier.padding(end = 4.dp).width(65.dp)
+        )
+        Box(
+            modifier = Modifier
+                .width(60.dp)
+                .height(10.dp)
+                .background(if (isDark) Color(0xFF2E2E2E) else Color(0xFFBDBDBD), RoundedCornerShape(2.dp))
+                .border(0.5.dp, Color.Gray, RoundedCornerShape(2.dp))
+        ) {
+            val fillWidth = (60.dp * cpuUsage.coerceIn(0.0, 1.0).toFloat())
+            val barColor = when {
+                cpuUsage >= 0.8 -> Color.Red
+                cpuUsage >= 0.6 -> Color(0xFFFFA500)
+                else -> if (isDark) Color.Green else Color(0xFF2E7D32)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(fillWidth)
+                    .background(barColor, RoundedCornerShape(2.dp))
+            )
         }
     }
 }

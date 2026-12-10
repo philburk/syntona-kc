@@ -57,6 +57,7 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -77,6 +78,7 @@ import com.syntona.dataflow.modules.Ratio
 import com.syntona.dataflow.modules.RatioMath
 import com.syntona.dataflow.modules.captureFields
 import com.syntona.dataflow.modules.applyFields
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -179,6 +181,10 @@ private sealed interface DragState {
     }
 }
 
+private class PianoRollPlayheadState {
+    var ticks by mutableStateOf<Double?>(null)
+}
+
 // ----------------------------------------------------------------------- composable
 
 @Composable
@@ -202,7 +208,7 @@ fun PianoRollEditor(
     var defaultDurationTicks by remember { mutableStateOf(PianoRollTiming.DEFAULT_NOTE_TICKS) }
     var dragState by remember { mutableStateOf<DragState?>(null) }
     var hoverCursor by remember { mutableStateOf(PointerIcon.Default) }
-    var playheadTicks by remember { mutableStateOf<Double?>(null) }
+    val playheadState = remember(module) { PianoRollPlayheadState() }
     var lastPreviewPitch by remember { mutableStateOf<Double?>(null) }
 
     fun postCommand(command: com.syntona.dataflow.engine.SyntonaCommand) {
@@ -290,29 +296,6 @@ fun PianoRollEditor(
         onDispose {
             if (window?.editHandler === handler) window.editHandler = null
         }
-    }
-
-    // Smooth playhead: sample the module's playback clock every frame while playing.
-    LaunchedEffect(module.isPlaying) {
-        if (!module.isPlaying) {
-            playheadTicks = null
-            return@LaunchedEffect
-        }
-        while (module.isPlaying) {
-            withFrameNanos { }
-            val ticks = module.playheadTicks(ScoreClock.now())
-            playheadTicks = ticks
-            // Auto-scroll to keep the playhead visible.
-            if (ticks != null && view.widthPx > 0f) {
-                val x = view.xOf(ticks.toFloat())
-                if (x > view.widthPx * 0.85f) {
-                    view.scrollTicks += (view.widthPx * 0.5f) / view.zoom
-                } else if (x < 0f) {
-                    view.scrollTicks = ticks.toFloat() - (view.widthPx * 0.15f) / view.zoom
-                }
-            }
-        }
-        playheadTicks = null
     }
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -462,13 +445,13 @@ fun PianoRollEditor(
             },
         )
 
-        PianoRollRuler(module, view, playheadTicks)
+        PianoRollRuler(module, view, playheadState)
 
-        Canvas(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds()
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
                 .pointerHoverIcon(hoverCursor)
                 .pointerInput(Unit) {
                     // Hover tracking (cursor feedback) and wheel scrolling.
@@ -784,7 +767,6 @@ fun PianoRollEditor(
 
             // --- Notes -----------------------------------------------------------
             val labelStyle = TextStyle(color = PR_NOTE_TEXT, fontSize = 9.sp)
-            val playhead = playheadTicks
             for (note in notesSnapshot) {
                 val pitch = module.pitchOf(note, notesSnapshot)
                 val x = view.xOf(note.startTicks.toFloat())
@@ -792,13 +774,7 @@ fun PianoRollEditor(
                 val y = view.yOf(pitch.toFloat()) - noteH / 2f
                 if (x > size.width || x + w < 0f || y > size.height || y + noteH < 0f) continue
 
-                val isPlayingNote = playhead != null &&
-                    playhead >= note.startTicks && playhead <= note.endTicks
-                val fill = when {
-                    isPlayingNote -> PR_NOTE_PLAYING
-                    note.isRoot -> PR_NOTE_ROOT_FILL
-                    else -> PR_NOTE_FILL
-                }
+                val fill = if (note.isRoot) PR_NOTE_ROOT_FILL else PR_NOTE_FILL
                 drawRect(fill, topLeft = Offset(x, y), size = Size(w, noteH))
                 // Edge affordances.
                 drawRect(Color(0x22FFFFFF), topLeft = Offset(x, y), size = Size(min(4f, w), noteH))
@@ -857,41 +833,127 @@ fun PianoRollEditor(
                 )
             }
 
-            // --- Play-start marker + playhead ---------------------------------------
+            // --- Play-start marker --------------------------------------------------
             val markerX = view.xOf(module.playStartTicks.toFloat())
             if (markerX >= 0f && markerX <= size.width) {
                 drawLine(PR_PLAYHEAD.copy(alpha = 0.3f), Offset(markerX, 0f), Offset(markerX, size.height), strokeWidth = 1f)
             }
-            playhead?.let {
-                val px = view.xOf(it.toFloat())
-                drawLine(PR_PLAYHEAD, Offset(px, 0f), Offset(px, size.height), strokeWidth = 2f)
+            }
+
+            PianoRollPlayheadOverlay(
+                module = module,
+                view = view,
+                playheadState = playheadState,
+                textMeasurer = textMeasurer,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+
+        PianoRollScrollBar(view, module, playheadState)
+    }
+}
+
+@Composable
+private fun PianoRollPlayheadOverlay(
+    module: PianoRollModule,
+    view: PianoRollView,
+    playheadState: PianoRollPlayheadState,
+    textMeasurer: TextMeasurer,
+    modifier: Modifier = Modifier,
+) {
+    // Smooth playhead: sample the module's playback clock every frame while playing.
+    LaunchedEffect(module) {
+        module.isPlayingFlow.collectLatest { playing ->
+            if (!playing) {
+                playheadState.ticks = null
+                return@collectLatest
+            }
+            playheadState.ticks = module.playheadTicks(ScoreClock.now())
+            while (true) {
+                withFrameNanos { }
+                val ticks = module.playheadTicks(ScoreClock.now())
+                playheadState.ticks = ticks
+                // Auto-scroll to keep the playhead visible.
+                if (ticks != null && view.widthPx > 0f) {
+                    val x = view.xOf(ticks.toFloat())
+                    if (x > view.widthPx * 0.85f) {
+                        view.scrollTicks += (view.widthPx * 0.5f) / view.zoom
+                    } else if (x < 0f) {
+                        view.scrollTicks = ticks.toFloat() - (view.widthPx * 0.15f) / view.zoom
+                    }
+                }
+            }
+        }
+    }
+
+    Canvas(modifier = modifier.clipToBounds()) {
+        val playhead = playheadState.ticks ?: return@Canvas
+        val notesSnapshot = module.notes
+        val noteH = view.noteHeightPx
+        val labelStyle = TextStyle(color = PR_NOTE_TEXT, fontSize = 9.sp)
+
+        // Repaint only currently sounding notes with PR_NOTE_PLAYING while keeping
+        // the static note grid untouched unless notes or viewport change.
+        for (note in notesSnapshot) {
+            if (playhead < note.startTicks || playhead > note.endTicks) continue
+            val pitch = module.pitchOf(note, notesSnapshot)
+            val x = view.xOf(note.startTicks.toFloat())
+            val w = note.durationTicks * view.zoom
+            val y = view.yOf(pitch.toFloat()) - noteH / 2f
+            if (x > size.width || x + w < 0f || y > size.height || y + noteH < 0f) continue
+
+            drawRect(PR_NOTE_PLAYING, topLeft = Offset(x, y), size = Size(w, noteH))
+            drawRect(Color(0x22FFFFFF), topLeft = Offset(x, y), size = Size(min(4f, w), noteH))
+            drawRect(Color(0x33FFFFFF), topLeft = Offset(x + w - min(4f, w), y), size = Size(min(4f, w), noteH))
+            if (note.selected) {
+                drawRect(
+                    PR_SELECTED_OUTLINE,
+                    topLeft = Offset(x - 1.5f, y - 1.5f),
+                    size = Size(w + 3f, noteH + 3f),
+                    style = Stroke(width = 3f),
+                )
+            }
+            if (w > 30f) {
+                drawText(
+                    textMeasurer = textMeasurer,
+                    text = formatPitch(pitch),
+                    style = labelStyle,
+                    topLeft = Offset(x + 6f, y + noteH / 2f - 6f),
+                )
             }
         }
 
-        PianoRollScrollBar(view, module, playheadTicks)
+        val px = view.xOf(playhead.toFloat())
+        drawLine(PR_PLAYHEAD, Offset(px, 0f), Offset(px, size.height), strokeWidth = 2f)
     }
 }
+
+private data class PianoRollScrollRange(
+    val minScroll: Float,
+    val maxScroll: Float,
+    val visibleWidthTicks: Float,
+    val totalRangeTicks: Float,
+)
 
 @Composable
 private fun PianoRollScrollBar(
     view: PianoRollView,
     module: PianoRollModule,
-    playheadTicks: Double?,
+    playheadState: PianoRollPlayheadState,
     modifier: Modifier = Modifier
 ) {
-    val minScroll = -PianoRollTiming.TICKS_PER_MEASURE.toFloat()
-    val maxNoteTicks = module.notes.maxOfOrNull { it.endTicks }?.toFloat() ?: 0f
-    val maxPlayhead = playheadTicks?.toFloat() ?: 0f
-    val maxPlayStart = module.playStartTicks.toFloat()
-
-    val totalContentEnd = maxOf(maxNoteTicks, maxPlayhead, maxPlayStart)
-    val contentEndWithPadding = totalContentEnd + PianoRollTiming.TICKS_PER_MEASURE.toFloat()
-
-    val visibleWidthTicks = if (view.zoom > 0f) view.widthPx / view.zoom else 1000f
-    val totalRangeTicks = contentEndWithPadding - minScroll
-    val maxScroll = maxOf(minScroll, contentEndWithPadding - visibleWidthTicks)
-
-    val currentScroll = view.scrollTicks.coerceIn(minScroll, maxScroll)
+    fun computeRange(): PianoRollScrollRange {
+        val minScroll = -PianoRollTiming.TICKS_PER_MEASURE.toFloat()
+        val maxNoteTicks = module.notes.maxOfOrNull { it.endTicks }?.toFloat() ?: 0f
+        val maxPlayhead = playheadState.ticks?.toFloat() ?: 0f
+        val maxPlayStart = module.playStartTicks.toFloat()
+        val totalContentEnd = maxOf(maxNoteTicks, maxPlayhead, maxPlayStart)
+        val contentEndWithPadding = totalContentEnd + PianoRollTiming.TICKS_PER_MEASURE.toFloat()
+        val visibleWidthTicks = if (view.zoom > 0f) view.widthPx / view.zoom else 1000f
+        val totalRangeTicks = contentEndWithPadding - minScroll
+        val maxScroll = maxOf(minScroll, contentEndWithPadding - visibleWidthTicks)
+        return PianoRollScrollRange(minScroll, maxScroll, visibleWidthTicks, totalRangeTicks)
+    }
 
     Canvas(
         modifier = modifier
@@ -899,12 +961,18 @@ private fun PianoRollScrollBar(
             .height(16.dp)
             .background(PR_RULER_BG)
             .pointerHoverIcon(PointerIcon.Hand)
-            .pointerInput(minScroll, maxScroll, totalRangeTicks, visibleWidthTicks) {
+            .pointerInput(view, module) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
 
                     val trackWidth = size.width.toFloat()
                     if (trackWidth <= 0f) return@awaitEachGesture
+
+                    val range = computeRange()
+                    val minScroll = range.minScroll
+                    val maxScroll = range.maxScroll
+                    val totalRangeTicks = range.totalRangeTicks
+                    val visibleWidthTicks = range.visibleWidthTicks
 
                     val thumbWidthFraction = (visibleWidthTicks / totalRangeTicks).coerceIn(0.05f, 1.0f)
                     val thumbWidth = trackWidth * thumbWidthFraction
@@ -917,13 +985,14 @@ private fun PianoRollScrollBar(
                     val startScroll = view.scrollTicks
 
                     fun updateScroll(currentX: Float) {
+                        val activeRange = computeRange()
                         if (isInsideThumb) {
                             val dx = currentX - clickX
-                            val dScroll = (dx / trackWidth) * totalRangeTicks
-                            view.scrollTicks = (startScroll + dScroll).coerceIn(minScroll, maxScroll)
+                            val dScroll = (dx / trackWidth) * activeRange.totalRangeTicks
+                            view.scrollTicks = (startScroll + dScroll).coerceIn(activeRange.minScroll, activeRange.maxScroll)
                         } else {
-                            val targetScroll = minScroll + (currentX / trackWidth) * totalRangeTicks - (visibleWidthTicks / 2f)
-                            view.scrollTicks = targetScroll.coerceIn(minScroll, maxScroll)
+                            val targetScroll = activeRange.minScroll + (currentX / trackWidth) * activeRange.totalRangeTicks - (activeRange.visibleWidthTicks / 2f)
+                            view.scrollTicks = targetScroll.coerceIn(activeRange.minScroll, activeRange.maxScroll)
                         }
                     }
 
@@ -944,6 +1013,8 @@ private fun PianoRollScrollBar(
     ) {
         val trackWidth = size.width
         val trackHeight = size.height
+        val range = computeRange()
+        val currentScroll = view.scrollTicks.coerceIn(range.minScroll, range.maxScroll)
 
         // Draw top separator border
         val trackLineColor = if (isDarkPianoRoll) Color(0x14FFFFFF) else Color(0x22000000)
@@ -966,11 +1037,11 @@ private fun PianoRollScrollBar(
         )
 
         // Calculate thumb width and position
-        if (totalRangeTicks > 0f) {
-            val thumbWidthFraction = (visibleWidthTicks / totalRangeTicks).coerceIn(0.05f, 1.0f)
+        if (range.totalRangeTicks > 0f) {
+            val thumbWidthFraction = (range.visibleWidthTicks / range.totalRangeTicks).coerceIn(0.05f, 1.0f)
             val thumbWidth = trackWidth * thumbWidthFraction
 
-            val scrollFraction = ((currentScroll - minScroll) / totalRangeTicks).coerceIn(0f, 1f - thumbWidthFraction)
+            val scrollFraction = ((currentScroll - range.minScroll) / range.totalRangeTicks).coerceIn(0f, 1f - thumbWidthFraction)
             val thumbX = trackWidth * scrollFraction
 
             // Draw thumb
@@ -1158,85 +1229,96 @@ private fun NoteModeSelector(
 // --------------------------------------------------------------------------- ruler
 
 @Composable
-private fun PianoRollRuler(module: PianoRollModule, view: PianoRollView, playheadTicks: Double?) {
+private fun PianoRollRuler(
+    module: PianoRollModule,
+    view: PianoRollView,
+    playheadState: PianoRollPlayheadState,
+) {
     val textMeasurer = rememberTextMeasurer()
-    Canvas(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(24.dp)
             .background(PR_RULER_BG)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    fun setMarker(x: Float) {
-                        val ticks = view.ticksAt(x).roundToInt()
-                        module.playStartTicks = PianoRollTiming.snapTicks(ticks)
-                        FileState.markDirty()
-                    }
-                    setMarker(down.position.x)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.find { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        setMarker(change.position.x)
-                        change.consume()
-                    }
-                }
-            }
     ) {
-        val h = size.height
-        val labelStyle = TextStyle(color = PR_RULER_TEXT, fontSize = 9.sp)
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        fun setMarker(x: Float) {
+                            val ticks = view.ticksAt(x).roundToInt()
+                            module.playStartTicks = PianoRollTiming.snapTicks(ticks)
+                            FileState.markDirty()
+                        }
+                        setMarker(down.position.x)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.find { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            setMarker(change.position.x)
+                            change.consume()
+                        }
+                    }
+                }
+        ) {
+            val h = size.height
+            val labelStyle = TextStyle(color = PR_RULER_TEXT, fontSize = 9.sp)
 
-        val firstTick = ((view.scrollTicks / PianoRollTiming.GRID_TICKS).toInt() - 1) * PianoRollTiming.GRID_TICKS
-        val lastTick = view.ticksAt(size.width).toInt() + PianoRollTiming.GRID_TICKS
-        var ticks = firstTick
-        while (ticks <= lastTick) {
-            if (ticks >= 0) {
-                val x = view.xOf(ticks.toFloat())
-                val isMeasure = ticks % PianoRollTiming.TICKS_PER_MEASURE == 0
-                val isBeat = ticks % PianoRollTiming.TPB == 0
-                val tickH = when {
-                    isMeasure -> 12f
-                    isBeat -> 8f
-                    else -> 4f
+            val firstTick = ((view.scrollTicks / PianoRollTiming.GRID_TICKS).toInt() - 1) * PianoRollTiming.GRID_TICKS
+            val lastTick = view.ticksAt(size.width).toInt() + PianoRollTiming.GRID_TICKS
+            var ticks = firstTick
+            while (ticks <= lastTick) {
+                if (ticks >= 0) {
+                    val x = view.xOf(ticks.toFloat())
+                    val isMeasure = ticks % PianoRollTiming.TICKS_PER_MEASURE == 0
+                    val isBeat = ticks % PianoRollTiming.TPB == 0
+                    val tickH = when {
+                        isMeasure -> 12f
+                        isBeat -> 8f
+                        else -> 4f
+                    }
+                    drawLine(PR_RULER_TEXT, Offset(x, h), Offset(x, h - tickH), strokeWidth = 1f)
+                    if (isMeasure) {
+                        val measureNum = ticks / PianoRollTiming.TICKS_PER_MEASURE + 1
+                        drawText(
+                            textMeasurer = textMeasurer,
+                            text = "$measureNum",
+                            style = labelStyle,
+                            topLeft = Offset(x + 3f, 1f),
+                        )
+                    }
                 }
-                drawLine(PR_RULER_TEXT, Offset(x, h), Offset(x, h - tickH), strokeWidth = 1f)
-                if (isMeasure) {
-                    val measureNum = ticks / PianoRollTiming.TICKS_PER_MEASURE + 1
-                    drawText(
-                        textMeasurer = textMeasurer,
-                        text = "$measureNum",
-                        style = labelStyle,
-                        topLeft = Offset(x + 3f, 1f),
-                    )
-                }
+                ticks += PianoRollTiming.GRID_TICKS
             }
-            ticks += PianoRollTiming.GRID_TICKS
+
+            // Play-start marker: red triangle.
+            val markerX = view.xOf(module.playStartTicks.toFloat())
+            if (markerX >= -10f && markerX <= size.width + 10f) {
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(markerX - 6f, h - 8f)
+                    lineTo(markerX + 6f, h - 8f)
+                    lineTo(markerX, h)
+                    close()
+                }
+                drawPath(path, PR_PLAYHEAD)
+            }
         }
 
-        // Play-start marker: red triangle.
-        val markerX = view.xOf(module.playStartTicks.toFloat())
-        if (markerX >= -10f && markerX <= size.width + 10f) {
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(markerX - 6f, h - 8f)
-                lineTo(markerX + 6f, h - 8f)
-                lineTo(markerX, h)
-                close()
+        // Playhead triangle isolated in a sibling draw layer so 60 fps ticks don't redraw ruler ticks.
+        Canvas(modifier = Modifier.matchParentSize()) {
+            playheadState.ticks?.let {
+                val px = view.xOf(it.toFloat())
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(px - 5f, 0f)
+                    lineTo(px + 5f, 0f)
+                    lineTo(px, 8f)
+                    close()
+                }
+                drawPath(path, PR_PLAYHEAD)
             }
-            drawPath(path, PR_PLAYHEAD)
-        }
-
-        // Playhead triangle while playing.
-        playheadTicks?.let {
-            val px = view.xOf(it.toFloat())
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(px - 5f, 0f)
-                lineTo(px + 5f, 0f)
-                lineTo(px, 8f)
-                close()
-            }
-            drawPath(path, PR_PLAYHEAD)
         }
     }
 }
