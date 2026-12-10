@@ -164,4 +164,60 @@ class SettingsStoreTest {
         settings.putString("anything", "value")
         assertEquals("value", settings.getString("anything"), "should still work in memory")
     }
+
+    @Test
+    fun testFallbackBackendPrefersInMemoryWriteOverStalePrimary() {
+        val primary = mutableMapOf("syntona.settings.doc" to "stale=1")
+        var allowSet = false
+        var allowRemove = false
+        var fallbackNotices = 0
+        val backend = FallbackSettingsBackend(
+            keyFor = { "syntona.settings.$it" },
+            primaryGet = { key -> primary[key] },
+            primarySet = { key, value ->
+                if (allowSet) {
+                    primary[key] = value
+                    true
+                } else {
+                    false
+                }
+            },
+            primaryRemove = { key ->
+                if (allowRemove) {
+                    primary.remove(key)
+                    true
+                } else {
+                    false
+                }
+            },
+            onWriteFallback = { fallbackNotices++ },
+        )
+
+        // 1. Before any fallback write, read sees existing primary entry.
+        assertEquals("stale=1", backend.read("doc"))
+
+        // 2. When primarySet fails (e.g. quota exceeded), read must return the fallback value, not stale primary.
+        backend.write("doc", "fresh=2")
+        assertEquals(1, fallbackNotices)
+        assertEquals("stale=1", primary["syntona.settings.doc"])
+        assertEquals("fresh=2", backend.read("doc"))
+
+        // 3. When a subsequent primarySet succeeds, fallback is cleared so primary is authoritative again.
+        allowSet = true
+        backend.write("doc", "persisted=3")
+        assertEquals(1, fallbackNotices)
+        assertEquals("persisted=3", primary["syntona.settings.doc"])
+        assertEquals("persisted=3", backend.read("doc"))
+
+        // 4. When delete fails on primary, read returns null instead of stale primary until rewritten.
+        allowSet = false
+        allowRemove = false
+        backend.delete("doc")
+        assertEquals("persisted=3", primary["syntona.settings.doc"])
+        assertNull(backend.read("doc"))
+
+        // Rewriting restores visibility from fallback even while primary still rejects writes.
+        backend.write("doc", "rewritten=4")
+        assertEquals("rewritten=4", backend.read("doc"))
+    }
 }

@@ -25,10 +25,12 @@ private external fun jsLocalStorageSet(key: String, value: String): Boolean
 @JsFun("""(key) => {
     try {
         localStorage.removeItem(key);
+        return true;
     } catch (e) {
+        return false;
     }
 }""")
-private external fun jsLocalStorageRemove(key: String)
+private external fun jsLocalStorageRemove(key: String): Boolean
 
 /**
  * Stores settings in the browser's `localStorage`, keyed by [KEY_PREFIX] plus the document name.
@@ -42,23 +44,22 @@ private external fun jsLocalStorageRemove(key: String)
  */
 class BrowserSettingsBackend : SettingsBackend {
 
-    private val fallback = InMemorySettingsBackend()
+    private val delegate = FallbackSettingsBackend(
+        keyFor = { "$KEY_PREFIX$it" },
+        primaryGet = { key -> jsLocalStorageGet(key) },
+        primarySet = { key, value -> jsLocalStorageSet(key, value) },
+        primaryRemove = { key -> jsLocalStorageRemove(key) },
+        onWriteFallback = { println("localStorage unavailable, keeping settings in memory for this session") },
+    )
 
-    private fun keyFor(name: String) = "$KEY_PREFIX$name"
-
-    override fun read(name: String): String? =
-        jsLocalStorageGet(keyFor(name)) ?: fallback.read(name)
+    override fun read(name: String): String? = delegate.read(name)
 
     override fun write(name: String, text: String) {
-        if (!jsLocalStorageSet(keyFor(name), text)) {
-            println("localStorage unavailable, keeping settings in memory for this session")
-            fallback.write(name, text)
-        }
+        delegate.write(name, text)
     }
 
     override fun delete(name: String) {
-        jsLocalStorageRemove(keyFor(name))
-        fallback.delete(name)
+        delegate.delete(name)
     }
 
     companion object {

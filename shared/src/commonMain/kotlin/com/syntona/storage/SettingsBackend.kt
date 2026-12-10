@@ -58,3 +58,42 @@ class InMemorySettingsBackend : SettingsBackend {
         documents.remove(name)
     }
 }
+
+/**
+ * Wraps a primary key/value storage backend (such as browser `localStorage`) with an in-memory
+ * fallback so failed writes or deletes still take precedence over stale primary entries.
+ */
+internal class FallbackSettingsBackend(
+    private val keyFor: (String) -> String,
+    private val primaryGet: (String) -> String?,
+    private val primarySet: (String, String) -> Boolean,
+    private val primaryRemove: (String) -> Boolean,
+    private val onWriteFallback: () -> Unit = {},
+) : SettingsBackend {
+    private val fallback = InMemorySettingsBackend()
+    private val deletedInMemory = mutableSetOf<String>()
+
+    override fun read(name: String): String? {
+        if (name in deletedInMemory) return null
+        return fallback.read(name) ?: primaryGet(keyFor(name))
+    }
+
+    override fun write(name: String, text: String) {
+        deletedInMemory.remove(name)
+        if (primarySet(keyFor(name), text)) {
+            fallback.delete(name)
+        } else {
+            onWriteFallback()
+            fallback.write(name, text)
+        }
+    }
+
+    override fun delete(name: String) {
+        fallback.delete(name)
+        if (primaryRemove(keyFor(name))) {
+            deletedInMemory.remove(name)
+        } else {
+            deletedInMemory.add(name)
+        }
+    }
+}
