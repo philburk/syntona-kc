@@ -132,3 +132,7 @@ compose.resources {
         directoryProvider = layout.dir(mergeComposeResources.map { it.destinationDir })
     )
 }
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("java.awt.headless", "true")
+}

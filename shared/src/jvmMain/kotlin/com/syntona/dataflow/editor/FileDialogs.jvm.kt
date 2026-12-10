@@ -25,8 +25,15 @@ private fun runOnEdt(action: () -> Unit) {
     }
 }
 
+internal var ioErrorDialogHandler: ((title: String, message: String) -> Unit)? = null
+
 private fun reportIoError(title: String, message: String) {
     System.err.println("$title: $message")
+    val handler = ioErrorDialogHandler
+    if (handler != null) {
+        handler(title, message)
+        return
+    }
     if (!GraphicsEnvironment.isHeadless()) {
         runOnEdt {
             JOptionPane.showMessageDialog(null, message, title, JOptionPane.ERROR_MESSAGE)

@@ -421,6 +421,8 @@ class FileDialogsJvmTest {
     @Test
     fun testDirectSavesHandleIoErrorsWithoutUncaughtException() {
         val tempRoot = Files.createTempDirectory("syntona-io-error").toFile()
+        val reportedErrors = mutableListOf<Pair<String, String>>()
+        ioErrorDialogHandler = { title, message -> reportedErrors.add(title to message) }
         try {
             val blockingDir = File(tempRoot, "occupied").apply { mkdirs() }
             // Attempting to write to a path that already exists as a directory fails with IOException;
@@ -430,7 +432,9 @@ class FileDialogsJvmTest {
 
             val saved = saveResourceFileDirectUnder(tempRoot, "occupied", "{\"ok\":true}")
             assertNull(saved, "saveResourceFileDirectUnder should return null when write fails")
+            assertEquals(listOf("Save File Failed", "Save Resource Failed"), reportedErrors.map { it.first })
         } finally {
+            ioErrorDialogHandler = null
             tempRoot.deleteRecursively()
         }
     }
