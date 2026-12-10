@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 open class DataFlowEngine(
     private val scope: CoroutineScope,
@@ -113,7 +114,7 @@ open class DataFlowEngine(
 
     private suspend fun runLoop() {
         while (scope.isActive) {
-            fireScheduledEvents()
+            val fired = fireScheduledEvents()
 
             // Drain all pending commands without blocking
             while (true) {
@@ -124,10 +125,17 @@ open class DataFlowEngine(
             // Calculate delay until next scheduled event
             val now = ScoreClock.now()
             val nextNs = scheduledQueue.nextTime?.nanoseconds
-            val delayMs = when {
-                nextNs == null -> MAX_WAIT_MS
-                nextNs <= now.nanoseconds -> 1L
-                else -> ((nextNs - now.nanoseconds) / 1_000_000L).coerceIn(1L, MAX_WAIT_MS)
+            if (nextNs != null && nextNs <= now.nanoseconds) {
+                if (fired >= MAX_EVENTS_PER_PASS) {
+                    yield()
+                }
+                continue
+            }
+
+            val delayMs = if (nextNs == null) {
+                MAX_WAIT_MS
+            } else {
+                ((nextNs - now.nanoseconds) / 1_000_000L).coerceIn(1L, MAX_WAIT_MS)
             }
 
             // Suspend until next command arrives or timer fires
@@ -182,7 +190,7 @@ open class DataFlowEngine(
             false
         }
 
-    private fun fireScheduledEvents() {
+    private fun fireScheduledEvents(): Int {
         val now = ScoreClock.now()
         var fired = 0
         while (scope.isActive && fired < MAX_EVENTS_PER_PASS) {
@@ -192,6 +200,7 @@ open class DataFlowEngine(
                 runGuarded("scheduled event") { event.fire() }
             }
         }
+        return fired
     }
 
     companion object {

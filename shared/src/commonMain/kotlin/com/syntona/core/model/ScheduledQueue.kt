@@ -18,57 +18,89 @@
 package com.syntona.core.model
 
 /**
- * A thread-safe queue for scheduling musical events.
- * Events are ordered by [ScoreTime].
+ * Binary min-heap priority queue for scheduling musical events ordered by [ScoreTime]
+ * with strict FIFO tie-breaking for equal timestamps.
+ *
+ * Single-owner: access only from the owning [com.syntona.dataflow.engine.DataFlowEngine] coroutine.
  */
 class ScheduledQueue<T> {
-    // Note: Kotlin/Common doesn't have a built-in SortedMap or a multi-platform 'synchronized'.
-    // For a simple implementation, we'll use a sorted list of entries.
-    // In a high-performance audio app, you might want to use a more specialized structure
-    // like a PriorityQueue if available, or a platform-specific concurrent TreeMap.
 
-    private val entries = mutableListOf<Entry<T>>()
+    private class Entry<T>(val time: ScoreTime, val sequence: Long, val obj: T)
 
-    private data class Entry<T>(val time: ScoreTime, val obj: T)
+    private val heap = ArrayList<Entry<T>>()
+    private var nextSequence: Long = 0L
 
     val isEmpty: Boolean
-        get() = entries.isEmpty()
+        get() = heap.isEmpty()
+
+    val size: Int
+        get() = heap.size
 
     /**
-     * Add an object to the queue at the specified time.
+     * Add an object to the queue at the specified time in O(log N) time.
      */
     fun add(time: ScoreTime, obj: T) {
-        val newEntry = Entry(time, obj)
-        // Insert while maintaining sort order (stable FIFO for equal timestamps)
-        val index = entries.binarySearch { it.time.compareTo(time) }
-        val insertionPoint = if (index < 0) {
-            -(index + 1)
-        } else {
-            var p = index
-            while (p < entries.size && entries[p].time <= time) {
-                p++
-            }
-            p
-        }
-        entries.add(insertionPoint, newEntry)
+        val entry = Entry(time, nextSequence++, obj)
+        heap.add(entry)
+        siftUp(heap.lastIndex)
     }
 
     /**
-     * Remove and return the next object if its time is less than or equal to [time].
+     * Remove and return the next object if its time is less than or equal to [time] in O(log N) time.
      */
     fun removeNext(time: ScoreTime): T? {
-        if (entries.isEmpty()) return null
+        if (heap.isEmpty()) return null
+        val top = heap[0]
+        if (top.time > time) return null
 
-        val first = entries.first()
-        if (first.time <= time) {
-            return entries.removeAt(0).obj
+        val last = heap.removeAt(heap.lastIndex)
+        if (heap.isNotEmpty()) {
+            heap[0] = last
+            siftDown(0)
         }
-        return null
+        return top.obj
     }
 
     /**
-     * Get the time of the next event in the queue, or null if empty.
+     * Get the time of the next event in the queue, or null if empty, in O(1) time.
      */
     val nextTime: ScoreTime?
-        get() = entries.firstOrNull()?.time
+        get() = heap.firstOrNull()?.time
+
+    private fun isBefore(a: Entry<T>, b: Entry<T>): Boolean {
+        val cmp = a.time.compareTo(b.time)
+        return if (cmp != 0) cmp < 0 else a.sequence < b.sequence
+    }
+
+    private fun siftUp(startIdx: Int) {
+        var i = startIdx
+        val target = heap[i]
+        while (i > 0) {
+            val parentIdx = (i - 1) ushr 1
+            val parent = heap[parentIdx]
+            if (!isBefore(target, parent)) break
+            heap[i] = parent
+            i = parentIdx
+        }
+        heap[i] = target
+    }
+
+    private fun siftDown(startIdx: Int) {
+        var i = startIdx
+        val target = heap[i]
+        val half = heap.size ushr 1
+        while (i < half) {
+            var childIdx = (i shl 1) + 1
+            var child = heap[childIdx]
+            val rightIdx = childIdx + 1
+            if (rightIdx < heap.size && isBefore(heap[rightIdx], child)) {
+                childIdx = rightIdx
+                child = heap[rightIdx]
+            }
+            if (!isBefore(child, target)) break
+            heap[i] = child
+            i = childIdx
+        }
+        heap[i] = target
+    }
 }

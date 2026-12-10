@@ -158,4 +158,44 @@ class ZeroCrossingDetectorTest {
         detector.reset()
         assertEquals(0, detector.count)
     }
+
+    @Test
+    fun testRingBufferPollsCrossingsInOrderAndBoundsOverflow() {
+        val detector = ZeroCrossingDetector()
+        detector.hysteresis.set(0.01)
+        detector.holdOffMs.set(0.0)
+
+        assertTrue(detector.pollCrossing().isNaN())
+        assertEquals(0, detector.pendingCrossingCount)
+
+        // Each block contains 4 arm-and-trigger transitions at sample indices 1, 3, 5, 7.
+        val multiCrossBlock = floatArrayOf(-0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f)
+        assertEquals(block, multiCrossBlock.size)
+
+        // 65 blocks * 4 crossings = 260 crossings (> RING_CAPACITY = 256).
+        repeat(65) {
+            detector.pump(multiCrossBlock)
+        }
+        assertEquals(260L, detector.count)
+        assertEquals(ZeroCrossingDetector.RING_CAPACITY, detector.pendingCrossingCount)
+
+        val fp = detector.framePeriod
+        assertEquals(1 * fp, detector.pollCrossing(), 1e-12)
+        assertEquals(3 * fp, detector.pollCrossing(), 1e-12)
+        assertEquals(5 * fp, detector.pollCrossing(), 1e-12)
+        assertEquals(7 * fp, detector.pollCrossing(), 1e-12)
+
+        repeat(ZeroCrossingDetector.RING_CAPACITY - 4) {
+            assertTrue(!detector.pollCrossing().isNaN())
+        }
+        assertEquals(0, detector.pendingCrossingCount)
+        assertTrue(detector.pollCrossing().isNaN())
+
+        // clearCrossings drops unread timestamps without touching cumulative count
+        detector.pump(multiCrossBlock)
+        assertEquals(4, detector.pendingCrossingCount)
+        detector.clearCrossings()
+        assertEquals(0, detector.pendingCrossingCount)
+        assertTrue(detector.pollCrossing().isNaN())
+    }
 }

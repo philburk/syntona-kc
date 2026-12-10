@@ -56,4 +56,30 @@ class TimeTest {
         assertEquals(TestEvent(555), b)
     }
 
+    @Test
+    fun testScheduledQueueMinHeapOrderingAndFifoStability() {
+        val queue = ScheduledQueue<Pair<Long, Int>>()
+        val expected = mutableListOf<Pair<Long, Int>>()
+        for (seq in 0 until 2000) {
+            val ts = ((seq * 73) % 50).toLong()
+            val item = ts to seq
+            expected.add(item)
+            queue.add(ScoreTime(ts), item)
+        }
+
+        assertEquals(2000, queue.size)
+        assertEquals(ScoreTime(0), queue.nextTime)
+        expected.sortWith(compareBy<Pair<Long, Int>> { it.first }.thenBy { it.second })
+
+        val actual = mutableListOf<Pair<Long, Int>>()
+        while (true) {
+            val next = queue.removeNext(ScoreTime(100)) ?: break
+            actual.add(next)
+        }
+
+        assertEquals(expected, actual)
+        assertEquals(0, queue.size)
+        assertEquals(null, queue.nextTime)
+        assertEquals(null, queue.removeNext(ScoreTime(100)))
+    }
 }
