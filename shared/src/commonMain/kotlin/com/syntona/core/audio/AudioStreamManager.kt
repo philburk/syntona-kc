@@ -240,7 +240,7 @@ abstract class AudioStreamManager {
         } catch (_: Exception) {
         }
         try {
-            audioBridge.stop()
+            audioBridge?.stop()
         } catch (_: Exception) {
         }
     }
@@ -250,7 +250,8 @@ abstract class AudioStreamManager {
         inputBridge = null
 
         println("Audio stream coroutine finishing. Call audioBridge.stop()")
-        closeQuietly(audioBridge)
+        audioBridge?.let { closeQuietly(it) }
+        audioBridge = null
         println("Audio stream stopped and closed.")
     }
 
@@ -280,7 +281,7 @@ abstract class AudioStreamManager {
     }
 
     @Volatile
-    var audioBridge = AudioOutputBridge.create()
+    var audioBridge: AudioOutputBridge? = null
     @Volatile
     var inputBridge: AudioInputBridge? = null
 

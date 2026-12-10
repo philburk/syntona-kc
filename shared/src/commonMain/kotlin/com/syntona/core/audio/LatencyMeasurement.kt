@@ -59,7 +59,7 @@ object LatencyMeasurement {
         measureWith(
             supported = isSupported(),
             hasInputBridge = bridge.inputBridge != null,
-            sampleRate = bridge.audioBridge.getSampleRate().let { if (it > 0) it else 48000 },
+            sampleRate = (bridge.audioBridge?.getSampleRate() ?: 0).let { if (it > 0) it else 48000 },
             inputName = bridge.activeInputDeviceName,
             outputName = bridge.activeOutputDeviceName,
             installAnalyzer = { bridge.latencyAnalyzer = it },

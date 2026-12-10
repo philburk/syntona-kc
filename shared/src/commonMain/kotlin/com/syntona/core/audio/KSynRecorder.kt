@@ -306,7 +306,7 @@ internal class KSynRecorderController(
 
 object KSynRecorder {
     private val controller = KSynRecorderController(
-        sampleRateProvider = { SynthKSyn.ksynAudioBridge.audioBridge.getSampleRate() },
+        sampleRateProvider = { SynthKSyn.ksynAudioBridge.audioBridge?.getSampleRate() ?: 48000 },
         attachSink = { sink -> SynthKSyn.ksynAudioBridge.recordingSink = sink },
         detachSink = { sink -> SynthKSyn.ksynAudioBridge.clearRecordingSinkIfMatches(sink) },
         writerFactory = { filePath, sampleRate -> WavFileSampleWriter(filePath, sampleRate) }

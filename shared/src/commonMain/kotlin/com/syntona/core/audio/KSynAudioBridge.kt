@@ -94,7 +94,7 @@ class KSynAudioBridge(val synth: Synthesizer): AudioStreamManager() {
     override suspend fun onAudioTask(scope: CoroutineScope) {
         println("KSynAudioBridge onAudioTask started.")
 
-        val activeOutputBridge = audioBridge
+        val activeOutputBridge = audioBridge ?: return
         val activeInputBridge = inputBridge
         val isInputActive = (activeInputBridge != null)
 
