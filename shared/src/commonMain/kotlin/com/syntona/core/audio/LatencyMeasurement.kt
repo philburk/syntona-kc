@@ -166,9 +166,14 @@ object LatencyMeasurement {
         progress = 0f
     }
 
-    private fun formatConfidence(value: Double): String {
-        val hundredths = (value * 100).toInt()
-        return "0.${hundredths.toString().padStart(2, '0')}"
+    internal fun formatConfidence(value: Double): String {
+        val safe = if (value.isFinite()) value.coerceIn(-1_000_000.0, 1_000_000.0) else 0.0
+        val roundedHundredths = kotlin.math.round(safe * 100.0).toLong()
+        val sign = if (roundedHundredths < 0L) "-" else ""
+        val absHundredths = kotlin.math.abs(roundedHundredths)
+        val whole = absHundredths / 100L
+        val frac = (absHundredths % 100L).toString().padStart(2, '0')
+        return "$sign$whole.$frac"
     }
 
     private const val POLL_INTERVAL_MILLIS = 50L

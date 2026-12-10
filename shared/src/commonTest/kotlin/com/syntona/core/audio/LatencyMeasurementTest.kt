@@ -156,4 +156,19 @@ class LatencyMeasurementTest {
             LatencyMeasurement.clear()
         }
     }
+
+    @Test
+    fun testFormatConfidence() {
+        assertEquals("1.00", LatencyMeasurement.formatConfidence(1.0))
+        assertEquals("1.00", LatencyMeasurement.formatConfidence(0.996))
+        assertEquals("0.05", LatencyMeasurement.formatConfidence(0.05))
+        assertEquals("0.42", LatencyMeasurement.formatConfidence(0.42))
+        assertEquals("0.00", LatencyMeasurement.formatConfidence(0.0))
+        assertEquals("0.00", LatencyMeasurement.formatConfidence(-0.001))
+        assertEquals("-0.05", LatencyMeasurement.formatConfidence(-0.05))
+        assertEquals("-1.25", LatencyMeasurement.formatConfidence(-1.25))
+        assertEquals("0.00", LatencyMeasurement.formatConfidence(Double.NaN))
+        assertEquals("0.00", LatencyMeasurement.formatConfidence(Double.POSITIVE_INFINITY))
+        assertEquals("0.00", LatencyMeasurement.formatConfidence(Double.NEGATIVE_INFINITY))
+    }
 }
