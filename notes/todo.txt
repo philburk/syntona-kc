@@ -8,6 +8,10 @@ Bug: occasional audio output glitches can be heard. They do not show up in the C
 For performance rig:
 bowed string model?
 
+WHen multiple notes selected, allow dragging up or down as a group.
+
+Support copy/paste across multiple bars so we can copy and move sections of a score.
+
 Reduce vertical size of the timeline trigger track.
 
 Make a core/patches bundle.
@@ -45,6 +49,11 @@ Website softsynth.com/syntona
 * Overview, screen shots, recordings
 
 # ----------------------------------------------- HIGH PRIORITY
+BUG?: A loop in an event gesture timeline track can leave the last value on the track hanging.
+When looping, look back for the previous value and send an update event. What if no prior events?
+
+In the timeline, the event gesture editor needs a "draw" mode and a "thin" action.
+How do we handle ramps generically? It seems the rate that knobs update is smooth enough.
 
 A seq8 with numeric fields or knobs or horizontal faders that can be swept quickly to make a shape.
 
