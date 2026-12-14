@@ -6025,14 +6025,43 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                             Spacer(modifier = Modifier.height(4.dp))
                         }
 
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .width(leftWidth)
                                 .height(triggerHeight)
-                                .padding(start = 4.dp, top = 6.dp),
-                            contentAlignment = Alignment.TopStart
+                                .padding(start = 4.dp, end = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Triggers", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Triggers",
+                                fontSize = 10.sp,
+                                color = Color.Gray,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            TooltipArea(text = "Add Trigger") {
+                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                    Button(
+                                        onClick = {
+                                            val now = ScoreClock.now()
+                                            module.runOnEngine { module.addTriggerAtCurrentTime(now) }
+                                            FileState.markDirty()
+                                        },
+                                        modifier = Modifier.size(width = 22.dp, height = 20.dp),
+                                        shape = RoundedCornerShape(3.dp),
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        Text(
+                                            text = "+",
+                                            fontSize = 12.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

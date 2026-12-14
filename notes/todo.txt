@@ -3,17 +3,15 @@
 
 MAKE SOME MUSIC!
 
-Bug: default staff is "Synth" but its output jack is "out".
-
 Bug: occasional audio output glitches can be heard. They do not show up in the Captured WAV file.
+
+For performance rig:
+bowed string model?
+
+Reduce vertical size of the timeline trigger track.
 
 Make a core/patches bundle.
 Move patch, polypatch, input, command and output modules into it.
-
-I want to feed MIDI messages into a patch.
-So add a new kind of input jack module similar to the "input" module but for MIDI VoiceMessages.
-Call it "midiJackIn" and put it in the "music/midi" bundle.
-ALso create an output MIDI jack called "midiJackOut".
 
 Idea from Nick:
 The user might load a csv into Syntona's new csv parser unit. Syntona
@@ -49,7 +47,6 @@ Website softsynth.com/syntona
 # ----------------------------------------------- HIGH PRIORITY
 
 A seq8 with numeric fields or knobs or horizontal faders that can be swept quickly to make a shape.
-
 
 Toolbar toggle that tells all the modules to show their jack values instead of their jack names.
 

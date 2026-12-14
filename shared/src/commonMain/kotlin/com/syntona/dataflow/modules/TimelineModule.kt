@@ -425,6 +425,11 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         return trigger
     }
 
+    /** Adds a trigger at the current time cursor position (playhead while playing, [seekTime] while stopped). */
+    fun addTriggerAtCurrentTime(now: ScoreTime = ScoreClock.now()): TimelineTrigger {
+        return addTrigger(getCurrentTime(now).coerceIn(0.0, maxTime))
+    }
+
     /** Allocates a [TimelineTrigger] and its jack without publishing to [_outputs] or [triggers] yet. */
     fun createDetachedTrigger(time: Double): TimelineTrigger {
         val id = nextTriggerId++

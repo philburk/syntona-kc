@@ -551,18 +551,28 @@ fun App(
                             }
                             .focusable()
                             // WebAudio cannot start until after the user has clicked.
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    var hasStarted = false
-                                    while (!hasStarted) {
-                                        val event = awaitPointerEvent()
-                                        if (event.type == PointerEventType.Press) {
-                                            scope.launch { syntonaModel.start() }
-                                            hasStarted = true
+                            // On desktop/mobile, LaunchedEffect(Unit) already starts audio; running
+                            // this there would tear down and reopen the live audio streams on the
+                            // first click inside the window (e.g. after loading a patch from the
+                            // native menu bar).
+                            .then(
+                                if (getPlatform().isWeb) {
+                                    Modifier.pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            var hasStarted = false
+                                            while (!hasStarted) {
+                                                val event = awaitPointerEvent()
+                                                if (event.type == PointerEventType.Press) {
+                                                    scope.launch { syntonaModel.start() }
+                                                    hasStarted = true
+                                                }
+                                            }
                                         }
                                     }
+                                } else {
+                                    Modifier
                                 }
-                            }
+                            )
                             .onKeyEvent { keyEvent ->
                                 val engine = mdiState.activeGraphState?.engine
                                 // Command keystrokes are matched before the graph gets a look at

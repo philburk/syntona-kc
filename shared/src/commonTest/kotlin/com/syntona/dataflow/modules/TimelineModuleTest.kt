@@ -73,6 +73,40 @@ class TimelineModuleTest {
     }
 
     @Test
+    fun testAddTriggerAtCurrentTime() {
+        val module = TimelineModule()
+        val engine = TestEngine()
+        module.setEngine(engine)
+
+        // 1. Stopped at seekTime = 3.25
+        module.seekTime = 3.25
+        val first = module.addTriggerAtCurrentTime()
+        assertEquals(1, module.triggers.size)
+        assertEquals(1, module.outputs.size)
+        assertEquals(3.25, first.time, 1e-6)
+        assertEquals("t0", first.outputJack.name)
+
+        // 2. Adding again at the same seekTime creates a second distinct trigger
+        val second = module.addTriggerAtCurrentTime()
+        assertEquals(2, module.triggers.size)
+        assertEquals(2, module.outputs.size)
+        assertEquals(3.25, second.time, 1e-6)
+        assertEquals("t1", second.outputJack.name)
+
+        // 3. Clamped to maxTime when seekTime exceeds maxTime
+        module.maxTime = 10.0
+        module.seekTime = 15.0
+        val clamped = module.addTriggerAtCurrentTime()
+        assertEquals(10.0, clamped.time, 1e-6)
+
+        // 4. While playing, uses the current playhead time
+        val startTime = ScoreTime(10_000_000_000L)
+        module.startPlayback(startTime, 1.0)
+        val duringPlay = module.addTriggerAtCurrentTime(startTime + ScoreTime(1_500_000_000L))
+        assertEquals(2.5, duringPlay.time, 1e-6)
+    }
+
+    @Test
     fun testSerializationAndDeserialization() {
         val graphState = GraphState()
         val module = TimelineModule()
