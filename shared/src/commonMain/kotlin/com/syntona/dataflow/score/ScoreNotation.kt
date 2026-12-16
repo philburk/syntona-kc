@@ -262,14 +262,46 @@ enum class KeySignature(val fifths: Int, val label: String) {
     }
 }
 
+data class NonDyadicTupletSpec(
+    val beatDuration: NoteDuration,
+    val actualCount: Int,
+    val normalCount: Int,
+) {
+    /** Exact scaled ticks of one beat unit (`beatDuration.ticks * normalCount / actualCount`). */
+    val unitTicks: Int get() = (beatDuration.ticks * normalCount) / actualCount
+}
+
 data class TimeSignature(val numerator: Int = 4, val denominator: Int = 4) {
     val label: String get() = "$numerator/$denominator"
 
     /** Total ticks allowed in one measure for this time signature. */
     val measureCapacityTicks: Int get() = (numerator * (PianoRollTiming.TPB * 4)) / denominator
 
+    val isNonDyadic: Boolean get() = denominator > 0 && (denominator and (denominator - 1)) != 0
+
+    val isCompound: Boolean
+        get() = !isNonDyadic && denominator >= 8 && numerator >= 6 && numerator % 3 == 0
+
+    val nonDyadicTupletSpec: NonDyadicTupletSpec?
+        get() = when (denominator) {
+            3 -> NonDyadicTupletSpec(NoteDuration.HALF, 3, 2)
+            5 -> NonDyadicTupletSpec(NoteDuration.QUARTER, 5, 4)
+            6 -> NonDyadicTupletSpec(NoteDuration.QUARTER, 3, 2)
+            10 -> NonDyadicTupletSpec(NoteDuration.EIGHTH, 5, 4)
+            12 -> NonDyadicTupletSpec(NoteDuration.EIGHTH, 3, 2)
+            24 -> NonDyadicTupletSpec(NoteDuration.SIXTEENTH, 3, 2)
+            else -> null
+        }
+
+    fun matchesNonDyadicTuplet(tuplet: ScoreTuplet): Boolean =
+        nonDyadicTupletSpec?.let { spec ->
+            tuplet.actualCount * spec.normalCount == spec.actualCount * tuplet.normalCount
+        } == true
+
     companion object {
-        val VALID_DENOMINATORS = setOf(1, 2, 4, 8, 16, 32)
+        val DYADIC_DENOMINATORS = listOf(1, 2, 4, 8, 16, 32)
+        val NON_DYADIC_DENOMINATORS = listOf(3, 5, 6, 10, 12, 24)
+        val VALID_DENOMINATORS = (DYADIC_DENOMINATORS + NON_DYADIC_DENOMINATORS).toSet()
         const val MIN_NUMERATOR = 1
         const val MAX_NUMERATOR = 32
 
@@ -292,6 +324,16 @@ data class TimeSignature(val numerator: Int = 4, val denominator: Int = 4) {
             SIX_EIGHT,
             NINE_EIGHT,
             TWELVE_EIGHT,
+        )
+        val NON_DYADIC_PRESETS = listOf(
+            TimeSignature(2, 3),
+            TimeSignature(3, 5),
+            TimeSignature(4, 5),
+            TimeSignature(2, 6),
+            TimeSignature(4, 6),
+            TimeSignature(5, 6),
+            TimeSignature(3, 10),
+            TimeSignature(5, 12),
         )
 
         fun isValid(numerator: Int, denominator: Int): Boolean =
@@ -494,10 +536,7 @@ data class ScoreTuplet(
     val ratioText: String get() = "$actualCount:$normalCount"
 
     fun displayText(timeSignature: TimeSignature? = null): String {
-        val isCompound = timeSignature != null &&
-            timeSignature.denominator >= 8 &&
-            timeSignature.numerator >= 6 &&
-            timeSignature.numerator % 3 == 0
+        val isCompound = timeSignature?.isCompound == true
         val showSingleDigit = when {
             isCompound && actualCount == 2 && normalCount == 3 -> true
             actualCount >= 3 && (actualCount and (actualCount - 1)) != 0 -> {
@@ -1319,7 +1358,13 @@ object ScoreEditing {
         timeSignature: TimeSignature,
     ): List<ScoreMeasure> {
         val m = measures.getOrNull(measureIdx) ?: return measures
-        val normalized = normalizeMeasureRestsAfterEdit(m, protectedMaxIdx, timeSignature)
+        val usedTupletIds = collectTupletGroupIds(measures)
+        val normalized = normalizeMeasureRestsAfterEdit(
+            measure = m,
+            protectedMaxIdx = protectedMaxIdx,
+            timeSignature = timeSignature,
+            usedTupletIds = usedTupletIds,
+        )
         if (normalized == m) return measures
         return measures.toMutableList().apply { set(measureIdx, normalized) }
     }
@@ -1328,6 +1373,7 @@ object ScoreEditing {
         measure: ScoreMeasure,
         protectedMaxIdx: Int,
         timeSignature: TimeSignature,
+        usedTupletIds: MutableSet<String> = collectTupletGroupIds(listOf(measure)),
     ): ScoreMeasure {
         val cap = RationalTicks.of(timeSignature.measureCapacityTicks)
         val items = measure.items.toMutableList()
@@ -1360,7 +1406,16 @@ object ScoreEditing {
                 beamOverrides = shiftBeamOverridesOnDelete(measure.beamOverrides, removedIndices),
             )
         }
-        return fillMeasureWithRests(trimmed, timeSignature, completeIncompleteTuplet = false)
+        val trailingTuplet = trimmed.items.lastOrNull()?.tuplet
+        val completeTrailingNonDyadic = timeSignature.isNonDyadic &&
+            trailingTuplet != null &&
+            timeSignature.matchesNonDyadicTuplet(trailingTuplet)
+        return fillMeasureWithRests(
+            measure = trimmed,
+            timeSignature = timeSignature,
+            completeIncompleteTuplet = completeTrailingNonDyadic,
+            usedTupletIds = usedTupletIds,
+        )
     }
 
     fun replaceItem(
@@ -3516,9 +3571,7 @@ object ScoreEditing {
         }
         return when {
             // Compound meters (6/8, 9/8, 12/8, etc.): group per dotted beat (3 subdivisions)
-            timeSignature.denominator >= 8 &&
-                timeSignature.numerator >= 6 &&
-                timeSignature.numerator % 3 == 0 -> {
+            timeSignature.isCompound -> {
                 val unitTicks = ((PianoRollTiming.TPB * 4) / timeSignature.denominator).coerceAtLeast(1)
                 val compoundBeatTicks = unitTicks * 3
                 !boundaryTick.isWholeMultipleOf(compoundBeatTicks)
@@ -3826,6 +3879,9 @@ object ScoreEditing {
     ): List<ScoreTupletGroup> {
         if (measure.items.isEmpty()) return emptyList()
         val links = effectiveBeamLinks(measure, openingClef, timeSignature)
+        val measureTicks = measureExactTicks(measure)
+        val capacity = RationalTicks.of(timeSignature.measureCapacityTicks)
+        val closedByNonDyadicBar = timeSignature.isNonDyadic && measureTicks >= capacity
         val groups = mutableListOf<ScoreTupletGroup>()
         var i = 0
         while (i < measure.items.size) {
@@ -3841,11 +3897,12 @@ object ScoreEditing {
             val end = i
             val indices = (start..end).toList()
             val unscaledSum = indices.sumOf { measure.items[it].totalTicks }
-            val isFull = if (t.baseTicks > 0) {
+            val normallyFull = if (t.baseTicks > 0) {
                 unscaledSum >= t.actualCount * t.baseTicks
             } else {
                 indices.size >= t.actualCount
             }
+            val isFull = normallyFull || closedByNonDyadicBar
             val allNotes = indices.all { measure.items[it] !is ScoreItem.Rest }
             val singleUnbrokenBeam = indices.size >= 2 && (start until end).all { links[it] }
             val drawBracket = !isFull || !(allNotes && singleUnbrokenBeam)
@@ -3948,9 +4005,10 @@ object ScoreEditing {
         initialTimeSignature: TimeSignature,
     ): List<ScoreMeasure> {
         var changed = false
+        val usedIds = collectTupletGroupIds(measures)
         val updated = measures.mapIndexed { mIdx, measure ->
             val effTime = effectiveTimeAtMeasure(measures, initialTimeSignature, mIdx)
-            val filled = fillMeasureWithRests(measure, effTime)
+            val filled = fillMeasureWithRests(measure, effTime, usedTupletIds = usedIds)
             if (filled !== measure && filled != measure) {
                 changed = true
             }
@@ -4010,6 +4068,7 @@ object ScoreEditing {
         measure: ScoreMeasure,
         timeSignature: TimeSignature,
         completeIncompleteTuplet: Boolean = true,
+        usedTupletIds: MutableSet<String> = collectTupletGroupIds(listOf(measure)),
     ): ScoreMeasure {
         val base = resolveExistingMeasureRests(measure, timeSignature)
         val capacity = RationalTicks.of(timeSignature.measureCapacityTicks)
@@ -4029,20 +4088,40 @@ object ScoreEditing {
                     val targetUnscaled = lastTuplet.actualCount * lastTuplet.baseTicks
                     val missingUnscaled = targetUnscaled - unscaledSum
                     if (missingUnscaled > 0) {
-                        val missingScaled = RationalTicks.simplified(
-                            missingUnscaled.toLong() * lastTuplet.normalCount.toLong(),
+                        val remainingCap = capacity - used
+                        val maxUnscaledFitRational = remainingCap * RationalTicks(
                             lastTuplet.actualCount.toLong(),
+                            lastTuplet.normalCount.toLong(),
                         )
-                        if (used + missingScaled <= capacity) {
-                            var remUnscaled = missingUnscaled
+                        val maxUnscaledFit = (maxUnscaledFitRational.num / maxUnscaledFitRational.den).toInt()
+                        val fitsFull = missingUnscaled <= maxUnscaledFit
+                        val allowPartialCompletion =
+                            timeSignature.isNonDyadic && timeSignature.matchesNonDyadicTuplet(lastTuplet)
+                        val fillUnscaled = minOf(missingUnscaled, maxUnscaledFit)
+                        if (fillUnscaled > 0 && (fitsFull || allowPartialCompletion)) {
+                            var unscaledPos = unscaledSum
+                            var remUnscaled = fillUnscaled
                             while (remUnscaled > 0) {
-                                val spec = (if (remUnscaled >= lastTuplet.baseTicks) durationForTicks(lastTuplet.baseTicks) else null)
-                                    ?: largestRestSpecAtMost(remUnscaled)
-                                    ?: break
+                                val modBase = unscaledPos % lastTuplet.baseTicks
+                                val stepMax = if (modBase != 0) {
+                                    minOf(lastTuplet.baseTicks - modBase, remUnscaled)
+                                } else {
+                                    remUnscaled
+                                }
+                                val spec = if (modBase == 0 && stepMax >= lastTuplet.baseTicks) {
+                                    durationForTicks(lastTuplet.baseTicks)
+                                } else {
+                                    pickAlignedRestSpec(unscaledPos, stepMax, compound = false, compoundBeatTicks = 0)
+                                } ?: largestRestSpecAtMost(stepMax) ?: break
                                 appended.add(ScoreItem.Rest(spec.duration, isDotted = spec.isDotted, tuplet = lastTuplet))
+                                val addedScaled = RationalTicks.simplified(
+                                    spec.ticks.toLong() * lastTuplet.normalCount.toLong(),
+                                    lastTuplet.actualCount.toLong(),
+                                )
+                                unscaledPos += spec.ticks
                                 remUnscaled -= spec.ticks
+                                used += addedScaled
                             }
-                            used += missingScaled
                         }
                     }
                 } else if (runItems.size < lastTuplet.actualCount) {
@@ -4072,9 +4151,83 @@ object ScoreEditing {
 
         val remaining = capacity - used
         if (remaining > RationalTicks.ZERO) {
-            appended.addAll(decomposeRestTicks(used, remaining, timeSignature))
+            if (timeSignature.isNonDyadic) {
+                val (tupletRests, leftover) = decomposeNonDyadicRestTicks(used, remaining, timeSignature, usedTupletIds)
+                appended.addAll(tupletRests)
+                if (leftover > RationalTicks.ZERO) {
+                    val afterTupletUsed = capacity - leftover
+                    appended.addAll(decomposeRestTicks(afterTupletUsed, leftover, timeSignature))
+                }
+            } else {
+                appended.addAll(decomposeRestTicks(used, remaining, timeSignature))
+            }
         }
         return if (appended.isEmpty()) base else base.copy(items = base.items + appended)
+    }
+
+    private fun decomposeNonDyadicRestTicks(
+        startTickInMeasure: RationalTicks,
+        remainingTicks: RationalTicks,
+        timeSignature: TimeSignature,
+        usedTupletIds: MutableSet<String>,
+    ): Pair<List<ScoreItem.Rest>, RationalTicks> {
+        val spec = timeSignature.nonDyadicTupletSpec ?: return emptyList<ScoreItem.Rest>() to remainingTicks
+        val beatTicks = spec.beatDuration.ticks
+        val groupMaxUnscaled = spec.actualCount * beatTicks
+        val unscaledRemRational = remainingTicks * RationalTicks(spec.actualCount.toLong(), spec.normalCount.toLong())
+        var remUnscaled = (unscaledRemRational.num / unscaledRemRational.den).toInt()
+        if (remUnscaled < NoteDuration.THIRTY_SECOND.ticks) {
+            return emptyList<ScoreItem.Rest>() to remainingTicks
+        }
+
+        val unscaledStartRational = startTickInMeasure * RationalTicks(spec.actualCount.toLong(), spec.normalCount.toLong())
+        val alignedToMeasureGrid = unscaledStartRational.den == 1L
+        var unscaledCursor = if (alignedToMeasureGrid) unscaledStartRational.num.toInt() else 0
+
+        val result = mutableListOf<ScoreItem.Rest>()
+        var currentTuplet: ScoreTuplet? = null
+        var groupUsedUnscaled = 0
+        var leftover = remainingTicks
+
+        while (remUnscaled > 0) {
+            if (currentTuplet == null ||
+                groupUsedUnscaled >= groupMaxUnscaled ||
+                (alignedToMeasureGrid && groupUsedUnscaled > 0 && unscaledCursor % groupMaxUnscaled == 0)
+            ) {
+                currentTuplet = ScoreTuplet(
+                    groupId = nextTupletGroupId(usedTupletIds),
+                    actualCount = spec.actualCount,
+                    normalCount = spec.normalCount,
+                    baseTicks = beatTicks,
+                )
+                groupUsedUnscaled = 0
+            }
+            val roomInGroup = groupMaxUnscaled - groupUsedUnscaled
+            val modBeat = unscaledCursor % beatTicks
+            val picked = if (modBeat != 0) {
+                val stepMax = minOf(beatTicks - modBeat, roomInGroup, remUnscaled)
+                pickAlignedRestSpec(unscaledCursor, stepMax, compound = false, compoundBeatTicks = 0)
+                    ?: largestRestSpecAtMost(stepMax)
+            } else {
+                if (remUnscaled >= beatTicks && roomInGroup >= beatTicks) {
+                    durationForTicks(beatTicks)
+                } else {
+                    val stepMax = minOf(roomInGroup, remUnscaled)
+                    pickAlignedRestSpec(unscaledCursor, stepMax, compound = false, compoundBeatTicks = 0)
+                        ?: largestRestSpecAtMost(stepMax)
+                }
+            } ?: break
+
+            result.add(ScoreItem.Rest(picked.duration, isDotted = picked.isDotted, tuplet = currentTuplet))
+            unscaledCursor += picked.ticks
+            groupUsedUnscaled += picked.ticks
+            remUnscaled -= picked.ticks
+            leftover -= RationalTicks.simplified(
+                picked.ticks.toLong() * spec.normalCount.toLong(),
+                spec.actualCount.toLong(),
+            )
+        }
+        return result to leftover
     }
 
     private fun resolveExistingMeasureRests(

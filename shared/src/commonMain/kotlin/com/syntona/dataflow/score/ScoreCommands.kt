@@ -198,6 +198,7 @@ class SetScoreTimeSignatureCommand(
     private val afterInitialTime: TimeSignature,
     private val afterMeasures: List<ScoreMeasure>,
     private val staff: ScoreStaffId = ScoreStaffId(0, 0),
+    private val autoFillRests: Boolean = false,
     private val onSync: (() -> Unit)? = null,
 ) : SyntonaCommand {
     override val isUndoable = true
@@ -206,6 +207,14 @@ class SetScoreTimeSignatureCommand(
     override fun execute() {
         if (beforeInstrumentsSnapshot == null) {
             beforeInstrumentsSnapshot = scoreData.instruments.toList()
+        }
+        val beforeEffTimesByStaff = if (autoFillRests) {
+            scoreData.allStaffIds().associateWith { sId ->
+                val ms = scoreData.staffMeasures(sId)
+                ms.indices.map { mIdx -> ScoreEditing.effectiveTimeAtMeasure(ms, beforeInitialTime, mIdx) }
+            }
+        } else {
+            emptyMap()
         }
         scoreData.timeSignature = afterInitialTime
         scoreData.replaceStaffMeasures(staff, afterMeasures)
@@ -229,6 +238,44 @@ class SetScoreTimeSignatureCommand(
             }
             if (updatedPart !== part) {
                 scoreData.instruments[iIdx] = updatedPart
+            }
+        }
+        if (autoFillRests) {
+            for (sId in scoreData.allStaffIds()) {
+                val staffMeasures = scoreData.staffMeasures(sId)
+                val beforeTimes = beforeEffTimesByStaff[sId].orEmpty()
+                val usedIds = ScoreEditing.collectTupletGroupIds(staffMeasures)
+                var staffChanged = false
+                val updated = staffMeasures.mapIndexed { mIdx, m ->
+                    val afterEff = ScoreEditing.effectiveTimeAtMeasure(staffMeasures, afterInitialTime, mIdx)
+                    if (beforeTimes.getOrNull(mIdx) != afterEff) {
+                        val refilled = if (
+                            m.items.all { it is ScoreItem.Rest } &&
+                            m.clefChanges.keys.all { it == 0 } &&
+                            m.dynamics.isEmpty() &&
+                            m.techniques.isEmpty()
+                        ) {
+                            ScoreEditing.fillMeasureWithRests(
+                                measure = m.copy(items = emptyList()),
+                                timeSignature = afterEff,
+                                usedTupletIds = usedIds,
+                            )
+                        } else {
+                            ScoreEditing.fillMeasureWithRests(
+                                measure = m,
+                                timeSignature = afterEff,
+                                usedTupletIds = usedIds,
+                            )
+                        }
+                        if (refilled != m) staffChanged = true
+                        refilled
+                    } else {
+                        m
+                    }
+                }
+                if (staffChanged) {
+                    scoreData.replaceStaffMeasures(sId, updated)
+                }
             }
         }
         onSync?.invoke()

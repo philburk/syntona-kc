@@ -1084,4 +1084,45 @@ class ScoreMusicXmlTest {
         assertEquals(SpelledPitch(NoteLetter.G, 0, 4), note.pitch)
         assertEquals(DynamicMark.F, m1.dynamics[1]?.mark, "Dynamic before the note must align with index 1 after inserted rest")
     }
+
+    @Test
+    fun testNonDyadicTimeSignaturesAndPartialTupletsMusicXmlRoundTrip() {
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val d4 = SpelledPitch(NoteLetter.D, 0, 4)
+        val e4 = SpelledPitch(NoteLetter.E, 0, 4)
+        val t32 = ScoreTuplet("t1", actualCount = 3, normalCount = 2, baseTicks = NoteDuration.HALF.ticks)
+        val t54 = ScoreTuplet("t2", actualCount = 5, normalCount = 4, baseTicks = NoteDuration.QUARTER.ticks)
+
+        val score = ScoreData().apply {
+            timeSignature = TimeSignature(2, 3)
+            replaceMeasures(
+                listOf(
+                    ScoreMeasure(
+                        1,
+                        listOf(
+                            ScoreItem.Note(c4, NoteDuration.HALF, tuplet = t32),
+                            ScoreItem.Note(d4, NoteDuration.HALF, tuplet = t32),
+                        ),
+                    ),
+                    ScoreMeasure(
+                        2,
+                        listOf(
+                            ScoreItem.Note(e4, NoteDuration.QUARTER, tuplet = t54),
+                            ScoreItem.Rest(NoteDuration.QUARTER, tuplet = t54),
+                            ScoreItem.Rest(NoteDuration.QUARTER, tuplet = t54),
+                        ),
+                        timeSignature = TimeSignature(3, 5),
+                    ),
+                )
+            )
+        }
+
+        val xml = ScoreMusicXml.exportToString(score)
+        val imported = ScoreMusicXml.importFromString(xml)
+        assertEquals(TimeSignature(2, 3), imported.timeSignature)
+        val importedMeasures = imported.instruments.single().measures
+        assertEquals(2, importedMeasures.size)
+        assertMeasuresMusicallyEqual(score.measures[0], importedMeasures[0], "2/3 measure")
+        assertMeasuresMusicallyEqual(score.measures[1], importedMeasures[1], "3/5 measure")
+    }
 }

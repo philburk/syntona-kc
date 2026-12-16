@@ -191,6 +191,9 @@ object ScorePalettes {
 
     val timeSignatureOptions: List<ScoreTimeSigOption> = TimeSignature.PRESETS.map { ScoreTimeSigOption(it) }
 
+    val nonDyadicTimeSignatureOptions: List<ScoreTimeSigOption> =
+        TimeSignature.NON_DYADIC_PRESETS.map { ScoreTimeSigOption(it) }
+
     val primaryClefOptions: List<ScoreClefOption> = listOf(
         Clef.TREBLE,
         Clef.BASS,

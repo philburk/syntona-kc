@@ -23,8 +23,6 @@ reads the headers and generates a named output port for each. User can
 fill sample data with it, perhaps with a range/scale/normalize option,
 or a new tableN object that the user can clock through.
 
-Add drum grid modules, 4x8, 4x16, 8x16, cascadable for 8x32 and syncable for 16x16.
-
 Network MIDI 2.0 so we can access MIDI 2.0 synths in Logic or ???
 
 Add a "normalize sample" function to the sample and recorder module menu.

@@ -190,7 +190,15 @@ object ScoreTranscriber {
         }
 
         if (inMeasureRaw.isEmpty()) {
-            val restItems = decomposeRestSpan(0, capacity, beatTicks)
+            val restItems = if (timeSignature.isNonDyadic) {
+                ScoreEditing.fillMeasureWithRests(
+                    measure = ScoreMeasure(measureNumber, emptyList()),
+                    timeSignature = timeSignature,
+                    usedTupletIds = existingTupletIds.toMutableSet(),
+                ).items
+            } else {
+                decomposeRestSpan(0, capacity, beatTicks)
+            }
             val measure = buildMeasurePreservingMetadata(measureNumber, restItems, existingMeasure)
             return measure to carriedToNext
         }
@@ -619,7 +627,7 @@ object ScoreTranscriber {
     }
 
     private fun beatTicksForTimeSignature(ts: TimeSignature): Int = when {
-        ts.denominator == 8 && ts.numerator >= 6 && ts.numerator % 3 == 0 -> NoteDuration.EIGHTH.ticks * 3
+        ts.isCompound -> NoteDuration.EIGHTH.ticks * 3
         ts.denominator == 8 -> NoteDuration.EIGHTH.ticks
         else -> NoteDuration.QUARTER.ticks
     }

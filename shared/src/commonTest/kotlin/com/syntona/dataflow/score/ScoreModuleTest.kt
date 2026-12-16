@@ -1329,10 +1329,18 @@ class ScoreModuleTest {
         assertEquals(TimeSignature(12, 8), TimeSignature.parse(" 12 / 8 "))
         assertEquals(TimeSignature(2, 2), TimeSignature.parse("2/2"))
         assertEquals(TimeSignature(5, 4), TimeSignature.parse("5/4"))
+        assertEquals(TimeSignature(2, 3), TimeSignature.parse("2/3"))
+        assertEquals(TimeSignature(3, 3), TimeSignature.parse("3/3"))
+        assertEquals(TimeSignature(3, 5), TimeSignature.parse("3/5"))
+        assertEquals(TimeSignature(5, 6), TimeSignature.parse("5/6"))
+        assertEquals(TimeSignature(3, 10), TimeSignature.parse("3/10"))
+        assertEquals(TimeSignature(5, 12), TimeSignature.parse("5/12"))
+        assertEquals(TimeSignature(7, 24), TimeSignature.parse("7/24"))
         assertNull(TimeSignature.parse(""))
         assertNull(TimeSignature.parse("3"))
         assertNull(TimeSignature.parse("3/0"))
-        assertNull(TimeSignature.parse("3/3"))
+        assertNull(TimeSignature.parse("3/7"))
+        assertNull(TimeSignature.parse("3/9"))
         assertNull(TimeSignature.parse("0/4"))
         assertNull(TimeSignature.parse("40/4"))
         assertNull(TimeSignature.parse("a/4"))
@@ -1344,6 +1352,17 @@ class ScoreModuleTest {
         assertTrue(TimeSignature(4, 4) in paletteTimeSigs)
         assertTrue(TimeSignature(6, 8) in paletteTimeSigs)
         assertTrue(TimeSignature(12, 8) in paletteTimeSigs)
+
+        val nonDyadicPaletteSigs = ScorePalettes.nonDyadicTimeSignatureOptions.map { it.timeSignature }
+        assertEquals(8, nonDyadicPaletteSigs.size)
+        assertTrue(TimeSignature(2, 3) in nonDyadicPaletteSigs)
+        assertTrue(TimeSignature(4, 6) in nonDyadicPaletteSigs)
+        assertFalse(TimeSignature(5, 24) in nonDyadicPaletteSigs)
+        assertTrue(nonDyadicPaletteSigs.all { TimeSignature.isValid(it.numerator, it.denominator) && it.isNonDyadic })
+        assertEquals(setOf(3, 5, 6, 10, 12), nonDyadicPaletteSigs.map { it.denominator }.toSet())
+        assertEquals(listOf(1, 2, 4, 8, 16, 32), TimeSignature.DYADIC_DENOMINATORS)
+        assertEquals(listOf(3, 5, 6, 10, 12, 24), TimeSignature.NON_DYADIC_DENOMINATORS)
+        assertEquals(setOf(1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32), TimeSignature.VALID_DENOMINATORS)
     }
 
     @Test
@@ -7615,5 +7634,306 @@ class ScoreModuleTest {
 
         val unreduced = RationalTicks(960L * 7L, 7L)
         assertTrue(unreduced.isWholeMultipleOf(480))
+    }
+
+    @Test
+    fun testNonDyadicTimeSignaturesCapacityAndTupletRestAutoFill() {
+        data class Case(
+            val timeSig: TimeSignature,
+            val expectedCapacity: Int,
+            val expectedCounts: List<Pair<NoteDuration, Int>>,
+            val expectedRatio: Pair<Int, Int>,
+        )
+        val cases = listOf(
+            Case(TimeSignature(2, 3), 640, listOf(NoteDuration.HALF to 2), 3 to 2),
+            Case(TimeSignature(4, 3), 1280, listOf(NoteDuration.HALF to 3, NoteDuration.HALF to 1), 3 to 2),
+            Case(TimeSignature(3, 5), 576, listOf(NoteDuration.QUARTER to 3), 5 to 4),
+            Case(TimeSignature(5, 6), 800, listOf(NoteDuration.QUARTER to 3, NoteDuration.QUARTER to 2), 3 to 2),
+            Case(TimeSignature(3, 10), 288, listOf(NoteDuration.EIGHTH to 3), 5 to 4),
+            Case(TimeSignature(5, 12), 400, listOf(NoteDuration.EIGHTH to 3, NoteDuration.EIGHTH to 2), 3 to 2),
+            Case(TimeSignature(5, 24), 200, listOf(NoteDuration.SIXTEENTH to 3, NoteDuration.SIXTEENTH to 2), 3 to 2),
+        )
+        for (c in cases) {
+            assertTrue(c.timeSig.isNonDyadic, "${c.timeSig.label} should be non-dyadic")
+            assertFalse(c.timeSig.isCompound, "${c.timeSig.label} should not be treated as compound")
+            assertEquals(c.expectedCapacity, c.timeSig.measureCapacityTicks, "${c.timeSig.label} capacity")
+            val filled = ScoreEditing.fillMeasureWithRests(ScoreMeasure(1, emptyList()), c.timeSig)
+            assertEquals(
+                RationalTicks.of(c.expectedCapacity),
+                ScoreEditing.measureExactTicks(filled),
+                "${c.timeSig.label} filled ticks",
+            )
+            val groups = ScoreEditing.computeTupletGroups(filled, 0, Clef.TREBLE, c.timeSig)
+            assertEquals(c.expectedCounts.size, groups.size, "${c.timeSig.label} tuplet group count")
+            groups.forEachIndexed { idx, grp ->
+                val (dur, count) = c.expectedCounts[idx]
+                assertEquals(count, grp.itemIndices.size, "${c.timeSig.label} group[$idx] size")
+                assertEquals(c.expectedRatio.first, grp.tuplet.actualCount)
+                assertEquals(c.expectedRatio.second, grp.tuplet.normalCount)
+                assertTrue(grp.isFull, "${c.timeSig.label} group[$idx] should be full when bar capacity is reached")
+                assertTrue(grp.itemIndices.all { filled.items[it] == ScoreItem.Rest(dur, tuplet = grp.tuplet) })
+            }
+        }
+    }
+
+    @Test
+    fun testSetTimeSignatureCommandRefillsAffectedMeasuresAndUndoRestores() {
+        val score = ScoreData()
+        score.timeSignature = TimeSignature.FIVE_FOUR
+        val m1 = ScoreMeasure(1, listOf(ScoreItem.Rest(NoteDuration.WHOLE), ScoreItem.Rest(NoteDuration.QUARTER)))
+        val m2 = ScoreMeasure(2, listOf(ScoreItem.Rest(NoteDuration.WHOLE), ScoreItem.Rest(NoteDuration.QUARTER)))
+        score.replaceMeasures(listOf(m1, m2))
+        val secondIdx = score.addInstrument(
+            ScoreInstrumentPart(id = "inst2", name = "Flute", measures = listOf(m1, m2))
+        )
+        val staff0 = ScoreStaffId(0, 0)
+        val staff1 = ScoreStaffId(secondIdx, 0)
+
+        val (afterInit, afterMeasures) = ScoreEditing.setTimeSignatureOnMeasures(
+            initialTime = score.timeSignature,
+            measures = score.measures,
+            selectedMeasureIndices = setOf(0),
+            newTime = TimeSignature(2, 3),
+        )
+        val cmd = SetScoreTimeSignatureCommand(
+            scoreData = score,
+            beforeInitialTime = score.timeSignature,
+            beforeMeasures = score.measures.toList(),
+            afterInitialTime = afterInit,
+            afterMeasures = afterMeasures,
+            autoFillRests = true,
+        )
+        cmd.execute()
+        assertEquals(TimeSignature(2, 3), score.timeSignature)
+        for (sId in listOf(staff0, staff1)) {
+            val ms = score.staffMeasures(sId)
+            assertEquals(2, ms.size)
+            for (m in ms) {
+                assertEquals(2, m.items.size)
+                assertEquals(RationalTicks.of(640), ScoreEditing.measureExactTicks(m))
+                val t = assertNotNull(m.items[0].tuplet)
+                assertEquals(3, t.actualCount)
+                assertEquals(2, t.normalCount)
+                assertEquals(ScoreItem.Rest(NoteDuration.HALF, tuplet = t), m.items[0])
+                assertEquals(ScoreItem.Rest(NoteDuration.HALF, tuplet = t), m.items[1])
+            }
+        }
+
+        cmd.undo()
+        assertEquals(TimeSignature.FIVE_FOUR, score.timeSignature)
+        for (sId in listOf(staff0, staff1)) {
+            assertEquals(listOf(m1, m2), score.staffMeasures(sId))
+        }
+    }
+
+    @Test
+    fun testTwoThirdsPartialTupletEntryReplacementStepRecordAndPlainNoteFill() {
+        val twoThirds = TimeSignature(2, 3)
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val d4 = SpelledPitch(NoteLetter.D, 0, 4)
+        val colors = ScoreRenderColors.forTheme(darkMode = false)
+
+        // 1. Clicking/replacing rests in an auto-filled 2/3 measure
+        val filledEmpty = ScoreEditing.fillMeasureWithRests(ScoreMeasure(1, emptyList()), twoThirds)
+        val tupletId = assertNotNull(filledEmpty.items[0].tuplet)
+        val halfNote1 = ScoreItem.Note(c4, NoteDuration.HALF, tuplet = tupletId)
+        val afterFirstReplace = ScoreEditing.replaceItemWithAutoFillRests(
+            measures = listOf(filledEmpty),
+            loc = ScoreItemLocation(0, 0),
+            item = halfNote1,
+            initialTimeSignature = twoThirds,
+        )
+        assertEquals(
+            listOf(halfNote1, ScoreItem.Rest(NoteDuration.HALF, tuplet = tupletId)),
+            afterFirstReplace[0].items,
+        )
+        assertEquals(RationalTicks.of(640), ScoreEditing.measureExactTicks(afterFirstReplace[0]))
+        val groupsAfterFirst = ScoreEditing.computeTupletGroups(afterFirstReplace[0], 0, Clef.TREBLE, twoThirds)
+        assertTrue(groupsAfterFirst.single().isFull)
+
+        val halfNote2 = ScoreItem.Note(d4, NoteDuration.HALF, tuplet = tupletId)
+        val afterSecondReplace = ScoreEditing.replaceItemWithAutoFillRests(
+            measures = afterFirstReplace,
+            loc = ScoreItemLocation(0, 1),
+            item = halfNote2,
+            initialTimeSignature = twoThirds,
+        )
+        assertEquals(listOf(halfNote1, halfNote2), afterSecondReplace[0].items)
+        assertEquals(RationalTicks.of(640), ScoreEditing.measureExactTicks(afterSecondReplace[0]))
+        val groupsAfterSecond = ScoreEditing.computeTupletGroups(afterSecondReplace[0], 0, Clef.TREBLE, twoThirds)
+        assertTrue(groupsAfterSecond.single().isFull)
+
+        // Render and verify no overflow and no incompleteTuplet orange color
+        val layoutFull = ScoreRenderer.render(
+            score = ScoreData().apply {
+                timeSignature = twoThirds
+                replaceMeasures(afterSecondReplace)
+            },
+            target = RecordingDrawTarget().also {},
+            staffSpacePx = 10f,
+            minWidthPx = 400f,
+            colors = colors,
+        )
+        assertFalse(layoutFull.placedMeasures[0].items[1].isOverflow)
+
+        // Replacing first HalfRest with a QuarterNote(3:2) yields [QuarterNote(3:2), QuarterRest(3:2), HalfRest(3:2)]
+        val qNote = ScoreItem.Note(c4, NoteDuration.QUARTER, tuplet = tupletId)
+        val afterQuarterReplace = ScoreEditing.replaceItemWithAutoFillRests(
+            measures = listOf(filledEmpty),
+            loc = ScoreItemLocation(0, 0),
+            item = qNote,
+            initialTimeSignature = twoThirds,
+        )
+        assertEquals(
+            listOf(
+                qNote,
+                ScoreItem.Rest(NoteDuration.QUARTER, tuplet = tupletId),
+                ScoreItem.Rest(NoteDuration.HALF, tuplet = tupletId),
+            ),
+            afterQuarterReplace[0].items,
+        )
+        assertEquals(RationalTicks.of(640), ScoreEditing.measureExactTicks(afterQuarterReplace[0]))
+
+        // 2. Partial tuplet entry with autoFillRests = false
+        val partialTuplet = ScoreTuplet("t1", actualCount = 3, normalCount = 2, baseTicks = NoteDuration.HALF.ticks)
+        val oneNoteBar = ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.HALF, tuplet = partialTuplet)))
+        val oneNoteTarget = RecordingDrawTarget()
+        val oneNoteLayout = ScoreRenderer.render(
+            score = ScoreData().apply {
+                timeSignature = twoThirds
+                replaceMeasures(listOf(oneNoteBar))
+            },
+            target = oneNoteTarget,
+            staffSpacePx = 10f,
+            minWidthPx = 400f,
+            colors = colors,
+        )
+        assertFalse(oneNoteLayout.placedMeasures[0].tupletGroups.single().isFull)
+        assertTrue(
+            oneNoteTarget.glyphs.any { it.glyph == SmuflGlyphs.tupletNumber("3") && it.color == colors.incompleteTuplet },
+            "Partial 3:2 in 2/3 below bar capacity should render in incomplete orange",
+        )
+
+        val twoNoteBar = ScoreMeasure(
+            1,
+            listOf(
+                ScoreItem.Note(c4, NoteDuration.HALF, tuplet = partialTuplet),
+                ScoreItem.Note(d4, NoteDuration.HALF, tuplet = partialTuplet),
+            ),
+        )
+        val twoNoteTarget = RecordingDrawTarget()
+        val twoNoteLayout = ScoreRenderer.render(
+            score = ScoreData().apply {
+                timeSignature = twoThirds
+                replaceMeasures(listOf(twoNoteBar))
+            },
+            target = twoNoteTarget,
+            staffSpacePx = 10f,
+            minWidthPx = 400f,
+            colors = colors,
+        )
+        assertTrue(twoNoteLayout.placedMeasures[0].tupletGroups.single().isFull)
+        assertFalse(
+            twoNoteTarget.glyphs.any { it.color == colors.incompleteTuplet },
+            "2-note 3:2 filling 2/3 bar capacity must not render in incomplete orange",
+        )
+
+        // 3. Step recording two HalfNote(3:2) into 2/3 advances cursor to measure 1 item 0
+        val stepInit = listOf(ScoreEditing.fillMeasureWithRests(ScoreMeasure(1, emptyList()), twoThirds))
+        val step1 = ScoreEditing.stepInsertItem(
+            measures = stepInit,
+            cursor = ScoreCursorPosition(0, 0),
+            item = halfNote1,
+            measureCapacityTicks = twoThirds.measureCapacityTicks,
+            autoFillRests = true,
+            initialTimeSignature = twoThirds,
+        )
+        assertEquals(ScoreCursorPosition(0, 1), step1.nextCursor)
+        val step2 = ScoreEditing.stepInsertItem(
+            measures = step1.measures,
+            cursor = step1.nextCursor,
+            item = halfNote2,
+            measureCapacityTicks = twoThirds.measureCapacityTicks,
+            autoFillRests = true,
+            initialTimeSignature = twoThirds,
+        )
+        assertEquals(ScoreCursorPosition(1, 0), step2.nextCursor)
+        assertEquals(2, step2.measures.size)
+        assertEquals(listOf(halfNote1, halfNote2), step2.measures[0].items)
+
+        // 4. Plain quarter note in 2/3 fills remaining 400 ticks with [EighthRest(3:2), HalfRest(3:2)]
+        val plainQuarterBar = ScoreMeasure(1, listOf(ScoreItem.Note(c4, NoteDuration.QUARTER)))
+        val filledPlainQuarter = ScoreEditing.fillMeasureWithRests(plainQuarterBar, twoThirds)
+        assertEquals(RationalTicks.of(640), ScoreEditing.measureExactTicks(filledPlainQuarter))
+        val tailTuplet = assertNotNull(filledPlainQuarter.items[1].tuplet)
+        assertEquals(
+            listOf(
+                ScoreItem.Note(c4, NoteDuration.QUARTER),
+                ScoreItem.Rest(NoteDuration.EIGHTH, tuplet = tailTuplet),
+                ScoreItem.Rest(NoteDuration.HALF, tuplet = tailTuplet),
+            ),
+            filledPlainQuarter.items,
+        )
+    }
+
+    @Test
+    fun testNonDyadicTimeSignatureSerializationAndPlaybackTiming() {
+        val c4 = SpelledPitch(NoteLetter.C, 0, 4)
+        val d4 = SpelledPitch(NoteLetter.D, 0, 4)
+        val e4 = SpelledPitch(NoteLetter.E, 0, 4)
+        val twoThirds = TimeSignature(2, 3)
+        val threeFifths = TimeSignature(3, 5)
+        val t32 = ScoreTuplet("t1", actualCount = 3, normalCount = 2, baseTicks = NoteDuration.HALF.ticks)
+        val t54 = ScoreTuplet("t2", actualCount = 5, normalCount = 4, baseTicks = NoteDuration.QUARTER.ticks)
+
+        val scoreModule = ScoreModule()
+        scoreModule.scoreData.timeSignature = twoThirds
+        scoreModule.scoreData.tempo = ScoreTempoMarking(bpm = 120.0) // 1 quarter (240 ticks) = 0.5s; 640 ticks = 4/3 s
+        scoreModule.scoreData.replaceMeasures(
+            listOf(
+                ScoreMeasure(
+                    1,
+                    listOf(
+                        ScoreItem.Note(c4, NoteDuration.HALF, tuplet = t32),
+                        ScoreItem.Note(d4, NoteDuration.HALF, tuplet = t32),
+                    ),
+                ),
+                ScoreMeasure(
+                    2,
+                    listOf(
+                        ScoreItem.Note(e4, NoteDuration.QUARTER, tuplet = t54),
+                        ScoreItem.Rest(NoteDuration.QUARTER, tuplet = t54),
+                        ScoreItem.Rest(NoteDuration.QUARTER, tuplet = t54),
+                    ),
+                    timeSignature = threeFifths,
+                ),
+            )
+        )
+
+        val graph = GraphState()
+        graph.addModule(scoreModule, Offset.Zero)
+        val json = GraphSerializer.serialize(graph, graph.modules)
+        val reloaded = GraphSerializer.deserialize(GraphState(), json).filterIsInstance<ScoreModule>().single()
+        assertEquals(twoThirds, reloaded.scoreData.timeSignature)
+        assertEquals(threeFifths, reloaded.scoreData.measures[1].timeSignature)
+        assertEquals(RationalTicks.of(640), ScoreEditing.measureExactTicks(reloaded.scoreData.measures[0]))
+        assertEquals(RationalTicks.of(576), ScoreEditing.measureExactTicks(reloaded.scoreData.measures[1]))
+
+        val engine = TestEngine()
+        reloaded.setEngine(engine)
+        val receiver = VoiceReceiver()
+        reloaded.output.connect(receiver.inJack)
+        reloaded.start.receive(Message.FloatValue(ScoreTime(0L), 1.0))
+        for ((_, action) in engine.scheduled.sortedBy { it.first.nanoseconds }) {
+            action()
+        }
+        // At 120 bpm: 640 ticks = (640 / 240) * 0.5s = 4/3 s = 1_333_333_333 ns;
+        // 320 ticks = 666_666_667 ns.
+        assertEquals(3, receiver.received.size)
+        assertEquals(0L, receiver.received[0].time.nanoseconds)
+        val note2Ns = receiver.received[1].time.nanoseconds
+        val m2NoteNs = receiver.received[2].time.nanoseconds
+        assertTrue(kotlin.math.abs(note2Ns - 666_666_667L) <= 2L, "Second note at 320 ticks: $note2Ns")
+        assertTrue(kotlin.math.abs(m2NoteNs - 1_333_333_333L) <= 2L, "M2 starts at exact 640 ticks: $m2NoteNs")
     }
 }

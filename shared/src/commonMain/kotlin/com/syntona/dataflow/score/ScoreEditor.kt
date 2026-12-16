@@ -223,7 +223,23 @@ internal fun resolveTupletForItemReplacement(
     existingItem: ScoreItem,
     baseTicks: Int,
 ): ScoreTuplet? = when {
-    existingItem.tuplet != null -> existingItem.tuplet
+    existingItem.tuplet != null -> {
+        val existingTuplet = existingItem.tuplet!!
+        val activeRatio = module.stepRecordTupletRatio
+        if (existingItem is ScoreItem.Rest &&
+            activeRatio != null &&
+            (existingTuplet.actualCount != activeRatio.first || existingTuplet.normalCount != activeRatio.second)
+        ) {
+            module.resolveTupletForInsertion(
+                measures = measures,
+                measureIdx = location.measureIdx,
+                insertIdx = location.itemIdx,
+                baseTicks = baseTicks,
+            )
+        } else {
+            existingTuplet
+        }
+    }
     existingItem is ScoreItem.Rest && module.stepRecordTupletRatio != null ->
         module.resolveTupletForInsertion(
             measures = measures,
@@ -384,6 +400,10 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     var customTupletDialogOpen by remember { mutableStateOf(false) }
     var customTupletActualText by remember { mutableStateOf("3") }
     var customTupletNormalText by remember { mutableStateOf("2") }
+    var customTimeSigDialogOpen by remember { mutableStateOf(false) }
+    var customTimeSigNumText by remember { mutableStateOf("4") }
+    var customTimeSigDen by remember { mutableStateOf(4) }
+    var customTimeSigTargetMeasures by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var selectedLocations by remember { mutableStateOf<Set<ScoreItemLocation>>(emptySet()) }
     var selectedMeasures by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var selectedClefChange by remember { mutableStateOf<ScoreClefLocation?>(null) }
@@ -1343,6 +1363,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 beforeMeasures = beforeMeasures,
                 afterInitialTime = afterInitialTime,
                 afterMeasures = afterMeasures,
+                autoFillRests = module.autoFillRests,
             )
         )
     }
@@ -1677,7 +1698,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (editingTimeSig != null || editingTempo != null || customTupletDialogOpen) return false
+        if (editingTimeSig != null || editingTempo != null || customTupletDialogOpen || customTimeSigDialogOpen) return false
         if (event.type != KeyEventType.KeyDown) return false
         if (event.isMetaPressed || event.isCtrlPressed) return false
         if (event.key == Key.Escape) {
@@ -1885,6 +1906,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     !keyEvent.isAltPressed &&
                     editingTimeSig == null &&
                     !customTupletDialogOpen &&
+                    !customTimeSigDialogOpen &&
                     instrumentDialog == null &&
                     (keyEvent.key == Key.DirectionUp || keyEvent.key == Key.DirectionDown) &&
                     selectedLocations.isNotEmpty() &&
@@ -2407,6 +2429,13 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                             applyTimeSignature(chosenTime, targetMeasureIndices)
                             openPalette = null
                             focusRequester.requestFocus()
+                        },
+                        onOpenCustomTimeSignature = {
+                            customTimeSigNumText = activeTargetTime.numerator.toString()
+                            customTimeSigDen = activeTargetTime.denominator
+                            customTimeSigTargetMeasures = targetMeasureIndices
+                            openPalette = null
+                            customTimeSigDialogOpen = true
                         },
                         onDismiss = { openPalette = null },
                         onKeyEvent = ::handleKeyEvent,
@@ -3634,12 +3663,15 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     val boxY = (activeTimeEdit.anchorY + staffSpacePx * 0.7f).roundToInt().coerceAtLeast(0)
                     val editBg = if (isDark) Color(0xFF0F172A) else Color.White
                     val editTextColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+                    val trimmedInput = timeSigInputValue.text.trim()
+                    val isInvalid = trimmedInput.isNotEmpty() && TimeSignature.parse(trimmedInput) == null
+                    val borderColor = if (isInvalid) Color(0xFFEF4444) else accentColor
         Box(
                         modifier = Modifier
                             .offset { IntOffset(boxX, boxY) }
                             .width(64.dp)
                             .background(editBg, RoundedCornerShape(4.dp))
-                            .border(1.5.dp, accentColor, RoundedCornerShape(4.dp))
+                            .border(1.5.dp, borderColor, RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 4.dp)
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -3859,6 +3891,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         }
 
         val scoreDialogOpen = customTupletDialogOpen ||
+            customTimeSigDialogOpen ||
             importErrorMessage != null ||
             importMetadataWarning != null ||
             instrumentDialog != null
@@ -3902,6 +3935,27 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     } else {
                         applyTupletRatio(actual to normal)
                     }
+                    focusRequester.requestFocus()
+                },
+            )
+        }
+
+        if (customTimeSigDialogOpen) {
+            CustomTimeSignatureDialog(
+                numText = customTimeSigNumText,
+                selectedDen = customTimeSigDen,
+                isDark = isDark,
+                accentColor = accentColor,
+                borderMuted = borderMuted,
+                onNumChange = { customTimeSigNumText = it },
+                onDenSelect = { customTimeSigDen = it },
+                onDismiss = {
+                    customTimeSigDialogOpen = false
+                    focusRequester.requestFocus()
+                },
+                onConfirm = { num, den ->
+                    customTimeSigDialogOpen = false
+                    applyTimeSignature(TimeSignature(num, den), customTimeSigTargetMeasures)
                     focusRequester.requestFocus()
                 },
             )
@@ -4065,6 +4119,27 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         postCommand(ReplaceScoreInstrumentsCommand(module, beforeInst, afterInst))
                     }
                     instrumentDialog = null
+                    focusRequester.requestFocus()
+                },
+            )
+        }
+
+        if (customTimeSigDialogOpen) {
+            CustomTimeSignatureDialog(
+                numText = customTimeSigNumText,
+                selectedDen = customTimeSigDen,
+                isDark = isDark,
+                accentColor = accentColor,
+                borderMuted = borderMuted,
+                onNumChange = { customTimeSigNumText = it },
+                onDenSelect = { customTimeSigDen = it },
+                onDismiss = {
+                    customTimeSigDialogOpen = false
+                    focusRequester.requestFocus()
+                },
+                onConfirm = { num, den ->
+                    customTimeSigDialogOpen = false
+                    applyTimeSignature(TimeSignature(num, den), customTimeSigTargetMeasures)
                     focusRequester.requestFocus()
                 },
             )
@@ -5024,6 +5099,183 @@ private fun CustomTupletDialog(
 }
 
 @Composable
+private fun CustomTimeSignatureDialog(
+    numText: String,
+    selectedDen: Int,
+    isDark: Boolean,
+    accentColor: Color,
+    borderMuted: Color,
+    onNumChange: (String) -> Unit,
+    onDenSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    val dialogBg = if (isDark) Color(0xFF1E223B) else Color(0xFFFFFFFF)
+    val fieldBg = if (isDark) Color(0xFF111428) else Color(0xFFF1F5F9)
+    val textColor = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
+    val mutedText = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+
+    val numVal = numText.trim().toIntOrNull()?.takeIf {
+        it in TimeSignature.MIN_NUMERATOR..TimeSignature.MAX_NUMERATOR
+    }
+    val valid = numVal != null && TimeSignature.isValid(numVal, selectedDen)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = dialogBg,
+        title = {
+            Text(
+                text = "Custom Time Signature",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (keyEvent.key) {
+                        Key.Enter, Key.NumPadEnter -> {
+                            if (numVal != null && TimeSignature.isValid(numVal, selectedDen)) {
+                                onConfirm(numVal, selectedDen)
+                            }
+                            true
+                        }
+                        Key.Escape -> {
+                            onDismiss()
+                            true
+                        }
+                        else -> false
+                    }
+                },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Time signature:", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textColor)
+                    Box(
+                        modifier = Modifier
+                            .width(56.dp)
+                            .background(fieldBg, RoundedCornerShape(6.dp))
+                            .border(1.dp, if (numVal != null) accentColor else Color(0xFFEF4444), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        BasicTextField(
+                            value = numText,
+                            onValueChange = { next ->
+                                if (next.length <= 2 && next.all { it.isDigit() }) onNumChange(next)
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = textColor,
+                                fontSize = 14.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                            ),
+                            cursorBrush = SolidColor(accentColor),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (numVal != null && TimeSignature.isValid(numVal, selectedDen)) {
+                                        onConfirm(numVal, selectedDen)
+                                    }
+                                },
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text("/", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = mutedText)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .background(fieldBg, RoundedCornerShape(6.dp))
+                            .border(1.dp, borderMuted, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = selectedDen.toString(),
+                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = textColor,
+                        )
+                    }
+                }
+                Text(
+                    text = "Numerator: ${TimeSignature.MIN_NUMERATOR}–${TimeSignature.MAX_NUMERATOR}",
+                    fontSize = 11.sp,
+                    color = if (numVal != null) mutedText else Color(0xFFEF4444),
+                )
+                Text("Standard Denominators", fontSize = 11.sp, color = mutedText)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TimeSignature.DYADIC_DENOMINATORS.forEach { den ->
+                        val isSel = selectedDen == den
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = if (isSel) accentColor.copy(alpha = 0.2f) else fieldBg,
+                            modifier = Modifier
+                                .border(1.dp, if (isSel) accentColor else borderMuted, RoundedCornerShape(5.dp))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onDenSelect(den) },
+                        ) {
+                            Text(
+                                text = den.toString(),
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSel) accentColor else textColor,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                Text("Non-Dyadic Denominators", fontSize = 11.sp, color = mutedText)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TimeSignature.NON_DYADIC_DENOMINATORS.forEach { den ->
+                        val isSel = selectedDen == den
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = if (isSel) accentColor.copy(alpha = 0.2f) else fieldBg,
+                            modifier = Modifier
+                                .border(1.dp, if (isSel) accentColor else borderMuted, RoundedCornerShape(5.dp))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onDenSelect(den) },
+                        ) {
+                            Text(
+                                text = den.toString(),
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSel) accentColor else textColor,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { if (numVal != null && TimeSignature.isValid(numVal, selectedDen)) onConfirm(numVal, selectedDen) },
+                    enabled = valid,
+                ) {
+                    Text("Apply")
+                }
+            }
+        },
+    )
+}
+
+@Composable
 private fun ScorePalettePanel(
     openPalette: ScorePaletteKind?,
     editorMode: ScoreEditMode,
@@ -5716,6 +5968,7 @@ private fun KeySignaturesPalettePopup(
     musicFontFamily: FontFamily,
     onSelectKey: (KeySignature) -> Unit,
     onSelectTimeSignature: (TimeSignature) -> Unit,
+    onOpenCustomTimeSignature: () -> Unit,
     onDismiss: () -> Unit,
     onKeyEvent: (KeyEvent) -> Boolean,
 ) {
@@ -5802,25 +6055,87 @@ private fun KeySignaturesPalettePopup(
                     onSelectKey = onSelectKey,
                 )
 
-                TimeSignaturePaletteRow(
-                    rowLabel = "Time",
-                    options = ScorePalettes.timeSignatureOptions,
-                    activeTime = activeTime,
-                    isDark = isDark,
-                    tileBg = tileBg,
-                    toolbarText = toolbarText,
-                    accentColor = accentColor,
-                    borderMuted = borderMuted,
-                    onSelectTimeSignature = onSelectTimeSignature,
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = borderMuted.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(vertical = 2.dp),
                 )
+
+                val isCustomTime = activeTime !in TimeSignature.PRESETS &&
+                    activeTime !in TimeSignature.NON_DYADIC_PRESETS
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = "Time",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = toolbarText,
+                        modifier = Modifier.width(34.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        TimeSignatureTileRow(
+                            options = ScorePalettes.timeSignatureOptions,
+                            activeTime = activeTime,
+                            isDark = isDark,
+                            tileBg = tileBg,
+                            toolbarText = toolbarText,
+                            accentColor = accentColor,
+                            borderMuted = borderMuted,
+                            onSelectTimeSignature = onSelectTimeSignature,
+                        )
+                        TimeSignatureTileRow(
+                            options = ScorePalettes.nonDyadicTimeSignatureOptions,
+                            activeTime = activeTime,
+                            isDark = isDark,
+                            tileBg = tileBg,
+                            toolbarText = toolbarText,
+                            accentColor = accentColor,
+                            borderMuted = borderMuted,
+                            onSelectTimeSignature = onSelectTimeSignature,
+                            trailingContent = {
+                                val customColor = if (isCustomTime) {
+                                    if (isDark) Color.White else accentColor
+                                } else {
+                                    toolbarText
+                                }
+                                val customBg = if (isCustomTime) accentColor.copy(alpha = 0.22f) else tileBg
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .width(40.dp)
+                                        .fillMaxHeight()
+                                        .background(customBg, RoundedCornerShape(5.dp))
+                                        .border(
+                                            width = if (isCustomTime) 1.5.dp else 1.dp,
+                                            color = if (isCustomTime) accentColor else borderMuted,
+                                            shape = RoundedCornerShape(5.dp),
+                                        )
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable { onOpenCustomTimeSignature() }
+                                        .padding(horizontal = 2.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = "N/M…",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = customColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TimeSignaturePaletteRow(
-    rowLabel: String,
+private fun TimeSignatureTileRow(
     options: List<ScoreTimeSigOption>,
     activeTime: TimeSignature,
     isDark: Boolean,
@@ -5829,18 +6144,13 @@ private fun TimeSignaturePaletteRow(
     accentColor: Color,
     borderMuted: Color,
     onSelectTimeSignature: (TimeSignature) -> Unit,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     Row(
+        modifier = Modifier.height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(
-            text = rowLabel,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Medium,
-            color = toolbarText,
-            modifier = Modifier.width(34.dp),
-        )
         options.forEach { option ->
             val ts = option.timeSignature
             val selected = ts == activeTime
@@ -5853,6 +6163,7 @@ private fun TimeSignaturePaletteRow(
             Column(
                 modifier = Modifier
                     .width(40.dp)
+                    .fillMaxHeight()
                     .background(bg, RoundedCornerShape(5.dp))
                     .border(
                         width = if (selected) 1.5.dp else 1.dp,
@@ -5863,7 +6174,7 @@ private fun TimeSignaturePaletteRow(
                     .clickable { onSelectTimeSignature(ts) }
                     .padding(horizontal = 2.dp, vertical = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(0.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
                 Text(
                     text = ts.numerator.toString(),
@@ -5883,6 +6194,7 @@ private fun TimeSignaturePaletteRow(
                 )
             }
         }
+        trailingContent?.invoke()
     }
 }
 

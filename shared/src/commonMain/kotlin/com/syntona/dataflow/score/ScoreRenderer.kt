@@ -1415,7 +1415,12 @@ object ScoreRenderer {
                         val sA = tickToSliceIdx[itemA.startTick] ?: continue
                         val sB = tickToSliceIdx[itemB.startTick] ?: continue
                         if (sB <= sA) continue
-                        val remainingSlots = incompleteTupletRemainingSlots(ps.prep.measure, incTg)
+                        val remainingSlots = incompleteTupletRemainingSlots(
+                            ps.prep.measure,
+                            incTg,
+                            ps.prep.activeTimeAfter,
+                            ps.measureTicks,
+                        )
                         val tupletEntryGap = remainingSlots * sp * 3.4f + sp * 0.8f
                         val nextLeftRel = itemB.leftDispPx + itemB.totalAccWidth +
                             (if (itemB.midClefBefore != null) itemB.midClefWidth + sp * 0.55f else 0f) +
@@ -1607,7 +1612,12 @@ object ScoreRenderer {
 
                 val trailingPad = when {
                     pStaff.trailingIncompleteTuplet != null -> {
-                        val remainingSlots = incompleteTupletRemainingSlots(measure, pStaff.trailingIncompleteTuplet)
+                        val remainingSlots = incompleteTupletRemainingSlots(
+                            measure,
+                            pStaff.trailingIncompleteTuplet,
+                            prep.activeTimeAfter,
+                            pStaff.measureTicks,
+                        )
                         remainingSlots * sp * 3.4f + sp * 1.4f
                     }
                     activeTupletRatio != null && measure.items.isEmpty() -> {
@@ -3143,15 +3153,25 @@ object ScoreRenderer {
     private fun incompleteTupletRemainingSlots(
         measure: ScoreMeasure,
         tg: ScoreTupletGroup,
+        timeSignature: TimeSignature,
+        measureTicks: RationalTicks,
     ): Int {
         val t = tg.tuplet
-        return if (t.baseTicks > 0) {
+        val normalRemaining = if (t.baseTicks > 0) {
             val unscaledSum = tg.itemIndices.sumOf { measure.items[it].totalTicks }
             val remTicks = (t.actualCount * t.baseTicks - unscaledSum).coerceAtLeast(t.baseTicks)
             ((remTicks + t.baseTicks - 1) / t.baseTicks).coerceAtLeast(1)
         } else {
             (t.actualCount - tg.itemIndices.size).coerceAtLeast(1)
         }
+        if (!timeSignature.isNonDyadic) return normalRemaining
+        val barRemaining = RationalTicks.of(timeSignature.measureCapacityTicks) - measureTicks
+        if (barRemaining <= RationalTicks.ZERO) return 1
+        val slotUnscaled = if (t.baseTicks > 0) t.baseTicks else measure.items[tg.itemIndices.last()].totalTicks
+        val slotScaled = RationalTicks.simplified(slotUnscaled.toLong() * t.normalCount.toLong(), t.actualCount.toLong())
+        val fitRatio = barRemaining * RationalTicks(slotScaled.den, slotScaled.num)
+        val maxSlots = ((fitRatio.num + fitRatio.den - 1L) / fitRatio.den).toInt().coerceAtLeast(1)
+        return normalRemaining.coerceAtMost(maxSlots)
     }
 
     private fun buildPlacedTupletGroups(
