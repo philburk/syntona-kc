@@ -176,6 +176,10 @@ object ModuleRegistry {
         "table4" to "use an index to look up a value in a table",
         "table8" to "use an index to look up a value in an 8-element table",
         "table16" to "use an index to look up a value in a 16-element table",
+        "drum4x8" to "4-row by 8-step programmable drum and control grid with 4 pattern banks",
+        "drum4x16" to "4-row by 16-step programmable drum and control grid with 4 pattern banks",
+        "drum4x32" to "4-row by 32-step programmable drum and control grid with 4 pattern banks",
+        "drum8x16" to "8-row by 16-step programmable drum and control grid with 4 pattern banks",
         "score" to "staff notation display and sequencer rendered with a SMuFL music font",
 
         // ==========================================
@@ -441,6 +445,10 @@ object ModuleRegistry {
         compose.modules.add(ModuleEntry("table4") { Table4Module() })
         compose.modules.add(ModuleEntry("table8") { Table8Module() })
         compose.modules.add(ModuleEntry("table16") { Table16Module() })
+        compose.modules.add(ModuleEntry("drum4x8") { Drum4x8Module() })
+        compose.modules.add(ModuleEntry("drum4x16") { Drum4x16Module() })
+        compose.modules.add(ModuleEntry("drum4x32") { Drum4x32Module() })
+        compose.modules.add(ModuleEntry("drum8x16") { Drum8x16Module() })
         compose.modules.add(ModuleEntry("score") { ScoreModule() })
 
         val instruments = getOrCreateBundle(music, "instruments")

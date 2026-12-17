@@ -90,6 +90,12 @@ import com.syntona.dataflow.modules.MidiTrack
 import com.syntona.dataflow.modules.MidiSectionData
 import com.syntona.dataflow.modules.AudioTrack
 import com.syntona.dataflow.modules.AudioSectionData
+import com.syntona.dataflow.modules.DrumGridModule
+import com.syntona.dataflow.modules.GridCell
+import com.syntona.dataflow.modules.GridDivision
+import com.syntona.dataflow.modules.GridOutputMode
+import com.syntona.dataflow.modules.RhythmSectionData
+import com.syntona.dataflow.modules.RhythmTrack
 import com.syntona.core.audio.AudioSettings
 import com.syntona.core.audio.SynthKSyn
 import com.syntona.core.audio.writeWavFile
@@ -471,6 +477,21 @@ object GraphSerializer {
                     if (track is MidiTrack) {
                         append(",\"noteMode\":\"${track.noteOutputMode.name}\"")
                     }
+                    if (track is RhythmTrack) {
+                        val cfg = track.rowConfig
+                        append(",\"division\":\"${track.division.name}\"")
+                        append(",\"mode\":\"${cfg.outputMode.name}\"")
+                        append(",\"pitch\":${formatJsonNumber(cfg.defaultPitch)}")
+                        append(",\"velocity\":${formatJsonNumber(cfg.defaultVelocity)}")
+                        append(",\"minPitch\":${formatJsonNumber(cfg.minPitch)}")
+                        append(",\"maxPitch\":${formatJsonNumber(cfg.maxPitch)}")
+                        append(",\"gate\":${formatJsonNumber(cfg.noteGateFraction)}")
+                        append(",\"cc\":${cfg.ccNumber}")
+                        append(",\"min\":${formatJsonNumber(cfg.minValue)}")
+                        append(",\"max\":${formatJsonNumber(cfg.maxValue)}")
+                        append(",\"int\":${cfg.isInteger}")
+                        append(",\"exp\":${cfg.isExponential}")
+                    }
                     track.inputJack?.let { append(",\"inJack\":\"${it.name.jsonEscape}\"") }
                     track.outputJack?.let { append(",\"outJack\":\"${it.name.jsonEscape}\"") }
                     if (track is PatchTrack) {
@@ -550,6 +571,15 @@ object GraphSerializer {
                             } else if (audioData.wavFileName != null) {
                                 append(",\"wavFile\":\"${audioData.wavFileName!!.jsonEscape}\"")
                             }
+                        }
+                        val rhythmData = sec.data as? RhythmSectionData
+                        if (rhythmData != null && rhythmData.cellsByTick.isNotEmpty()) {
+                            append(",\"cells\":[")
+                            rhythmData.cellsByTick.entries.sortedBy { it.key }.forEachIndexed { ci, (tick, cell) ->
+                                if (ci > 0) append(",")
+                                append("[$tick,${cell.enabled},${formatJsonNumber(cell.velocity)},${formatJsonNumber(cell.pitch)},${formatJsonNumber(cell.ccValue)},${formatJsonNumber(cell.rawValue)}]")
+                            }
+                            append("]")
                         }
                         append("}")
                     }
@@ -698,6 +728,46 @@ object GraphSerializer {
                 module.values.forEachIndexed { idx, strVal ->
                     if (idx > 0) append(",")
                     append("\"${strVal.jsonEscape}\"")
+                }
+                append("]")
+            }
+            if (module is DrumGridModule) {
+                append(",\"activePattern\":${module.activePatternIndex}")
+                append(",\"quantizeSwitch\":${module.quantizePatternSwitch}")
+                append(",\"rows\":[")
+                module.rowConfigs.forEachIndexed { r, cfg ->
+                    if (r > 0) append(",")
+                    append("{\"label\":\"${cfg.label.jsonEscape}\"")
+                    append(",\"mode\":\"${cfg.outputMode.name}\"")
+                    append(",\"pitch\":${formatJsonNumber(cfg.defaultPitch)}")
+                    append(",\"velocity\":${formatJsonNumber(cfg.defaultVelocity)}")
+                    append(",\"minPitch\":${formatJsonNumber(cfg.minPitch)}")
+                    append(",\"maxPitch\":${formatJsonNumber(cfg.maxPitch)}")
+                    append(",\"durMs\":${formatJsonNumber(cfg.noteDurationMs)}")
+                    append(",\"cc\":${cfg.ccNumber}")
+                    append(",\"min\":${formatJsonNumber(cfg.minValue)}")
+                    append(",\"max\":${formatJsonNumber(cfg.maxValue)}")
+                    append(",\"int\":${cfg.isInteger}")
+                    append(",\"exp\":${cfg.isExponential}}")
+                }
+                append("]")
+                append(",\"patterns\":[")
+                for (p in 0 until DrumGridModule.NUM_PATTERNS) {
+                    if (p > 0) append(",")
+                    append("[")
+                    var firstCell = true
+                    for (r in 0 until module.rows) {
+                        val defaultCell = module.rowConfigs[r].defaultCell(enabled = false)
+                        for (c in 0 until module.cols) {
+                            val cell = module.getCell(r, c, p)
+                            if (cell != defaultCell) {
+                                if (!firstCell) append(",")
+                                firstCell = false
+                                append("[$r,$c,${cell.enabled},${formatJsonNumber(cell.velocity)},${formatJsonNumber(cell.pitch)},${formatJsonNumber(cell.ccValue)},${formatJsonNumber(cell.rawValue)}]")
+                            }
+                        }
+                    }
+                    append("]")
                 }
                 append("]")
             }
@@ -1364,8 +1434,11 @@ object GraphSerializer {
                     val name = (trackObj.map["name"] as? JsonValue.Str)?.value ?: type.displayName
                     val inJackName = (trackObj.map["inJack"] as? JsonValue.Str)?.value
                     val outJackName = (trackObj.map["outJack"] as? JsonValue.Str)?.value
+                    val initialGridMode = (trackObj.map["mode"] as? JsonValue.Str)?.value?.let { s ->
+                        GridOutputMode.entries.firstOrNull { it.name == s }
+                    } ?: GridOutputMode.RHYTHM
 
-                    val track = module.addTrackDirect(id, type, name, inJackName, outJackName)
+                    val track = module.addTrackDirect(id, type, name, inJackName, outJackName, initialGridMode)
                     track.isMuted = (trackObj.map["muted"] as? JsonValue.Bool)?.value ?: false
                     track.isSoloed = (trackObj.map["soloed"] as? JsonValue.Bool)?.value ?: false
                     track.isRecordArmed = (trackObj.map["armed"] as? JsonValue.Bool)?.value ?: false
@@ -1375,6 +1448,24 @@ object GraphSerializer {
                         track.noteOutputMode = modeStr?.let { s ->
                             PianoRollModule.NoteOutputMode.entries.firstOrNull { it.name == s }
                         } ?: PianoRollModule.NoteOutputMode.NOTE_ON_OFF
+                    }
+                    if (track is RhythmTrack) {
+                        val divStr = (trackObj.map["division"] as? JsonValue.Str)?.value
+                        track.division = divStr?.let { s ->
+                            GridDivision.entries.firstOrNull { it.name == s }
+                        } ?: GridDivision.BEAT_4
+                        val cfg = track.rowConfig
+                        cfg.label = name
+                        (trackObj.map["pitch"] as? JsonValue.Num)?.value?.let { cfg.defaultPitch = it.coerceIn(0.0, 127.0) }
+                        (trackObj.map["velocity"] as? JsonValue.Num)?.value?.let { cfg.defaultVelocity = it.coerceIn(GridCell.MIN_VELOCITY, 1.0) }
+                        (trackObj.map["minPitch"] as? JsonValue.Num)?.value?.let { cfg.minPitch = it.coerceIn(0.0, 127.0) }
+                        (trackObj.map["maxPitch"] as? JsonValue.Num)?.value?.let { cfg.maxPitch = it.coerceIn(0.0, 127.0) }
+                        (trackObj.map["gate"] as? JsonValue.Num)?.value?.let { cfg.noteGateFraction = it.coerceIn(0.05, 1.0) }
+                        (trackObj.map["cc"] as? JsonValue.Num)?.value?.toInt()?.let { cfg.ccNumber = it.coerceIn(0, 127) }
+                        (trackObj.map["min"] as? JsonValue.Num)?.value?.let { cfg.minValue = it }
+                        (trackObj.map["max"] as? JsonValue.Num)?.value?.let { cfg.maxValue = it }
+                        (trackObj.map["int"] as? JsonValue.Bool)?.value?.let { cfg.isInteger = it }
+                        (trackObj.map["exp"] as? JsonValue.Bool)?.value?.let { cfg.isExponential = it }
                     }
 
                     if (track is PatchTrack) {
@@ -1514,6 +1605,33 @@ object GraphSerializer {
                             }
                             sec.data = audioData
                         }
+
+                        val cellsArr = (secObj.map["cells"] as? JsonValue.Arr)?.items?.mapNotNull { it as? JsonValue.Arr }
+                        if (cellsArr != null || track is RhythmTrack) {
+                            val rhythmData = RhythmSectionData()
+                            cellsArr?.forEach { cellRow ->
+                                val items = cellRow.items
+                                if (items.size >= 6) {
+                                    val tick = (items[0] as? JsonValue.Num)?.value?.toInt() ?: return@forEach
+                                    val enabled = (items[1] as? JsonValue.Bool)?.value ?: false
+                                    val vel = (items[2] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_VELOCITY
+                                    val pitch = (items[3] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_PITCH
+                                    val ccVal = (items[4] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_CC_VALUE
+                                    val rawVal = (items[5] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_RAW_VALUE
+                                    rhythmData.setCell(
+                                        tick,
+                                        GridCell(
+                                            enabled = enabled,
+                                            velocity = vel,
+                                            pitch = pitch,
+                                            ccValue = ccVal,
+                                            rawValue = rawVal
+                                        )
+                                    )
+                                }
+                            }
+                            sec.data = rhythmData
+                        }
                     }
                 }
                 // A clip that several sections share belongs to the one that is not an alias
@@ -1570,6 +1688,48 @@ object GraphSerializer {
                         module.setStepValue(idx, strVal)
                     }
                 }
+            }
+
+            if (module is DrumGridModule) {
+                (obj?.map?.get("rows") as? JsonValue.Arr)?.items?.forEachIndexed { r, rowVal ->
+                    if (r >= module.rows) return@forEachIndexed
+                    val rowObj = rowVal as? JsonValue.Obj ?: return@forEachIndexed
+                    val cfg = module.rowConfigs[r]
+                    (rowObj.map["label"] as? JsonValue.Str)?.value?.let { cfg.label = it }
+                    (rowObj.map["pitch"] as? JsonValue.Num)?.value?.let { cfg.defaultPitch = it.coerceIn(0.0, 127.0) }
+                    (rowObj.map["velocity"] as? JsonValue.Num)?.value?.let { cfg.defaultVelocity = it.coerceIn(GridCell.MIN_VELOCITY, 1.0) }
+                    (rowObj.map["minPitch"] as? JsonValue.Num)?.value?.let { cfg.minPitch = it.coerceIn(0.0, 127.0) }
+                    (rowObj.map["maxPitch"] as? JsonValue.Num)?.value?.let { cfg.maxPitch = it.coerceIn(0.0, 127.0) }
+                    (rowObj.map["durMs"] as? JsonValue.Num)?.value?.let { cfg.noteDurationMs = it.coerceIn(1.0, 5000.0) }
+                    (rowObj.map["cc"] as? JsonValue.Num)?.value?.toInt()?.let { cfg.ccNumber = it.coerceIn(0, 127) }
+                    (rowObj.map["min"] as? JsonValue.Num)?.value?.let { cfg.minValue = it }
+                    (rowObj.map["max"] as? JsonValue.Num)?.value?.let { cfg.maxValue = it }
+                    (rowObj.map["int"] as? JsonValue.Bool)?.value?.let { cfg.isInteger = it }
+                    (rowObj.map["exp"] as? JsonValue.Bool)?.value?.let { cfg.isExponential = it }
+                    val mode = (rowObj.map["mode"] as? JsonValue.Str)?.value?.let { s ->
+                        GridOutputMode.entries.firstOrNull { it.name == s }
+                    } ?: GridOutputMode.RAW_VALUE
+                    module.setRowOutputMode(r, mode, graphState = null)
+                }
+                (obj?.map?.get("patterns") as? JsonValue.Arr)?.items?.forEachIndexed { p, patVal ->
+                    if (p >= DrumGridModule.NUM_PATTERNS) return@forEachIndexed
+                    module.clearPattern(p)
+                    val cellArr = (patVal as? JsonValue.Arr)?.items ?: return@forEachIndexed
+                    for (entryVal in cellArr) {
+                        val items = (entryVal as? JsonValue.Arr)?.items ?: continue
+                        if (items.size >= 7) {
+                            val r = (items[0] as? JsonValue.Num)?.value?.toInt() ?: continue
+                            val c = (items[1] as? JsonValue.Num)?.value?.toInt() ?: continue
+                            val enabled = (items[2] as? JsonValue.Bool)?.value ?: false
+                            val vel = (items[3] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_VELOCITY
+                            val pitch = (items[4] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_PITCH
+                            val ccVal = (items[5] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_CC_VALUE
+                            val rawVal = (items[6] as? JsonValue.Num)?.value ?: GridCell.DEFAULT_RAW_VALUE
+                            module.setCell(r, c, GridCell(enabled, vel, pitch, ccVal, rawVal), p)
+                        }
+                    }
+                }
+                (obj?.map?.get("quantizeSwitch") as? JsonValue.Bool)?.value?.let { module.quantizePatternSwitch = it }
             }
 
             // A module whose audio file cannot be read keeps a silent buffer while still showing
@@ -1652,6 +1812,11 @@ object GraphSerializer {
             graphState.addModule(module, Offset(x + offset.x, y + offset.y))
             if (module !is PatchModule) {
                 applyModuleJacks(module, obj, jacks)
+            }
+            if (module is DrumGridModule) {
+                (obj?.map?.get("activePattern") as? JsonValue.Num)?.value?.toInt()?.let {
+                    module.selectPattern(it, immediate = true)
+                }
             }
             // Restore patch internals before parent connections so jacks (in1, out1, …) exist
             if (module is PatchModule) {

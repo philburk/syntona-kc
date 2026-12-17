@@ -133,6 +133,7 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
             TrackType.MESSAGE -> MessageTrack(id, trackName, this)
             TrackType.MIDI -> MidiTrack(id, trackName, this)
             TrackType.AUDIO -> AudioTrack(id, trackName, this)
+            TrackType.RHYTHM -> RhythmTrack(id, trackName, this)
         }
         engine?.let { track.setEngine(it) }
         tracks = tracks + track
@@ -144,13 +145,15 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
         type: TrackType,
         name: String,
         inJackName: String? = null,
-        outJackName: String? = null
+        outJackName: String? = null,
+        initialGridMode: GridOutputMode = GridOutputMode.RHYTHM
     ): TimelineTrack {
         val track = when (type) {
             TrackType.PATCH -> PatchTrack(id, name, this)
             TrackType.MESSAGE -> MessageTrack(id, name, this, inJackName, outJackName)
             TrackType.MIDI -> MidiTrack(id, name, this, inJackName, outJackName)
             TrackType.AUDIO -> AudioTrack(id, name, this, inJackName, outJackName)
+            TrackType.RHYTHM -> RhythmTrack(id, name, this, outJackName, initialGridMode)
         }
         engine?.let { track.setEngine(it) }
         tracks = tracks + track
@@ -215,6 +218,33 @@ open class TimelineModule(name: String = "timeline") : Module(name), EngineAware
                 gs.jackMarkerCenters.remove(jack)
             }
         }
+    }
+
+    /**
+     * Replaces [oldJack] with [newJack] in place in [outputs], disconnecting any existing wires
+     * from [oldJack] and cleaning up stale UI layout maps.
+     */
+    internal fun replaceTrackOutput(oldJack: OutputJack, newJack: OutputJack, explicitGs: GraphState? = null) {
+        val oldIndex = outputs.indexOf(oldJack)
+        removeOutput(oldJack)
+        val gs = explicitGs ?: parentPatch?.graphState
+        gs?.let { state ->
+            val toDisconnect = state.connections.filter { conn -> conn.output === oldJack }
+            toDisconnect.forEach { conn -> state.disconnect(conn.output, conn.input) }
+            if (state.engine == null) {
+                state.jackOffsets.remove(oldJack)
+                state.jackBounds.remove(oldJack)
+                state.jackMarkerCenters.remove(oldJack)
+            }
+        }
+        val desiredOrder = outputs.toMutableList()
+        addCustomOutput(newJack)
+        if (oldIndex >= 0 && oldIndex <= desiredOrder.size) {
+            desiredOrder.add(oldIndex, newJack)
+        } else {
+            desiredOrder.add(newJack)
+        }
+        reorderOutputs(desiredOrder)
     }
 
     fun getCurrentTime(now: ScoreTime = ScoreClock.now()): Double {

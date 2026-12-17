@@ -1,8 +1,11 @@
 package com.syntona.dataflow.modules
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.syntona.dataflow.editor.GraphState
 import androidx.compose.ui.geometry.Offset
 import com.softsynth.ksyn.Synthesizer
 import com.softsynth.ksyn.ports.UnitInputPort
@@ -30,7 +33,7 @@ import com.syntona.dataflow.model.VoiceInputJack
 import com.syntona.dataflow.model.VoiceOutputJack
 
 enum class TrackType {
-    PATCH, MESSAGE, MIDI, AUDIO;
+    PATCH, MESSAGE, MIDI, AUDIO, RHYTHM;
 
     val displayName: String
         get() = when (this) {
@@ -38,6 +41,7 @@ enum class TrackType {
             MESSAGE -> "Message"
             MIDI -> "MIDI"
             AUDIO -> "Audio"
+            RHYTHM -> "Rhythm"
         }
 
     val isRecordable: Boolean
@@ -46,6 +50,7 @@ enum class TrackType {
             MESSAGE -> true
             MIDI -> true
             AUDIO -> true
+            RHYTHM -> false
         }
 
     val isSupported: Boolean
@@ -82,6 +87,7 @@ class TrackSection(
             is MessageSectionData -> d.copy()
             is MidiSectionData -> d.copy()
             is AudioSectionData -> d.copy()
+            is RhythmSectionData -> d.copy()
             else -> d
         }
         return sec
@@ -235,6 +241,7 @@ abstract class TimelineTrack(
                 if (d.ownerSection == null) d.ownerSection = section
                 d
             }
+            is RhythmSectionData -> d.copy()
             else -> d
         }
         sectionsChanged()
@@ -2012,5 +2019,186 @@ class AudioTrack(
         }
         SynthKSyn.synth.remove(unit)
         super.teardown()
+    }
+}
+
+/**
+ * Per-section step grid data for a [RhythmTrack], keyed by integer tick offset from the section start
+ * ([PianoRollTiming.TPB] = 240 ticks per beat) so changing grid divisions is lossless.
+ */
+class RhythmSectionData {
+    val cellsByTick = mutableStateMapOf<Int, GridCell>()
+
+    fun getCell(tick: Int, config: GridRowConfig): GridCell {
+        return cellsByTick[tick] ?: config.defaultCell(enabled = false)
+    }
+
+    fun setCell(tick: Int, cell: GridCell) {
+        cellsByTick[tick] = cell
+    }
+
+    fun clear() {
+        cellsByTick.clear()
+    }
+
+    fun copy(): RhythmSectionData = RhythmSectionData().also {
+        it.cellsByTick.putAll(cellsByTick)
+    }
+}
+
+/**
+ * Single-row inline-editable rhythm/melody/CC/value grid track for [BeatLineModule].
+ */
+class RhythmTrack(
+    id: Int,
+    name: String,
+    timeline: TimelineModule,
+    outJackName: String? = null,
+    initialMode: GridOutputMode = GridOutputMode.RHYTHM
+) : TimelineTrack(id, TrackType.RHYTHM, name, timeline) {
+
+    val rowConfig = GridRowConfig(initialLabel = name, initialOutputMode = initialMode)
+    var division by mutableStateOf(GridDivision.BEAT_4)
+
+    private var _outputJack: OutputJack = if (initialMode.isMidi) {
+        timeline.createTrackVoiceOutput(outJackName ?: "out$id")
+    } else {
+        timeline.createTrackOutput(outJackName ?: "out$id")
+    }
+
+    override val outputJack: OutputJack get() = _outputJack
+    override val outputJacks: List<OutputJack> get() = listOf(_outputJack)
+
+    var activeSectionId by mutableIntStateOf(-1)
+        private set
+    var activeRepeatIndex by mutableIntStateOf(-1)
+        private set
+    var activeStepIndex by mutableIntStateOf(-1)
+        private set
+
+    private val scheduledEvents = mutableListOf<ScheduledEvent>()
+
+    fun stepCountFor(section: TrackSection): Int {
+        return kotlin.math.floor(section.duration * division.stepsPerBeat + 1e-6).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * Switches this track's [GridRowConfig.outputMode] to [newMode].
+     * Swaps the output jack (disconnecting wires) only when transitioning between scalar (`RAW_VALUE`)
+     * and MIDI (`RHYTHM`/`MELODY`/`CONTROL`), preserving exact jack ordering in [timeline].
+     */
+    fun setOutputMode(
+        newMode: GridOutputMode,
+        graphState: GraphState? = null
+    ): List<Pair<OutputJack, InputJack>> {
+        val oldMode = rowConfig.outputMode
+        rowConfig.outputMode = newMode
+        if (oldMode.isMidi == newMode.isMidi) {
+            return emptyList()
+        }
+        val oldJack = _outputJack
+        val gs = graphState ?: timeline.parentPatch?.graphState
+        val disconnected = gs?.connections
+            ?.filter { it.output === oldJack }
+            ?.map { it.output to it.input }
+            .orEmpty()
+        val newJack = if (newMode.isMidi) {
+            VoiceOutputJack(oldJack.name, timeline)
+        } else {
+            OutputJack(oldJack.name, timeline)
+        }
+        timeline.replaceTrackOutput(oldJack, newJack, gs)
+        _outputJack = newJack
+        return disconnected
+    }
+
+    internal fun restoreOutputJack(
+        jack: OutputJack,
+        mode: GridOutputMode,
+        graphState: GraphState? = null
+    ) {
+        rowConfig.outputMode = mode
+        val currentJack = _outputJack
+        if (currentJack !== jack) {
+            timeline.replaceTrackOutput(currentJack, jack, graphState ?: timeline.parentPatch?.graphState)
+            _outputJack = jack
+        }
+    }
+
+    fun notifyCellChanged() {
+        timeline.onTrackSectionsChanged(this)
+    }
+
+    override fun addSectionDirect(id: Int, start: Double, duration: Double, repeats: Int, name: String): TrackSection {
+        val section = super.addSectionDirect(id, start, duration, repeats, name)
+        if (section.data == null) {
+            section.data = RhythmSectionData()
+        }
+        return section
+    }
+
+    override fun onPlaybackStart(now: ScoreTime, startPosUnits: Double, cycleEndUnits: Double, engine: DataFlowEngine) {
+        scheduledEvents.forEach { it.cancel() }
+        scheduledEvents.clear()
+
+        val stepsPerBeat = division.stepsPerBeat
+        val ticksPerStep = division.ticksPerStep
+        val stepDurSec = timeline.unitsToSeconds(division.beatsPerStep)
+        val epsilon = 1e-9
+
+        sections.forEach { section ->
+            val data = section.data as? RhythmSectionData ?: return@forEach
+            val steps = stepCountFor(section)
+            for (r in 0 until section.repeats) {
+                val repStart = section.start + r * section.duration
+                val repEnd = repStart + section.duration
+                if (repEnd <= startPosUnits || repStart >= cycleEndUnits) continue
+                val effectiveEnd = minOf(cycleEndUnits, repEnd)
+
+                for (c in 0 until steps) {
+                    val tick = c * ticksPerStep
+                    val cell = data.cellsByTick[tick] ?: continue
+                    if (!cell.enabled) continue
+
+                    val stepBeat = repStart + c.toDouble() / stepsPerBeat.toDouble()
+                    if (stepBeat >= startPosUnits - epsilon && stepBeat < effectiveEnd - epsilon) {
+                        val delayUnits = (stepBeat - startPosUnits).coerceAtLeast(0.0)
+                        val delaySec = timeline.unitsToSeconds(delayUnits)
+                        val fireTime = now + ScoreTime((delaySec * 1_000_000_000.0).toLong())
+                        val secId = section.id
+                        val repIdx = r
+                        val stepIdx = c
+                        val sched = engine.schedule(fireTime) {
+                            if (isAudible) {
+                                activeSectionId = secId
+                                activeRepeatIndex = repIdx
+                                activeStepIndex = stepIdx
+                                val msg = rowConfig.buildMessage(
+                                    time = fireTime,
+                                    cell = cell,
+                                    durationSec = stepDurSec * rowConfig.noteGateFraction,
+                                    allocateTag = { MidiTrack.allocatePlaybackTag() }
+                                )
+                                _outputJack.send(msg)
+                            }
+                        }
+                        scheduledEvents.add(sched)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onPlaybackStop() {
+        scheduledEvents.forEach { it.cancel() }
+        scheduledEvents.clear()
+        activeSectionId = -1
+        activeRepeatIndex = -1
+        activeStepIndex = -1
+    }
+
+    override fun onDetached() {
+        onPlaybackStop()
+        super.onDetached()
     }
 }

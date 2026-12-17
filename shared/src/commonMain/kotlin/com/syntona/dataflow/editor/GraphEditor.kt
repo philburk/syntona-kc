@@ -160,6 +160,7 @@ import com.syntona.dataflow.modules.ChebyshevOscModule
 import com.syntona.dataflow.modules.KSynInstrumentModule
 import com.softsynth.ksyn.unitgen.ChebyshevOscillator
 import com.syntona.dataflow.modules.BeatLineModule
+import com.syntona.dataflow.modules.DrumGridModule
 import com.syntona.dataflow.modules.TimelineBeatUtils
 import com.syntona.dataflow.modules.TimelineModule
 import com.syntona.dataflow.modules.TimelineTrigger
@@ -170,9 +171,11 @@ import com.syntona.dataflow.modules.PatchTrack
 import com.syntona.dataflow.modules.MessageTrack
 import com.syntona.dataflow.modules.MidiTrack
 import com.syntona.dataflow.modules.AudioTrack
+import com.syntona.dataflow.modules.RhythmTrack
 import com.syntona.dataflow.modules.MessageSectionData
 import com.syntona.dataflow.modules.MidiSectionData
 import com.syntona.dataflow.modules.AudioSectionData
+import com.syntona.dataflow.modules.RhythmSectionData
 import com.syntona.dataflow.modules.PianoRollTiming
 import com.syntona.core.audio.SynthKSyn
 import com.softsynth.audiobridge.AudioInputBridge
@@ -496,6 +499,7 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                                 is SendModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
                                 is ReceiveModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
                                 is TimelineModule -> TimelineModuleNode(module, state)
+                                is DrumGridModule -> DrumGridModuleNode(module, state)
                                 is MidiInModule -> MidiInModuleNode(module, state)
                                 is MidiOutModule -> MidiOutModuleNode(module, state)
                                 else -> ModuleNode(module, state)
@@ -567,7 +571,8 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                 ModuleEditor(
                     module = module,
                     onDismiss = { state.editingModule = null },
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier.align(Alignment.Center),
+                    graphState = state
                 )
             }
         }
@@ -597,7 +602,7 @@ private fun SelectionRectOverlay(state: GraphState, color: Color) {
     }
 }
 
-private fun Modifier.modulePositionOffset(state: GraphState, module: Module): Modifier =
+internal fun Modifier.modulePositionOffset(state: GraphState, module: Module): Modifier =
     offset {
         val pos = state.modulePositions[module] ?: Offset.Zero
         IntOffset((pos.x * density).roundToInt(), (pos.y * density).roundToInt())
@@ -4774,6 +4779,9 @@ fun TrackHeaderView(
                         if (track is PatchTrack) {
                             mdiState.windows.find { win -> win.id === track.patch }?.title = it
                         }
+                        if (track is RhythmTrack) {
+                            track.rowConfig.label = it
+                        }
                         FileState.markDirty()
                     },
                     textStyle = TextStyle(
@@ -4841,6 +4849,33 @@ fun TrackHeaderView(
                         FileState.markDirty()
                     }
                 )
+            } else if (track is RhythmTrack) {
+                var showSettings by remember { mutableStateOf(false) }
+                Box {
+                    val divTag = track.division.label.removePrefix("beat").ifEmpty { "1" }
+                    Box(
+                        modifier = Modifier
+                            .height(16.dp)
+                            .background(modeAccentColor(track.rowConfig.outputMode).copy(alpha = 0.85f), RoundedCornerShape(2.dp))
+                            .clickable { showSettings = true }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${track.rowConfig.outputMode.shortTag} $divTag",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                    RhythmTrackSettingsPopup(
+                        expanded = showSettings,
+                        onDismiss = { showSettings = false },
+                        track = track,
+                        state = state
+                    )
+                }
             } else if (onEditTrack != null) {
                 Box(
                     modifier = Modifier
@@ -4978,6 +5013,21 @@ fun TrackSectionView(
                 }
 
                 // Repeat drag handle on the last repeated ghost box
+                if (track is RhythmTrack) {
+                    RhythmTrackSectionBody(
+                        section = section,
+                        track = track,
+                        state = state,
+                        sectionWidthDp = (section.duration.toFloat() * pxPerUnit) / density,
+                        repeatIndex = r,
+                        interactive = false,
+                        dimmed = true,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 15.dp, start = 1.dp, end = 1.dp, bottom = 1.dp)
+                    )
+                }
+
                 if (isLastRepeat) {
                     Box(
                         modifier = Modifier
@@ -5153,6 +5203,19 @@ fun TrackSectionView(
                 }
 
                 // Repeat Handle (Top-Right)
+                if (track is RhythmTrack) {
+                    RhythmTrackSectionBody(
+                        section = section,
+                        track = track,
+                        state = state,
+                        sectionWidthDp = (section.duration.toFloat() * pxPerUnit) / density,
+                        repeatIndex = 0,
+                        interactive = true,
+                        dimmed = false,
+                        modifier = Modifier.fillMaxSize().padding(1.dp)
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -5251,6 +5314,7 @@ fun TrackLaneView(
         TrackType.MESSAGE -> Color(0xFF1E88E5)
         TrackType.MIDI -> Color(0xFFFB8C00)
         TrackType.AUDIO -> Color(0xFF43A047)
+        TrackType.RHYTHM -> Color(0xFF8E24AA)
     }
 
     val maxTimeX = 24.dp * (module.maxTime.toFloat() * coercedZoom)
@@ -5786,6 +5850,26 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
         mdiState.open(window)
     }
 
+    val openRhythmTrackEditor = { track: RhythmTrack, sec: TrackSection ->
+        state.clearSelection()
+        val window = MdiWindowInfo(
+            id = sec,
+            title = "${track.name} : ${sec.name.ifEmpty { "Sec ${sec.id + 1}" }}",
+            position = Offset(
+                ((state.modulePositions[module]?.x ?: 100f) + 30f) * density.density,
+                ((state.modulePositions[module]?.y ?: 100f) + 40f) * density.density
+            ),
+            width = 480.dp,
+            height = 180.dp,
+            graphState = state,
+            ownerModule = module,
+            ownerDocument = FileState.documentFor(state),
+            onClose = { state.clearSelection() },
+            content = { RhythmSectionEditor(section = sec, track = track, state = state) }
+        )
+        mdiState.open(window)
+    }
+
     val transportInputs = module.inputs.filter { jack -> module.tracks.none { it.inputJack === jack } }
     val topSectionHeight = maxOf(60.dp, if (transportInputs.isNotEmpty()) (transportInputs.size * 18 + 4).dp else 0.dp)
     val trackHeight = 48.dp
@@ -5860,6 +5944,16 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                         onClick = {
                                             isTrackMenuOpen = false
                                             module.runOnEngine { module.addTrack(TrackType.AUDIO) }
+                                            FileState.markDirty()
+                                        }
+                                    )
+                                }
+                                if (isBeats) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("Rhythm Track", fontSize = 12.sp) },
+                                        onClick = {
+                                            isTrackMenuOpen = false
+                                            module.runOnEngine { module.addTrack(TrackType.RHYTHM) }
                                             FileState.markDirty()
                                         }
                                     )
@@ -6512,6 +6606,7 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                                                         is PatchTrack -> openPatchTrackEditor(track)
                                                         is MessageTrack -> openMessageTrackEditor(track, sec)
                                                         is MidiTrack -> openMidiTrackEditor(track, sec)
+                                                        is RhythmTrack -> openRhythmTrackEditor(track, sec)
                                                         else -> {}
                                                     }
                                                 }

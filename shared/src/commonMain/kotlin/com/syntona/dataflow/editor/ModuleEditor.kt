@@ -33,7 +33,9 @@ import com.syntona.dataflow.model.supportsAutoDisableVoice
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.modules.AudioInputModule
+import com.syntona.dataflow.modules.DrumGridModule
 import com.syntona.dataflow.modules.EnvSegModule
+import com.syntona.dataflow.modules.GridOutputMode
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.LinkModule
 import com.syntona.dataflow.modules.PolyPatchModule
@@ -44,6 +46,8 @@ import com.syntona.dataflow.modules.MidiInModule
 import com.syntona.dataflow.modules.MidiOutModule
 import com.syntona.dataflow.modules.PackVoiceModule
 import com.syntona.dataflow.modules.PianoRollModule
+import com.syntona.dataflow.engine.SyntonaCommand
+import kotlin.math.roundToInt
 import com.syntona.core.midi.MidiDeviceService
 import com.syntona.core.midi.compoundName
 import com.softsynth.midibridge.MidiDirection
@@ -102,7 +106,12 @@ fun ModuleNameEditor(
  * Rendered as an overlay inside [GraphEditor]; clicking outside (the backdrop) dismisses it.
  */
 @Composable
-fun ModuleEditor(module: Module, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+fun ModuleEditor(
+    module: Module,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    graphState: GraphState? = null
+) {
     Box(
         modifier = modifier
             // Wide enough for the whole jack row: three labelled number fields plus the Kick?
@@ -157,6 +166,8 @@ fun ModuleEditor(module: Module, onDismiss: () -> Unit, modifier: Modifier = Mod
                     MidiInModuleEditor(module)
                 } else if (module is MidiOutModule) {
                     MidiOutModuleEditor(module)
+                } else if (module is DrumGridModule) {
+                    DrumGridModuleEditor(module, graphState)
                 } else if (module is InputModule) {
                     module.patchJack?.takeIf { it.isModuleEditorVisible }?.let { jack ->
                         JackEditorRow(jack)
@@ -950,6 +961,284 @@ internal fun AutoDisableVoiceEditor(
                     )
                 }
                 Text(label, fontSize = 12.sp, color = textColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?) {
+    val gs = graphState ?: module.parentPatch?.graphState
+    val engine = gs?.engine
+
+    fun postCommand(cmd: SyntonaCommand) {
+        if (engine != null) engine.post(cmd) else cmd.execute()
+        FileState.markDirty()
+    }
+
+    fun runOnEngine(action: () -> Unit) {
+        if (engine != null) {
+            engine.post(object : SyntonaCommand {
+                override val isUndoable = false
+                override fun execute() = action()
+                override fun undo() {}
+            })
+        } else {
+            action()
+        }
+        FileState.markDirty()
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Pattern controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    Checkbox(
+                        checked = module.quantizePatternSwitch,
+                        onCheckedChange = { checked -> runOnEngine { module.quantizePatternSwitch = checked } },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text("Quantize pattern switch to step 0", fontSize = 12.sp, color = LABEL_COLOR)
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val activeLabel = DrumGridModule.PATTERN_LABELS[module.activePatternIndex]
+                Text("Copy $activeLabel ->", fontSize = 11.sp, color = LABEL_COLOR)
+                for (p in 0 until DrumGridModule.NUM_PATTERNS) {
+                    if (p != module.activePatternIndex) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color.White, RoundedCornerShape(3.dp))
+                                .border(1.dp, BORDER_COLOR, RoundedCornerShape(3.dp))
+                                .clickable { runOnEngine { module.copyPattern(module.activePatternIndex, p) } }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(DrumGridModule.PATTERN_LABELS[p], fontSize = 11.sp, color = Color.Black)
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xFFFFEBEE), RoundedCornerShape(3.dp))
+                        .border(1.dp, Color(0xFFE57373), RoundedCornerShape(3.dp))
+                        .clickable { runOnEngine { module.clearPattern(module.activePatternIndex) } }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("Clear $activeLabel", fontSize = 11.sp, color = Color(0xFFC62828))
+                }
+            }
+        }
+
+        // Bulk mode setter
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Set all rows:", fontSize = 11.sp, color = LABEL_COLOR)
+            GridOutputMode.entries.forEach { mode ->
+                Box(
+                    modifier = Modifier
+                        .background(modeAccentColor(mode).copy(alpha = 0.16f), RoundedCornerShape(3.dp))
+                        .border(1.dp, modeAccentColor(mode), RoundedCornerShape(3.dp))
+                        .clickable {
+                            for (r in 0 until module.rows) {
+                                if (module.rowConfigs[r].outputMode != mode) {
+                                    postCommand(ChangeDrumGridRowModeCommand(module, r, gs, mode))
+                                }
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(mode.displayName, fontSize = 10.sp, color = Color.Black)
+                }
+            }
+        }
+
+        androidx.compose.material3.HorizontalDivider(color = BORDER_COLOR, thickness = 1.dp)
+
+        // Per-row configuration
+        for (r in 0 until module.rows) {
+            val cfg = module.rowConfigs[r]
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White, RoundedCornerShape(4.dp))
+                    .border(1.dp, BORDER_COLOR, RoundedCornerShape(4.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("out$r", fontSize = 11.sp, color = LABEL_COLOR, modifier = Modifier.width(34.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(90.dp)
+                            .border(1.dp, BORDER_COLOR, RoundedCornerShape(3.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = cfg.label,
+                            onValueChange = {
+                                cfg.label = it
+                                FileState.markDirty()
+                            },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color.Black)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GridOutputMode.entries.forEach { mode ->
+                            val selected = cfg.outputMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        if (selected) modeAccentColor(mode) else Color(0xFFEEEEEE),
+                                        RoundedCornerShape(3.dp)
+                                    )
+                                    .clickable {
+                                        if (cfg.outputMode != mode) {
+                                            postCommand(ChangeDrumGridRowModeCommand(module, r, gs, mode))
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = mode.shortTag,
+                                    fontSize = 10.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    color = if (selected) Color.White else Color.Black
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (cfg.outputMode) {
+                        GridOutputMode.RHYTHM -> {
+                            Text("Pitch:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.defaultPitch,
+                                onCommit = { v ->
+                                    cfg.defaultPitch = v.roundToInt().toDouble().coerceIn(0.0, 127.0)
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(64.dp)
+                            )
+                            Text("Dur (ms):", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.noteDurationMs,
+                                onCommit = { v ->
+                                    cfg.noteDurationMs = v.coerceIn(1.0, 5000.0)
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(64.dp)
+                            )
+                        }
+                        GridOutputMode.MELODY -> {
+                            Text("Min P:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.minPitch,
+                                onCommit = { v ->
+                                    cfg.minPitch = v.roundToInt().toDouble().coerceIn(0.0, 127.0)
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(56.dp)
+                            )
+                            Text("Max P:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.maxPitch,
+                                onCommit = { v ->
+                                    cfg.maxPitch = v.roundToInt().toDouble().coerceIn(0.0, 127.0)
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(56.dp)
+                            )
+                            Text("Vel:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.defaultVelocity,
+                                onCommit = { v ->
+                                    cfg.defaultVelocity = v.coerceIn(0.05, 1.0)
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(52.dp)
+                            )
+                            Text("Dur:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.noteDurationMs,
+                                onCommit = { v ->
+                                    cfg.noteDurationMs = v.coerceIn(1.0, 5000.0)
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(56.dp)
+                            )
+                        }
+                        GridOutputMode.CONTROL -> {
+                            Text("CC #:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.ccNumber.toDouble(),
+                                onCommit = { v ->
+                                    cfg.ccNumber = v.roundToInt().coerceIn(0, 127)
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(64.dp)
+                            )
+                        }
+                        GridOutputMode.RAW_VALUE -> {
+                            Text("Min:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.minValue,
+                                onCommit = { v ->
+                                    cfg.minValue = v
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(72.dp)
+                            )
+                            Text("Max:", fontSize = 11.sp, color = LABEL_COLOR)
+                            NumberField(
+                                value = cfg.maxValue,
+                                onCommit = { v ->
+                                    cfg.maxValue = v
+                                    FileState.markDirty()
+                                },
+                                modifier = Modifier.width(72.dp)
+                            )
+                            JackFlagCheckbox(
+                                label = "Int",
+                                checked = cfg.isInteger,
+                                onCheckedChange = {
+                                    cfg.isInteger = it
+                                    FileState.markDirty()
+                                }
+                            )
+                            JackFlagCheckbox(
+                                label = "Exp",
+                                checked = cfg.isExponential,
+                                onCheckedChange = {
+                                    cfg.isExponential = it
+                                    FileState.markDirty()
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }

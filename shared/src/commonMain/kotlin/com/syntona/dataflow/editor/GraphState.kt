@@ -24,11 +24,15 @@ import com.syntona.dataflow.model.UniversalOutputJack
 import com.syntona.dataflow.model.VoiceInputJack
 import com.syntona.dataflow.model.VoiceOutputJack
 import com.syntona.dataflow.modules.AudioInputModule
+import com.syntona.dataflow.modules.DrumGridModule
 import com.syntona.dataflow.modules.FaderModule
+import com.syntona.dataflow.modules.GridOutputMode
+import com.syntona.dataflow.modules.GridRowConfig
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KnobModule
 import com.syntona.dataflow.modules.MatchControlModule
 import com.syntona.dataflow.modules.MatchControlSequentialModule
+import com.syntona.dataflow.modules.RhythmTrack
 import com.syntona.dataflow.modules.XyPadModule
 import com.syntona.core.model.ScoreClock
 import com.syntona.dataflow.engine.SendOutputCommand
@@ -870,7 +874,39 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
                     m.defaultIsExponential = nonCommand.all { it.input.isExponential }
                 }
             }
+            is DrumGridModule -> {
+                val rowIdx = m.rowOutputs.indexOf(output)
+                if (rowIdx >= 0) {
+                    val cfg = m.rowConfigs[rowIdx]
+                    if (cfg.outputMode == GridOutputMode.RAW_VALUE) {
+                        adoptGridRowRange(cfg, connected)
+                    }
+                }
+            }
+            is TimelineModule -> {
+                val rhythmTrack = m.tracks.filterIsInstance<RhythmTrack>().firstOrNull { it.outputJack === output }
+                if (rhythmTrack != null && rhythmTrack.rowConfig.outputMode == GridOutputMode.RAW_VALUE) {
+                    adoptGridRowRange(rhythmTrack.rowConfig, connected)
+                }
+            }
             else -> return
+        }
+    }
+
+    private fun adoptGridRowRange(cfg: GridRowConfig, connected: List<UIConnection>) {
+        val nonCommand = connected.filter {
+            it.input !is CommandJack && !it.input.isKickable && it.input !is UniversalInputJack && it.input !is VoiceInputJack
+        }
+        if (nonCommand.size == 1) {
+            val target = nonCommand.first().input
+            cfg.adoptScalarRange(target.min, target.max, target.isInteger, target.isExponential)
+        } else if (nonCommand.size > 1) {
+            cfg.adoptScalarRange(
+                min = nonCommand.minOf { it.input.min },
+                max = nonCommand.maxOf { it.input.max },
+                isInteger = nonCommand.all { it.input.isInteger },
+                isExponential = nonCommand.all { it.input.isExponential }
+            )
         }
     }
 
