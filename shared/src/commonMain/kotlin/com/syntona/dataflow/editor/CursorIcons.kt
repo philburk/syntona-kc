@@ -11,6 +11,10 @@ expect fun moveCursor(): PointerIcon
 
 expect fun crosshairCursor(): PointerIcon
 
+expect fun repeatCursor(): PointerIcon
+
+expect fun sectionResizeCursor(): PointerIcon
+
 expect fun scoreSymbolCursor(
     duration: NoteDuration,
     isRest: Boolean,

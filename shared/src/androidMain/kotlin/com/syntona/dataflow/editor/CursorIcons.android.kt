@@ -12,6 +12,10 @@ actual fun moveCursor(): PointerIcon = PointerIcon(AndroidPointerIcon.TYPE_ALL_S
 
 actual fun crosshairCursor(): PointerIcon = PointerIcon.Crosshair
 
+actual fun repeatCursor(): PointerIcon = PointerIcon(AndroidPointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
+
+actual fun sectionResizeCursor(): PointerIcon = PointerIcon(AndroidPointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
+
 actual fun scoreSymbolCursor(
     duration: NoteDuration,
     isRest: Boolean,

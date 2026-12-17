@@ -31,10 +31,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.syntona.dataflow.engine.SyntonaCommand
@@ -55,6 +57,37 @@ internal fun modeAccentColor(mode: GridOutputMode): Color = when (mode) {
     GridOutputMode.MELODY -> Color(0xFF29B6F6)
     GridOutputMode.CONTROL -> Color(0xFFAB47BC)
     GridOutputMode.RAW_VALUE -> Color(0xFF26A69A)
+}
+
+/**
+ * Vertically and horizontally centered text for compact buttons, pills, and badges,
+ * trimming Material3's default extra line padding so text is never clipped at the bottom.
+ */
+@Composable
+internal fun CenteredBadgeText(
+    text: String,
+    fontSize: TextUnit,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.Bold,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        style = TextStyle(
+            fontSize = fontSize,
+            lineHeight = fontSize,
+            fontWeight = fontWeight,
+            textAlign = TextAlign.Center,
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.Both
+            )
+        ),
+        modifier = modifier
+    )
 }
 
 private data class GridDragTooltip(
@@ -89,7 +122,10 @@ fun RhythmGridView(
     beatGroupSize: Int = 4,
     interactive: Boolean = true,
     dimmed: Boolean = false,
+    playheadDimmed: Boolean = false,
     reserveCornerHandles: Boolean = false,
+    onGestureStart: () -> Unit = {},
+    onGestureEnd: () -> Unit = {},
     onToggleCell: (row: Int, col: Int, newCell: GridCell) -> Unit = { _, _, _ -> },
     onValueDragPreview: (row: Int, col: Int, newCell: GridCell) -> Unit = { _, _, _ -> },
     onValueDragCommit: (row: Int, col: Int, initialCell: GridCell, finalCell: GridCell) -> Unit = { _, _, _, _ -> },
@@ -104,6 +140,8 @@ fun RhythmGridView(
 
     val latestRowConfigAt by rememberUpdatedState(rowConfigAt)
     val latestCellAt by rememberUpdatedState(cellAt)
+    val latestOnGestureStart by rememberUpdatedState(onGestureStart)
+    val latestOnGestureEnd by rememberUpdatedState(onGestureEnd)
     val latestOnToggle by rememberUpdatedState(onToggleCell)
     val latestOnPreview by rememberUpdatedState(onValueDragPreview)
     val latestOnValueCommit by rememberUpdatedState(onValueDragCommit)
@@ -123,108 +161,112 @@ fun RhythmGridView(
                 val h = size.height.toFloat().coerceAtLeast(1f)
 
                 if (reserveCornerHandles) {
-                    val inTopRight = down.position.x >= w - cornerReserveW && down.position.y <= cornerReserveH
-                    val inBottomRight = down.position.x >= w - cornerReserveW && down.position.y >= h - cornerReserveH
-                    if (inTopRight || inBottomRight) {
+                    if (down.position.x >= w - 8f * density) {
                         return@awaitEachGesture
                     }
                 }
 
                 down.consume()
-                val cellW = w / cols.toFloat()
-                val cellH = h / rows.toFloat()
-                val startRow = (down.position.y / cellH).toInt().coerceIn(0, rows - 1)
-                val startCol = (down.position.x / cellW).toInt().coerceIn(0, cols - 1)
+                latestOnGestureStart()
+                try {
+                    val cellW = w / cols.toFloat()
+                    val cellH = h / rows.toFloat()
+                    val startRow = (down.position.y / cellH).toInt().coerceIn(0, rows - 1)
+                    val startCol = (down.position.x / cellW).toInt().coerceIn(0, cols - 1)
 
-                val initialCell = latestCellAt(startRow, startCol)
-                val rowCfg = latestRowConfigAt(startRow)
-                val initialNorm = rowCfg.normalizedValue(initialCell)
+                    val initialCell = latestCellAt(startRow, startCol)
+                    val rowCfg = latestRowConfigAt(startRow)
+                    val initialNorm = rowCfg.normalizedValue(initialCell)
 
-                var mode = 0 // 0 = undecided, 1 = vertical value drag, 2 = horizontal paint sweep
-                var currentDraggedCell = initialCell
-                val paintedColumns = linkedMapOf<Int, Pair<GridCell, GridCell>>() // col -> (old, new)
-                val paintTargetEnabled = !initialCell.enabled
-                var lastDragY = down.position.y
-                var accumNormDelta = 0f
+                    var mode = 0 // 0 = undecided, 1 = vertical value drag, 2 = horizontal paint sweep
+                    var currentDraggedCell = initialCell
+                    val paintedColumns = linkedMapOf<Int, Pair<GridCell, GridCell>>() // col -> (old, new)
+                    val paintTargetEnabled = !initialCell.enabled
+                    var lastDragY = down.position.y
+                    var accumNormDelta = 0f
 
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
-                    if (!change.pressed) {
-                        change.consume()
-                        break
-                    }
-
-                    val dx = change.position.x - down.position.x
-                    val dy = change.position.y - down.position.y
-
-                    if (mode == 0) {
-                        if (abs(dy) > tapSlopPx && abs(dy) >= abs(dx)) {
-                            mode = 1
-                            lastDragY = down.position.y
-                            accumNormDelta = 0f
-                        } else if (abs(dx) > sweepSlopPx && abs(dx) > abs(dy)) {
-                            mode = 2
-                            val firstNew = initialCell.copy(enabled = paintTargetEnabled)
-                            paintedColumns[startCol] = initialCell to firstNew
-                            latestOnPreview(startRow, startCol, firstNew)
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
                         }
-                    }
 
-                    if (mode == 1) {
-                        change.consume()
-                        val stepDy = change.position.y - lastDragY
-                        lastDragY = change.position.y
-                        val sensitivity = if (event.keyboardModifiers.isShiftPressed) fullDragRangePx * 3f else fullDragRangePx
-                        accumNormDelta += (-stepDy / sensitivity)
-                        val targetNorm = (initialNorm + accumNormDelta).coerceIn(0f, 1f)
-                        val updated = rowCfg.withNormalizedValue(initialCell, targetNorm).copy(enabled = true)
-                        if (updated != currentDraggedCell) {
-                            currentDraggedCell = updated
-                            latestOnPreview(startRow, startCol, updated)
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+
+                        if (mode == 0) {
+                            if (abs(dy) > tapSlopPx && abs(dy) >= abs(dx)) {
+                                mode = 1
+                                lastDragY = down.position.y
+                                accumNormDelta = 0f
+                            } else if (abs(dx) > sweepSlopPx && abs(dx) > abs(dy)) {
+                                mode = 2
+                                val firstNew = initialCell.copy(enabled = paintTargetEnabled)
+                                paintedColumns[startCol] = initialCell to firstNew
+                                latestOnPreview(startRow, startCol, firstNew)
+                            }
                         }
-                        dragTooltip = GridDragTooltip(
-                            text = rowCfg.formatCellTooltip(currentDraggedCell),
-                            centerXPx = (startCol + 0.5f) * cellW,
-                            topYPx = startRow * cellH
-                        )
-                    } else if (mode == 2) {
-                        change.consume()
-                        val hoverCol = (change.position.x / cellW).toInt().coerceIn(0, cols - 1)
-                        val minC = minOf(startCol, hoverCol)
-                        val maxC = maxOf(startCol, hoverCol)
-                        for (c in minC..maxC) {
-                            if (!paintedColumns.containsKey(c)) {
-                                val oldC = latestCellAt(startRow, c)
-                                val newC = oldC.copy(enabled = paintTargetEnabled)
-                                paintedColumns[c] = oldC to newC
-                                if (oldC != newC) {
-                                    latestOnPreview(startRow, c, newC)
+
+                        if (mode == 1) {
+                            change.consume()
+                            val stepDy = change.position.y - lastDragY
+                            lastDragY = change.position.y
+                            val sensitivity = if (event.keyboardModifiers.isShiftPressed) fullDragRangePx * 3f else fullDragRangePx
+                            accumNormDelta += (-stepDy / sensitivity)
+                            val targetNorm = (initialNorm + accumNormDelta).coerceIn(0f, 1f)
+                            val updated = rowCfg.withNormalizedValue(initialCell, targetNorm).copy(enabled = true)
+                            if (updated != currentDraggedCell) {
+                                currentDraggedCell = updated
+                                latestOnPreview(startRow, startCol, updated)
+                            }
+                            dragTooltip = GridDragTooltip(
+                                text = rowCfg.formatCellTooltip(currentDraggedCell),
+                                centerXPx = (startCol + 0.5f) * cellW,
+                                topYPx = startRow * cellH
+                            )
+                        } else if (mode == 2) {
+                            change.consume()
+                            val hoverCol = (change.position.x / cellW).toInt().coerceIn(0, cols - 1)
+                            val minC = minOf(startCol, hoverCol)
+                            val maxC = maxOf(startCol, hoverCol)
+                            for (c in minC..maxC) {
+                                if (!paintedColumns.containsKey(c)) {
+                                    val oldC = latestCellAt(startRow, c)
+                                    val newC = oldC.copy(enabled = paintTargetEnabled)
+                                    paintedColumns[c] = oldC to newC
+                                    if (oldC != newC) {
+                                        latestOnPreview(startRow, c, newC)
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                dragTooltip = null
-                when (mode) {
-                    0 -> {
-                        val toggled = initialCell.copy(enabled = !initialCell.enabled)
-                        latestOnToggle(startRow, startCol, toggled)
-                    }
-                    1 -> {
-                        if (currentDraggedCell != initialCell) {
-                            latestOnValueCommit(startRow, startCol, initialCell, currentDraggedCell)
+                    dragTooltip = null
+                    when (mode) {
+                        0 -> {
+                            val toggled = initialCell.copy(enabled = !initialCell.enabled)
+                            latestOnToggle(startRow, startCol, toggled)
+                        }
+                        1 -> {
+                            if (currentDraggedCell != initialCell) {
+                                latestOnValueCommit(startRow, startCol, initialCell, currentDraggedCell)
+                            }
+                        }
+                        2 -> {
+                            val edits = paintedColumns.entries
+                                .filter { it.value.first != it.value.second }
+                                .map { GridPaintEdit(startRow, it.key, it.value.first, it.value.second) }
+                            if (edits.isNotEmpty()) {
+                                latestOnPaintCommit(edits)
+                            }
                         }
                     }
-                    2 -> {
-                        val edits = paintedColumns.entries
-                            .filter { it.value.first != it.value.second }
-                            .map { GridPaintEdit(startRow, it.key, it.value.first, it.value.second) }
-                        if (edits.isNotEmpty()) {
-                            latestOnPaintCommit(edits)
-                        }
-                    }
+                } finally {
+                    dragTooltip = null
+                    latestOnGestureEnd()
                 }
             }
         }
@@ -242,7 +284,8 @@ fun RhythmGridView(
             val padY = (cellH * 0.08f).coerceIn(1f, 2.5f * density)
             val activeCol = activeColumnProvider()
             val groupSize = beatGroupSize.coerceAtLeast(1)
-            val showText = cellW >= 22f * density && cellH >= 14f * density && !dimmed
+            val showText = cellW >= 20f * density && cellH >= 14f * density && !dimmed
+            val labelFontSize = if (cellW >= 26f * density && cellH >= 20f * density) 10.sp else 8.5.sp
 
             for (c in 0 until cols) {
                 val x = c * cellW
@@ -251,7 +294,7 @@ fun RhythmGridView(
 
                 if (isAltGroup && !dimmed) {
                     drawRect(
-                        color = Color.White.copy(alpha = 0.04f),
+                        color = Color.White.copy(alpha = 0.05f),
                         topLeft = Offset(x, 0f),
                         size = Size(cellW, h)
                     )
@@ -268,12 +311,23 @@ fun RhythmGridView(
                     val slotH = (cellH - 2f * padY).coerceAtLeast(1f)
 
                     if (!dimmed) {
+                        val offFill = if (isAltGroup) Color(0xFF2C313A) else Color(0xFF252930)
+                        val offBorder = if (isAltGroup) Color(0xFF565E6E) else Color(0xFF4B5260)
                         drawRoundRect(
-                            color = Color(0xFF23262B),
+                            color = offFill,
                             topLeft = Offset(slotLeft, slotTop),
                             size = Size(slotW, slotH),
-                            cornerRadius = CornerRadius(2f * density, 2f * density)
+                            cornerRadius = CornerRadius(2.5f * density, 2.5f * density)
                         )
+                        if (!cell.enabled) {
+                            drawRoundRect(
+                                color = offBorder,
+                                topLeft = Offset(slotLeft, slotTop),
+                                size = Size(slotW, slotH),
+                                cornerRadius = CornerRadius(2.5f * density, 2.5f * density),
+                                style = Stroke(width = 1f * density)
+                            )
+                        }
                     }
 
                     if (cell.enabled) {
@@ -285,7 +339,7 @@ fun RhythmGridView(
                             color = accent.copy(alpha = bgAlpha),
                             topLeft = Offset(slotLeft, slotTop),
                             size = Size(slotW, slotH),
-                            cornerRadius = CornerRadius(2f * density, 2f * density)
+                            cornerRadius = CornerRadius(2.5f * density, 2.5f * density)
                         )
 
                         val minBarPx = (slotH * 0.18f).coerceAtLeast(2f)
@@ -312,8 +366,13 @@ fun RhythmGridView(
                                 text = label,
                                 style = TextStyle(
                                     color = Color.White,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontSize = labelFontSize,
+                                    lineHeight = labelFontSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeightStyle = LineHeightStyle(
+                                        alignment = LineHeightStyle.Alignment.Center,
+                                        trim = LineHeightStyle.Trim.Both
+                                    )
                                 )
                             )
                             val tx = slotLeft + ((slotW - measured.size.width) / 2f).coerceAtLeast(1f)
@@ -328,12 +387,12 @@ fun RhythmGridView(
                     }
 
                     // Active playhead column highlight
-                    if (c == activeCol) {
+                    if (c == activeCol && !playheadDimmed) {
                         drawRoundRect(
-                            color = Color.White.copy(alpha = if (cell.enabled) 0.32f else 0.16f),
+                            color = Color.White.copy(alpha = if (cell.enabled) 0.45f else 0.28f),
                             topLeft = Offset(slotLeft, slotTop),
                             size = Size(slotW, slotH),
-                            cornerRadius = CornerRadius(2f * density, 2f * density),
+                            cornerRadius = CornerRadius(2.5f * density, 2.5f * density),
                             style = Stroke(width = 1.5f * density)
                         )
                     }
@@ -341,16 +400,16 @@ fun RhythmGridView(
 
                 if (isBeatStart && c > 0) {
                     drawLine(
-                        color = Color.White.copy(alpha = if (dimmed) 0.14f else 0.20f),
+                        color = if (dimmed) Color.White.copy(alpha = 0.35f) else Color(0xFFA0AEC0),
                         start = Offset(x, 0f),
                         end = Offset(x, h),
-                        strokeWidth = 1f
+                        strokeWidth = (if (dimmed) 1.5f else 2f) * density
                     )
                 }
 
                 if (c == activeCol) {
                     drawRect(
-                        color = Color(0x55FFFFFF),
+                        color = Color.White.copy(alpha = if (playheadDimmed) 0.28f else 0.42f),
                         topLeft = Offset(x, 0f),
                         size = Size(cellW, 2.5f * density)
                     )
@@ -406,10 +465,10 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
     val borderWidth = if (isSelected) 2.dp else 1.dp
 
-    val cellWidth = if (module.cols >= 32) 16.dp else 22.dp
-    val rowHeight = 22.dp
-    val labelColWidth = 72.dp
-    val jackColWidth = 38.dp
+    val cellWidth = if (module.cols >= 32) 22.dp else 30.dp
+    val rowHeight = 28.dp
+    val labelColWidth = 80.dp
+    val jackColWidth = 42.dp
     val gridWidth = cellWidth * module.cols
     val totalWidth = labelColWidth + gridWidth + jackColWidth + 8.dp
 
@@ -432,6 +491,9 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
         }
     }
 
+    var pinnedPatternIndex by remember(module) { mutableStateOf<Int?>(null) }
+    val shownPatternIndex = pinnedPatternIndex ?: module.displayedPatternIndex
+
     Surface(
         modifier = Modifier
             .modulePositionOffset(state, module)
@@ -448,19 +510,54 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                 module = module,
                 state = state,
                 headerColor = colors.headerSequence,
-                height = 26.dp,
-                trailingContent = {
-                    Spacer(modifier = Modifier.width(6.dp))
+                height = 26.dp
+            )
+
+            // Control inputs on the left edge (index, pattern) and Play/Edit Pattern Bank + Switch on step zero on the right
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 0.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(start = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.Start
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CompactJackConnector(module.indexIn, state, isLeft = true)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("index", fontSize = 11.sp, color = colors.moduleSecondaryText)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CompactJackConnector(module.patternIn, state, isLeft = true)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("pattern", fontSize = 11.sp, color = colors.moduleSecondaryText)
+                    }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.Start
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Text(
+                            text = "Play:",
+                            fontSize = 11.sp,
+                            color = colors.moduleSecondaryText,
+                            modifier = Modifier.width(32.dp)
+                        )
                         for (p in 0 until DrumGridModule.NUM_PATTERNS) {
                             val isActive = module.activePatternIndex == p
                             val isQueued = module.queuedPatternIndex == p
                             Box(
                                 modifier = Modifier
-                                    .size(width = 18.dp, height = 16.dp)
+                                    .size(width = 24.dp, height = 20.dp)
                                     .background(
                                         color = when {
                                             isActive -> Color(0xFF29B6F6)
@@ -479,60 +576,107 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
+                                CenteredBadgeText(
                                     text = DrumGridModule.PATTERN_LABELS[p],
-                                    color = if (isActive) Color.Black else Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontSize = 10.sp,
+                                    color = if (isActive) Color.Black else Color.White
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(3.dp))
-                        TooltipArea(text = if (module.quantizePatternSwitch) "Switch Pattern at Step 0" else "Switch Pattern Immediately") {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.clickable {
+                                runOnEngine { module.quantizePatternSwitch = !module.quantizePatternSwitch }
+                                FileState.markDirty()
+                            }
+                        ) {
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                Checkbox(
+                                    checked = module.quantizePatternSwitch,
+                                    onCheckedChange = { checked ->
+                                        runOnEngine { module.quantizePatternSwitch = checked }
+                                        FileState.markDirty()
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = "Switch on step zero",
+                                fontSize = 10.5.sp,
+                                color = colors.moduleText,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Edit:",
+                            fontSize = 11.sp,
+                            color = colors.moduleSecondaryText,
+                            modifier = Modifier.width(32.dp)
+                        )
+                        val isFollowing = module.isFollowingPlayPattern
+                        for (p in 0 until DrumGridModule.NUM_PATTERNS) {
+                            val isLockedEdit = module.editPatternIndex == p
+                            val isFollowedShown = isFollowing && shownPatternIndex == p
                             Box(
                                 modifier = Modifier
-                                    .height(16.dp)
+                                    .size(width = 24.dp, height = 20.dp)
                                     .background(
-                                        color = if (module.quantizePatternSwitch) Color(0xFF2E7D32) else Color(0xFF37474F),
+                                        color = when {
+                                            isLockedEdit -> Color(0xFFFB8C00)
+                                            else -> Color(0xFF263238)
+                                        },
+                                        shape = RoundedCornerShape(3.dp)
+                                    )
+                                    .then(
+                                        if (isFollowedShown) Modifier.border(1.dp, Color(0xFF66BB6A), RoundedCornerShape(3.dp))
+                                        else Modifier
+                                    )
+                                    .clickable {
+                                        module.setEditPattern(p)
+                                        FileState.markDirty()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CenteredBadgeText(
+                                    text = DrumGridModule.PATTERN_LABELS[p],
+                                    fontSize = 10.sp,
+                                    color = if (isLockedEdit) Color.Black else Color.White
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
+                        TooltipArea(text = "Follow the currently playing pattern") {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 46.dp, height = 20.dp)
+                                    .background(
+                                        color = if (isFollowing) Color(0xFF66BB6A) else Color(0xFF263238),
                                         shape = RoundedCornerShape(3.dp)
                                     )
                                     .clickable {
-                                        runOnEngine { module.quantizePatternSwitch = !module.quantizePatternSwitch }
+                                        module.setEditPattern(null)
                                         FileState.markDirty()
-                                    }
-                                    .padding(horizontal = 4.dp),
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = "Q0",
-                                    color = Color.White,
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold
+                                CenteredBadgeText(
+                                    text = "Playing",
+                                    fontSize = 9.5.sp,
+                                    color = if (isFollowing) Color.Black else Color.White
                                 )
                             }
                         }
                     }
-                }
-            )
-
-            // Control inputs row (index, pattern)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CompactJackConnector(module.indexIn, state, isLeft = true)
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("index", fontSize = 10.sp, color = colors.moduleSecondaryText)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CompactJackConnector(module.patternIn, state, isLeft = true)
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("pattern", fontSize = 10.sp, color = colors.moduleSecondaryText)
                 }
             }
 
@@ -558,7 +702,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                         ) {
                             Text(
                                 text = cfg.label,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = colors.moduleText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -567,8 +711,8 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                             TooltipArea(text = "Mode: ${cfg.outputMode.displayName} (click to cycle)") {
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 16.dp, height = 15.dp)
-                                        .background(modeAccentColor(cfg.outputMode), RoundedCornerShape(2.dp))
+                                        .size(width = 20.dp, height = 20.dp)
+                                        .background(modeAccentColor(cfg.outputMode), RoundedCornerShape(3.dp))
                                         .clickable {
                                             runUndoable(
                                                 ChangeDrumGridRowModeCommand(
@@ -581,10 +725,9 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
+                                    CenteredBadgeText(
                                         text = cfg.outputMode.shortTag,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
                                         color = Color.White
                                     )
                                 }
@@ -593,7 +736,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                     }
                 }
 
-                val patIdx = module.activePatternIndex
+                val patIdx = shownPatternIndex
                 RhythmGridView(
                     rows = module.rows,
                     cols = module.cols,
@@ -602,6 +745,9 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                     activeColumnProvider = { module.activeColumn },
                     beatGroupSize = 4,
                     interactive = true,
+                    playheadDimmed = (patIdx != module.activePatternIndex),
+                    onGestureStart = { pinnedPatternIndex = module.displayedPatternIndex },
+                    onGestureEnd = { pinnedPatternIndex = null },
                     onToggleCell = { r, c, newCell ->
                         val oldCell = module.getCell(r, c, patIdx)
                         runUndoable(
@@ -633,7 +779,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                     modifier = Modifier
                         .width(gridWidth)
                         .height(rowHeight * module.rows)
-                        .background(Color(0xFF16181C), RoundedCornerShape(3.dp))
+                        .background(Color(0xFF111317), RoundedCornerShape(3.dp))
                         .border(0.5.dp, Color(0xFF333840), RoundedCornerShape(3.dp))
                 )
 
@@ -686,7 +832,8 @@ fun RhythmTrackSectionBody(
     val steps = track.stepCountFor(section)
     val ticksPerStep = track.division.ticksPerStep
     val cfg = track.rowConfig
-    val cellWidthDp = sectionWidthDp / steps.toFloat()
+    val gridWidthDp = ((steps.toDouble() / track.division.stepsPerBeat) * (sectionWidthDp / section.duration.toFloat())).toFloat()
+    val cellWidthDp = gridWidthDp / steps.toFloat()
     val canInteract = interactive && !dimmed && cellWidthDp >= 8f
 
     fun postCommand(cmd: SyntonaCommand) {
@@ -784,12 +931,10 @@ fun RhythmTrackSettingsPopup(
                             .padding(vertical = 3.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
+                        CenteredBadgeText(
                             text = div.label.removePrefix("beat").ifEmpty { "1" },
                             fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) Color.White else Color.Black,
-                            maxLines = 1
+                            color = if (selected) Color.White else Color.Black
                         )
                     }
                 }

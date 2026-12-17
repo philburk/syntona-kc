@@ -389,3 +389,70 @@ actual fun scoreTieCursor(isDarkMode: Boolean): PointerIcon {
     tieCursorCache[isDarkMode] = created
     return created
 }
+
+private var cachedRepeatCursor: PointerIcon? = null
+private var cachedSectionResizeCursor: PointerIcon? = null
+
+private fun buildSimpleCustomCursor(cacheName: String, draw: (Graphics2D, Color, Float) -> Unit): PointerIcon {
+    return try {
+        val toolkit = Toolkit.getDefaultToolkit()
+        val size = 32
+        val best = toolkit.getBestCursorSize(size, size)
+        val w = best.width.coerceAtLeast(size)
+        val h = best.height.coerceAtLeast(size)
+        val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        try {
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+            val halo = Color(0x0F, 0x17, 0x2A, 230)
+            val fg = Color(0xF8, 0xFA, 0xFC)
+            draw(g, halo, 2.2f)
+            draw(g, fg, 0f)
+        } finally {
+            g.dispose()
+        }
+        val hotSpot = Point(16.coerceIn(0, w - 1), 16.coerceIn(0, h - 1))
+        PointerIcon(toolkit.createCustomCursor(img, hotSpot, cacheName))
+    } catch (_: Throwable) {
+        resizeHorizontalCursor()
+    }
+}
+
+actual fun repeatCursor(): PointerIcon {
+    cachedRepeatCursor?.let { return it }
+    val created = buildSimpleCustomCursor("timeline-repeat") { g, color, expand ->
+        g.color = color
+        g.stroke = BasicStroke(2.2f + expand, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        val arc = java.awt.geom.Arc2D.Double(8.0, 9.0, 14.0, 14.0, 90.0, -255.0, java.awt.geom.Arc2D.OPEN)
+        g.draw(arc)
+        val arrow = GeneralPath().apply {
+            moveTo(21.0 + expand * 0.5, 9.0)
+            lineTo(14.5 - expand * 0.3, 4.8 - expand * 0.5)
+            lineTo(14.5 - expand * 0.3, 13.2 + expand * 0.5)
+            closePath()
+        }
+        g.fill(arrow)
+    }
+    cachedRepeatCursor = created
+    return created
+}
+
+actual fun sectionResizeCursor(): PointerIcon {
+    cachedSectionResizeCursor?.let { return it }
+    val created = buildSimpleCustomCursor("timeline-section-resize") { g, color, expand ->
+        g.color = color
+        g.stroke = BasicStroke(2.2f + expand, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.drawLine(23, 7, 23, 25)
+        g.drawLine(6, 16, 15, 16)
+        val arrow = GeneralPath().apply {
+            moveTo(20.5 + expand * 0.4, 16.0)
+            lineTo(13.0 - expand * 0.4, 10.5 - expand * 0.5)
+            lineTo(13.0 - expand * 0.4, 21.5 + expand * 0.5)
+            closePath()
+        }
+        g.fill(arrow)
+    }
+    cachedSectionResizeCursor = created
+    return created
+}

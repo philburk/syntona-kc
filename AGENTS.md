@@ -41,6 +41,10 @@ Syntona must be able to run on both desktop and web platforms.
 Make sure that any widgets or UI elements are web compatible.
 Only use WASM compatible libraries.
 
+## UI Conventions
+
+When placing `Text` inside compact Compose buttons, pills, or badges (e.g. `Box(contentAlignment = Alignment.Center)`), always center it vertically by passing `style = TextStyle(fontSize = ..., lineHeight = ..., textAlign = TextAlign.Center, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both))` so default Material3 line heights do not push or clip text at the bottom.
+
 ## Git
 
 When creating a git commit message, do not exceed 80 characters per line.

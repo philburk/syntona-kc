@@ -72,6 +72,19 @@ open class DrumGridModule(
     var activePatternIndex by mutableIntStateOf(0)
         private set
 
+    /**
+     * Pattern index currently shown/edited in the UI (`null` = Follow-Play mode, displaying
+     * [activePatternIndex] as it changes).
+     */
+    var editPatternIndex by mutableStateOf<Int?>(null)
+        private set
+
+    val isFollowingPlayPattern: Boolean
+        get() = editPatternIndex == null
+
+    val displayedPatternIndex: Int
+        get() = editPatternIndex ?: activePatternIndex
+
     var queuedPatternIndex by mutableStateOf<Int?>(null)
         private set
 
@@ -80,6 +93,10 @@ open class DrumGridModule(
     /** Last triggered column index for UI playhead highlight (-1 when inactive). */
     var activeColumn by mutableIntStateOf(-1)
         private set
+
+    fun setEditPattern(index: Int?) {
+        editPatternIndex = index?.coerceIn(0, NUM_PATTERNS - 1)
+    }
 
     fun getCell(row: Int, col: Int, patternIndex: Int = activePatternIndex): GridCell {
         if (patternIndex !in 0 until NUM_PATTERNS || row !in 0 until rows || col !in 0 until cols) {

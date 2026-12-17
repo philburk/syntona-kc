@@ -366,6 +366,7 @@ class RhythmGridTest {
         )
         editDrum.execute()
         drum.selectPattern(2, immediate = true)
+        drum.setEditPattern(1)
 
         gs.connect(drum.rowOutputs[0], midiOut.input)
         gs.connect(drum.rowOutputs[1], clock.tempo)
@@ -390,6 +391,9 @@ class RhythmGridTest {
 
         val drum2 = gs2.modules.filterIsInstance<Drum4x32Module>().single()
         assertEquals(2, drum2.activePatternIndex)
+        assertEquals(1, drum2.editPatternIndex)
+        assertEquals(1, drum2.displayedPatternIndex)
+        assertFalse(drum2.isFollowingPlayPattern)
         assertFalse(drum2.quantizePatternSwitch)
         assertEquals("Bass", drum2.rowConfigs[0].label)
         assertEquals(GridOutputMode.MELODY, drum2.rowConfigs[0].outputMode)
@@ -420,5 +424,65 @@ class RhythmGridTest {
         CopyPasteService.paste(gs2)
         assertEquals(2, gs2.modules.filterIsInstance<Drum4x32Module>().size)
         CopyPasteService.clear()
+    }
+
+    @Test
+    fun testDrumGridEditPatternAndFollowPlayMode() {
+        val grid = Drum4x8Module()
+        assertTrue(grid.isFollowingPlayPattern)
+        assertNull(grid.editPatternIndex)
+        assertEquals(0, grid.displayedPatternIndex)
+
+        // Follow-Play mode: switching active pattern updates displayedPatternIndex
+        grid.selectPattern(1, immediate = true)
+        assertEquals(1, grid.activePatternIndex)
+        assertEquals(1, grid.displayedPatternIndex)
+
+        // Lock editing to pattern C (index 2) while pattern B (index 1) plays and switches to A (index 0)
+        grid.setEditPattern(2)
+        assertFalse(grid.isFollowingPlayPattern)
+        assertEquals(2, grid.displayedPatternIndex)
+
+        val log = mutableListOf<Pair<String, Message>>()
+        val spy = SpyModule(log)
+        grid.rowOutputs[0].connect(spy.namedScalar("out0"))
+
+        grid.setCell(0, 0, grid.getCell(0, 0, 1).copy(enabled = true, rawValue = 11.0), 1)
+        grid.setCell(0, 0, grid.getCell(0, 0, 0).copy(enabled = true, rawValue = 22.0), 0)
+        // Edit pattern C while B is playing
+        grid.setCell(0, 0, grid.getCell(0, 0, 2).copy(enabled = true, rawValue = 33.0), grid.displayedPatternIndex)
+
+        grid.indexIn.receive(Message.FloatValue(ScoreTime.Zero, 0.0))
+        assertEquals(11.0, (log.last().second as Message.FloatValue).value)
+        assertEquals(2, grid.displayedPatternIndex) // Still showing pattern C for editing
+
+        // Queue Play switch to A on step 0; Edit stays locked to C
+        grid.selectPattern(0)
+        assertEquals(0, grid.queuedPatternIndex)
+        grid.indexIn.receive(Message.FloatValue(ScoreTime.Zero, 0.0))
+        assertEquals(0, grid.activePatternIndex)
+        assertEquals(22.0, (log.last().second as Message.FloatValue).value)
+        assertEquals(2, grid.displayedPatternIndex)
+
+        // Return to Follow-Play mode ("Play" button)
+        grid.setEditPattern(null)
+        assertTrue(grid.isFollowingPlayPattern)
+        assertEquals(0, grid.displayedPatternIndex)
+    }
+
+    @Test
+    fun testRhythmTrackStepCountSnappingAcrossDivisions() {
+        val beatLine = BeatLineModule()
+        val track = beatLine.addTrack(TrackType.RHYTHM) as RhythmTrack
+        val sec = track.addSection(0.0, 4.0)!!
+
+        for (div in GridDivision.entries) {
+            track.division = div
+            for (steps in 1..(div.stepsPerBeat * 4)) {
+                val dur = steps.toDouble() / div.stepsPerBeat.toDouble()
+                track.resizeSection(sec, dur)
+                assertEquals(steps, track.stepCountFor(sec), "Division ${div.label} dur=$dur")
+            }
+        }
     }
 }

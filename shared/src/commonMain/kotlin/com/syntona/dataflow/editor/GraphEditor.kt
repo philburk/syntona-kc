@@ -4861,12 +4861,10 @@ fun TrackHeaderView(
                             .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
+                        CenteredBadgeText(
                             text = "${track.rowConfig.outputMode.shortTag} $divTag",
                             fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1
+                            color = Color.White
                         )
                     }
                     RhythmTrackSettingsPopup(
@@ -5012,8 +5010,9 @@ fun TrackSectionView(
                     }
                 }
 
-                // Repeat drag handle on the last repeated ghost box
                 if (track is RhythmTrack) {
+                    val steps = track.stepCountFor(section)
+                    val gridW = (((steps.toDouble() / track.division.stepsPerBeat) * pxPerUnit) / density).dp
                     RhythmTrackSectionBody(
                         section = section,
                         track = track,
@@ -5023,21 +5022,21 @@ fun TrackSectionView(
                         interactive = false,
                         dimmed = true,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 15.dp, start = 1.dp, end = 1.dp, bottom = 1.dp)
+                            .align(Alignment.BottomStart)
+                            .width(gridW)
+                            .fillMaxHeight()
+                            .padding(top = 15.dp, bottom = 1.dp)
                     )
                 }
 
+                // Hover cursor zone for repeat drag on the last repeated ghost box
                 if (isLastRepeat) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(12.dp, 14.dp)
-                            .background(Color.White.copy(alpha = 0.4f), RoundedCornerShape(topEnd = 2.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        RepeatIcon(size = 8.dp, color = Color.White)
-                    }
+                            .size(width = 10.dp, height = 22.dp)
+                            .pointerHoverIcon(repeatCursor())
+                    )
                 }
             }
         }
@@ -5202,8 +5201,9 @@ fun TrackSectionView(
                     }
                 }
 
-                // Repeat Handle (Top-Right)
                 if (track is RhythmTrack) {
+                    val steps = track.stepCountFor(section)
+                    val gridW = (((steps.toDouble() / track.division.stepsPerBeat) * pxPerUnit) / density).dp
                     RhythmTrackSectionBody(
                         section = section,
                         track = track,
@@ -5212,27 +5212,31 @@ fun TrackSectionView(
                         repeatIndex = 0,
                         interactive = true,
                         dimmed = false,
-                        modifier = Modifier.fillMaxSize().padding(1.dp)
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(gridW)
+                            .fillMaxHeight()
+                            .padding(vertical = 1.dp)
                     )
                 }
 
+                // Invisible edge hover zone for Repeat Handle (Top-Right)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(12.dp, 14.dp)
-                        .background(Color.White.copy(alpha = 0.35f), RoundedCornerShape(topEnd = 2.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    RepeatIcon(size = 8.dp, color = Color.White)
-                }
+                        .width(8.dp)
+                        .fillMaxHeight(0.5f)
+                        .pointerHoverIcon(repeatCursor())
+                )
 
-                // Resize Handle (Bottom-Right)
+                // Invisible edge hover & drag zone for Resize Handle (Bottom-Right)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(12.dp, 14.dp)
-                        .background(Color.White.copy(alpha = 0.45f), RoundedCornerShape(bottomEnd = 2.dp))
-                        .pointerInput(section, module, pxPerUnit, smallestSub) {
+                        .width(8.dp)
+                        .fillMaxHeight(0.5f)
+                        .pointerHoverIcon(sectionResizeCursor())
+                        .pointerInput(section, module, pxPerUnit, smallestSub, (track as? RhythmTrack)?.division) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val down = awaitFirstDown(requireUnconsumed = true)
@@ -5241,7 +5245,14 @@ fun TrackSectionView(
                                     val initialDur = section.duration
                                     var accumDx = 0f
                                     val maxDur = track.getMaxDuration(section, module.maxTime)
-                                    val minDur = if (isBeats) smallestSub else 0.1
+                                    val rhythmTrack = track as? RhythmTrack
+                                    val minDur = if (rhythmTrack != null) {
+                                        1.0 / rhythmTrack.division.stepsPerBeat.toDouble()
+                                    } else if (isBeats) {
+                                        smallestSub
+                                    } else {
+                                        0.1
+                                    }
                                     val clampedMaxDur = maxDur.coerceAtLeast(minDur)
                                     do {
                                         val event = awaitPointerEvent()
@@ -5253,7 +5264,12 @@ fun TrackSectionView(
                                             val dUnits = (accumDx / pxPerUnit).toDouble()
                                             val rawDur = (initialDur + dUnits).coerceIn(minDur, clampedMaxDur)
                                             val isOptionHeld = event.keyboardModifiers.isAltPressed
-                                            val newDur = if (isBeats && !isOptionHeld) {
+                                            val newDur = if (rhythmTrack != null) {
+                                                val stepsPerBeat = rhythmTrack.division.stepsPerBeat
+                                                val maxSteps = kotlin.math.floor(clampedMaxDur * stepsPerBeat + 1e-6).toInt().coerceAtLeast(1)
+                                                val snappedSteps = (rawDur * stepsPerBeat).roundToInt().coerceIn(1, maxSteps)
+                                                snappedSteps.toDouble() / stepsPerBeat.toDouble()
+                                            } else if (isBeats && !isOptionHeld) {
                                                 TimelineBeatUtils.snapToSubdivision(rawDur, smallestSub).coerceIn(minDur, clampedMaxDur)
                                             } else {
                                                 rawDur
@@ -5266,11 +5282,8 @@ fun TrackSectionView(
                                     } while (event.changes.any { it.pressed })
                                 }
                             }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    ResizeHandleIcon(size = 8.dp, color = Color.White)
-                }
+                        }
+                )
             }
         }
     }
@@ -5314,7 +5327,7 @@ fun TrackLaneView(
         TrackType.MESSAGE -> Color(0xFF1E88E5)
         TrackType.MIDI -> Color(0xFFFB8C00)
         TrackType.AUDIO -> Color(0xFF43A047)
-        TrackType.RHYTHM -> Color(0xFF8E24AA)
+        TrackType.RHYTHM -> Color(0xFF6A5B7B)
     }
 
     val maxTimeX = 24.dp * (module.maxTime.toFloat() * coercedZoom)
@@ -5341,7 +5354,7 @@ fun TrackLaneView(
                         if (hitSection != null) {
                             val endPx = ((hitSection.start + hitSection.totalDuration) * pxPerUnit).toFloat()
                             val rep0EndPx = ((hitSection.start + hitSection.duration) * pxPerUnit).toFloat()
-                            val handleW = 18f * density
+                            val handleW = 10f * density
                             val isNearTopRepeat = down.position.y <= 32f * density
                             val isNearEndRight = down.position.x >= (endPx - handleW) && down.position.x <= (endPx + 4f * density)
                             val isNearRep0Right = hitSection.repeats > 1 && down.position.x >= (rep0EndPx - handleW) && down.position.x <= (rep0EndPx + 4f * density) && down.position.y >= (15f * density)
@@ -5859,8 +5872,8 @@ fun TimelineModuleNode(module: TimelineModule, state: GraphState) {
                 ((state.modulePositions[module]?.x ?: 100f) + 30f) * density.density,
                 ((state.modulePositions[module]?.y ?: 100f) + 40f) * density.density
             ),
-            width = 480.dp,
-            height = 180.dp,
+            width = 560.dp,
+            height = 210.dp,
             graphState = state,
             ownerModule = module,
             ownerDocument = FileState.documentFor(state),

@@ -1007,22 +1007,29 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                Text("Quantize pattern switch to step 0", fontSize = 12.sp, color = LABEL_COLOR)
+                Text("Switch on step zero", fontSize = 12.sp, color = LABEL_COLOR)
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val activeLabel = DrumGridModule.PATTERN_LABELS[module.activePatternIndex]
-                Text("Copy $activeLabel ->", fontSize = 11.sp, color = LABEL_COLOR)
+                val targetPat = module.displayedPatternIndex
+                val targetLabel = DrumGridModule.PATTERN_LABELS[targetPat]
+                Text("Copy $targetLabel ->", fontSize = 11.sp, color = LABEL_COLOR)
                 for (p in 0 until DrumGridModule.NUM_PATTERNS) {
-                    if (p != module.activePatternIndex) {
+                    if (p != targetPat) {
                         Box(
                             modifier = Modifier
                                 .background(Color.White, RoundedCornerShape(3.dp))
                                 .border(1.dp, BORDER_COLOR, RoundedCornerShape(3.dp))
-                                .clickable { runOnEngine { module.copyPattern(module.activePatternIndex, p) } }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clickable { runOnEngine { module.copyPattern(targetPat, p) } }
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(DrumGridModule.PATTERN_LABELS[p], fontSize = 11.sp, color = Color.Black)
+                            CenteredBadgeText(
+                                text = DrumGridModule.PATTERN_LABELS[p],
+                                fontSize = 11.sp,
+                                color = Color.Black,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                            )
                         }
                     }
                 }
@@ -1030,10 +1037,16 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                     modifier = Modifier
                         .background(Color(0xFFFFEBEE), RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFFE57373), RoundedCornerShape(3.dp))
-                        .clickable { runOnEngine { module.clearPattern(module.activePatternIndex) } }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clickable { runOnEngine { module.clearPattern(targetPat) } }
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Clear $activeLabel", fontSize = 11.sp, color = Color(0xFFC62828))
+                    CenteredBadgeText(
+                        text = "Clear $targetLabel",
+                        fontSize = 11.sp,
+                        color = Color(0xFFC62828),
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                    )
                 }
             }
         }
@@ -1057,9 +1070,15 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                                 }
                             }
                         }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(mode.displayName, fontSize = 10.sp, color = Color.Black)
+                    CenteredBadgeText(
+                        text = mode.displayName,
+                        fontSize = 10.sp,
+                        color = Color.Black,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                    )
                 }
             }
         }
@@ -1104,6 +1123,7 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                             val selected = cfg.outputMode == mode
                             Box(
                                 modifier = Modifier
+                                    .size(width = 20.dp, height = 18.dp)
                                     .background(
                                         if (selected) modeAccentColor(mode) else Color(0xFFEEEEEE),
                                         RoundedCornerShape(3.dp)
@@ -1112,13 +1132,12 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                                         if (cfg.outputMode != mode) {
                                             postCommand(ChangeDrumGridRowModeCommand(module, r, gs, mode))
                                         }
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
+                                CenteredBadgeText(
                                     text = mode.shortTag,
                                     fontSize = 10.sp,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                                     color = if (selected) Color.White else Color.Black
                                 )
                             }

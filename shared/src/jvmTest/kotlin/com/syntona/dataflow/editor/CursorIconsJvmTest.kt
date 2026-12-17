@@ -16,6 +16,8 @@ class CursorIconsJvmTest {
         assertNotNull(scoreBeamCursor(isDarkMode = false))
         assertNotNull(scoreTieCursor(isDarkMode = true))
         assertNotNull(scoreTieCursor(isDarkMode = false))
+        assertNotNull(repeatCursor())
+        assertNotNull(sectionResizeCursor())
 
         // Exceed cache capacity (128) to exercise bounded eviction without throwing
         for (i in 0 until 160) {

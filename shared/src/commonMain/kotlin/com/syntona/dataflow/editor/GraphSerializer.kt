@@ -733,6 +733,7 @@ object GraphSerializer {
             }
             if (module is DrumGridModule) {
                 append(",\"activePattern\":${module.activePatternIndex}")
+                module.editPatternIndex?.let { append(",\"editPattern\":$it") }
                 append(",\"quantizeSwitch\":${module.quantizePatternSwitch}")
                 append(",\"rows\":[")
                 module.rowConfigs.forEachIndexed { r, cfg ->
@@ -1730,6 +1731,7 @@ object GraphSerializer {
                     }
                 }
                 (obj?.map?.get("quantizeSwitch") as? JsonValue.Bool)?.value?.let { module.quantizePatternSwitch = it }
+                module.setEditPattern((obj?.map?.get("editPattern") as? JsonValue.Num)?.value?.toInt())
             }
 
             // A module whose audio file cannot be read keeps a silent buffer while still showing

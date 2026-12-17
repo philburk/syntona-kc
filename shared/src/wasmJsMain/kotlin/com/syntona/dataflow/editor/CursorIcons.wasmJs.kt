@@ -197,3 +197,35 @@ actual fun scoreTieCursor(isDarkMode: Boolean): PointerIcon {
     wasmTieCursorCache[isDarkMode] = icon
     return icon
 }
+
+private var wasmRepeatCursor: PointerIcon? = null
+private var wasmSectionResizeCursor: PointerIcon? = null
+
+@OptIn(ExperimentalComposeUiApi::class)
+actual fun repeatCursor(): PointerIcon {
+    wasmRepeatCursor?.let { return it }
+    val inner = "<path d='M15,9 A7,7 0 1,1 8.4,18.2' fill='none' stroke-width='2.2' stroke-linecap='round'/>" +
+        "<polygon points='21,9 14.5,4.8 14.5,13.2'/>"
+    val svg = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>" +
+        "<g stroke='#0F172A' fill='#0F172A' stroke-width='3.6'>$inner</g>" +
+        "<g stroke='#F8FAFC' fill='#F8FAFC'>$inner</g></svg>"
+    val encoded = encodeSvgForCssDataUri(svg)
+    val icon = PointerIcon.fromKeyword("url(\"data:image/svg+xml,$encoded\") 16 16, ew-resize")
+    wasmRepeatCursor = icon
+    return icon
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+actual fun sectionResizeCursor(): PointerIcon {
+    wasmSectionResizeCursor?.let { return it }
+    val inner = "<line x1='23' y1='7' x2='23' y2='25' stroke-width='2.2' stroke-linecap='round'/>" +
+        "<line x1='6' y1='16' x2='15' y2='16' stroke-width='2.2' stroke-linecap='round'/>" +
+        "<polygon points='20.5,16 13,10.5 13,21.5'/>"
+    val svg = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>" +
+        "<g stroke='#0F172A' fill='#0F172A' stroke-width='3.6'>$inner</g>" +
+        "<g stroke='#F8FAFC' fill='#F8FAFC'>$inner</g></svg>"
+    val encoded = encodeSvgForCssDataUri(svg)
+    val icon = PointerIcon.fromKeyword("url(\"data:image/svg+xml,$encoded\") 16 16, ew-resize")
+    wasmSectionResizeCursor = icon
+    return icon
+}
