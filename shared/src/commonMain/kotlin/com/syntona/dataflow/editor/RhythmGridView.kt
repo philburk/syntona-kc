@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.syntona.dataflow.engine.SyntonaCommand
-import com.syntona.dataflow.modules.DrumGridModule
+import com.syntona.dataflow.modules.GridPatternModule
 import com.syntona.dataflow.modules.GridCell
 import com.syntona.dataflow.modules.GridDivision
 import com.syntona.dataflow.modules.GridOutputMode
@@ -104,7 +104,7 @@ data class GridPaintEdit(
 )
 
 /**
- * Shared single-Canvas rhythm/step grid widget used by both [DrumGridModuleNode] and
+ * Shared single-Canvas rhythm/step grid widget used by both [GridPatternModuleNode] and
  * BeatLine [RhythmTrack] sections.
  *
  * Gesture model:
@@ -456,10 +456,10 @@ fun RhythmGridView(
 }
 
 /**
- * Graph canvas node for standalone [DrumGridModule] (`drum4x8`, `drum4x16`, `drum4x32`, `drum8x16`).
+ * Graph canvas node for standalone [GridPatternModule] (`grid4x8`, `grid4x16`, `grid4x32`, `grid8x16`).
  */
 @Composable
-fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
+fun GridPatternModuleNode(module: GridPatternModule, state: GraphState) {
     val colors = LocalGraphColors.current
     val isSelected = state.selectedModules.contains(module)
     val borderColor = if (isSelected) colors.moduleBorderSelected else colors.moduleBorder
@@ -552,7 +552,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                             color = colors.moduleSecondaryText,
                             modifier = Modifier.width(32.dp)
                         )
-                        for (p in 0 until DrumGridModule.NUM_PATTERNS) {
+                        for (p in 0 until GridPatternModule.NUM_PATTERNS) {
                             val isActive = module.activePatternIndex == p
                             val isQueued = module.queuedPatternIndex == p
                             Box(
@@ -577,7 +577,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                                 contentAlignment = Alignment.Center
                             ) {
                                 CenteredBadgeText(
-                                    text = DrumGridModule.PATTERN_LABELS[p],
+                                    text = GridPatternModule.PATTERN_LABELS[p],
                                     fontSize = 10.sp,
                                     color = if (isActive) Color.Black else Color.White
                                 )
@@ -624,7 +624,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                             modifier = Modifier.width(32.dp)
                         )
                         val isFollowing = module.isFollowingPlayPattern
-                        for (p in 0 until DrumGridModule.NUM_PATTERNS) {
+                        for (p in 0 until GridPatternModule.NUM_PATTERNS) {
                             val isLockedEdit = module.editPatternIndex == p
                             val isFollowedShown = isFollowing && shownPatternIndex == p
                             Box(
@@ -648,7 +648,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                                 contentAlignment = Alignment.Center
                             ) {
                                 CenteredBadgeText(
-                                    text = DrumGridModule.PATTERN_LABELS[p],
+                                    text = GridPatternModule.PATTERN_LABELS[p],
                                     fontSize = 10.sp,
                                     color = if (isLockedEdit) Color.Black else Color.White
                                 )
@@ -715,7 +715,7 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                                         .background(modeAccentColor(cfg.outputMode), RoundedCornerShape(3.dp))
                                         .clickable {
                                             runUndoable(
-                                                ChangeDrumGridRowModeCommand(
+                                                ChangeGridPatternRowModeCommand(
                                                     module = module,
                                                     rowIndex = r,
                                                     graphState = state,
@@ -751,10 +751,10 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                     onToggleCell = { r, c, newCell ->
                         val oldCell = module.getCell(r, c, patIdx)
                         runUndoable(
-                            EditDrumGridCellsCommand(
+                            EditGridPatternCellsCommand(
                                 module = module,
                                 patternIndex = patIdx,
-                                edits = listOf(DrumGridCellEdit(r, c, oldCell, newCell))
+                                edits = listOf(GridPatternCellEdit(r, c, oldCell, newCell))
                             )
                         )
                     },
@@ -763,18 +763,18 @@ fun DrumGridModuleNode(module: DrumGridModule, state: GraphState) {
                     },
                     onValueDragCommit = { r, c, initialCell, finalCell ->
                         runUndoable(
-                            EditDrumGridCellsCommand(
+                            EditGridPatternCellsCommand(
                                 module = module,
                                 patternIndex = patIdx,
-                                edits = listOf(DrumGridCellEdit(r, c, initialCell, finalCell))
+                                edits = listOf(GridPatternCellEdit(r, c, initialCell, finalCell))
                             )
                         )
                     },
                     onPaintSweepCommit = { edits ->
                         val cmdEdits = edits.map { e ->
-                            DrumGridCellEdit(e.row, e.col, e.oldCell, e.newCell)
+                            GridPatternCellEdit(e.row, e.col, e.oldCell, e.newCell)
                         }
-                        runUndoable(EditDrumGridCellsCommand(module, patIdx, cmdEdits))
+                        runUndoable(EditGridPatternCellsCommand(module, patIdx, cmdEdits))
                     },
                     modifier = Modifier
                         .width(gridWidth)

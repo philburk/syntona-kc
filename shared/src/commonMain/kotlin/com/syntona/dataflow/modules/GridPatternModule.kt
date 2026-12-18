@@ -16,14 +16,14 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * Multi-row, multi-column rhythm/step grid module driven by an incoming [indexIn] value,
+ * Multi-row, multi-column pattern/step grid module driven by an incoming [indexIn] value,
  * similar to [TableModule] but supporting 4 pattern banks (A..D), step-0 quantized switching,
  * and per-row output modes ([GridOutputMode]: RHYTHM, MELODY, CONTROL, RAW_VALUE).
  */
-open class DrumGridModule(
+open class GridPatternModule(
     val rows: Int,
     val cols: Int
-) : Module("drum${rows}x${cols}") {
+) : Module("grid${rows}x${cols}") {
 
     companion object {
         const val NUM_PATTERNS = 4
@@ -268,7 +268,7 @@ open class DrumGridModule(
     }
 }
 
-class Drum4x8Module : DrumGridModule(4, 8)
-class Drum4x16Module : DrumGridModule(4, 16)
-class Drum4x32Module : DrumGridModule(4, 32)
-class Drum8x16Module : DrumGridModule(8, 16)
+class Grid4x8Module : GridPatternModule(4, 8)
+class Grid4x16Module : GridPatternModule(4, 16)
+class Grid4x32Module : GridPatternModule(4, 32)
+class Grid8x16Module : GridPatternModule(8, 16)

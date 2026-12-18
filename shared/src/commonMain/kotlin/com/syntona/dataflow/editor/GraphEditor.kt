@@ -160,7 +160,7 @@ import com.syntona.dataflow.modules.ChebyshevOscModule
 import com.syntona.dataflow.modules.KSynInstrumentModule
 import com.softsynth.ksyn.unitgen.ChebyshevOscillator
 import com.syntona.dataflow.modules.BeatLineModule
-import com.syntona.dataflow.modules.DrumGridModule
+import com.syntona.dataflow.modules.GridPatternModule
 import com.syntona.dataflow.modules.TimelineBeatUtils
 import com.syntona.dataflow.modules.TimelineModule
 import com.syntona.dataflow.modules.TimelineTrigger
@@ -499,7 +499,7 @@ fun GraphEditor(state: GraphState, modifier: Modifier = Modifier) {
                                 is SendModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
                                 is ReceiveModule -> ModuleNode(module, state, headerColor = colors.headerInputOutput, label = module.name)
                                 is TimelineModule -> TimelineModuleNode(module, state)
-                                is DrumGridModule -> DrumGridModuleNode(module, state)
+                                is GridPatternModule -> GridPatternModuleNode(module, state)
                                 is MidiInModule -> MidiInModuleNode(module, state)
                                 is MidiOutModule -> MidiOutModuleNode(module, state)
                                 else -> ModuleNode(module, state)

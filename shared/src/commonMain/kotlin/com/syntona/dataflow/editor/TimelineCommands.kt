@@ -3,7 +3,7 @@ package com.syntona.dataflow.editor
 import com.syntona.dataflow.engine.SyntonaCommand
 import com.syntona.dataflow.model.InputJack
 import com.syntona.dataflow.model.OutputJack
-import com.syntona.dataflow.modules.DrumGridModule
+import com.syntona.dataflow.modules.GridPatternModule
 import com.syntona.dataflow.modules.GridCell
 import com.syntona.dataflow.modules.GridOutputMode
 import com.syntona.dataflow.modules.RhythmSectionData
@@ -56,17 +56,17 @@ class AddSectionCommand(
     }
 }
 
-data class DrumGridCellEdit(
+data class GridPatternCellEdit(
     val row: Int,
     val col: Int,
     val oldCell: GridCell,
     val newCell: GridCell
 )
 
-class EditDrumGridCellsCommand(
-    val module: DrumGridModule,
+class EditGridPatternCellsCommand(
+    val module: GridPatternModule,
     val patternIndex: Int,
-    val edits: List<DrumGridCellEdit>
+    val edits: List<GridPatternCellEdit>
 ) : SyntonaCommand {
     override val isUndoable: Boolean get() = edits.isNotEmpty()
     override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
@@ -124,8 +124,8 @@ class EditRhythmTrackCellsCommand(
     }
 }
 
-class ChangeDrumGridRowModeCommand(
-    val module: DrumGridModule,
+class ChangeGridPatternRowModeCommand(
+    val module: GridPatternModule,
     val rowIndex: Int,
     val graphState: GraphState?,
     val newMode: GridOutputMode

@@ -24,7 +24,7 @@ import com.syntona.dataflow.model.UniversalOutputJack
 import com.syntona.dataflow.model.VoiceInputJack
 import com.syntona.dataflow.model.VoiceOutputJack
 import com.syntona.dataflow.modules.AudioInputModule
-import com.syntona.dataflow.modules.DrumGridModule
+import com.syntona.dataflow.modules.GridPatternModule
 import com.syntona.dataflow.modules.FaderModule
 import com.syntona.dataflow.modules.GridOutputMode
 import com.syntona.dataflow.modules.GridRowConfig
@@ -874,7 +874,7 @@ class GraphState(private val onModuleAdded: ((Module) -> Unit)? = null) {
                     m.defaultIsExponential = nonCommand.all { it.input.isExponential }
                 }
             }
-            is DrumGridModule -> {
+            is GridPatternModule -> {
                 val rowIdx = m.rowOutputs.indexOf(output)
                 if (rowIdx >= 0) {
                     val cfg = m.rowConfigs[rowIdx]

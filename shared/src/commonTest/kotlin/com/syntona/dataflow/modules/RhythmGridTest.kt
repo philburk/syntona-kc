@@ -2,11 +2,11 @@ package com.syntona.dataflow.modules
 
 import androidx.compose.ui.geometry.Offset
 import com.syntona.core.model.ScoreTime
-import com.syntona.dataflow.editor.ChangeDrumGridRowModeCommand
+import com.syntona.dataflow.editor.ChangeGridPatternRowModeCommand
 import com.syntona.dataflow.editor.ChangeRhythmTrackModeCommand
 import com.syntona.dataflow.editor.CopyPasteService
-import com.syntona.dataflow.editor.DrumGridCellEdit
-import com.syntona.dataflow.editor.EditDrumGridCellsCommand
+import com.syntona.dataflow.editor.GridPatternCellEdit
+import com.syntona.dataflow.editor.EditGridPatternCellsCommand
 import com.syntona.dataflow.editor.EditRhythmTrackCellsCommand
 import com.syntona.dataflow.editor.GraphSerializer
 import com.syntona.dataflow.editor.GraphState
@@ -143,20 +143,24 @@ class RhythmGridTest {
     }
 
     @Test
-    fun testRegistryEntriesForDrumGridModules() {
-        val names = listOf("drum4x8", "drum4x16", "drum4x32", "drum8x16")
+    fun testRegistryEntriesForGridPatternModules() {
+        val names = listOf("grid4x8", "grid4x16", "grid4x32", "grid8x16")
         for (name in names) {
             val creator = ModuleRegistry.findCreator("music.compose.$name")
             assertNotNull(creator, "Missing registry entry for $name")
-            val mod = creator() as DrumGridModule
+            val mod = creator() as GridPatternModule
             assertEquals(name, mod.type)
             assertNotNull(ModuleRegistry.getDescription(name))
         }
+        assertEquals("grid4x8", ModuleRegistry.resolveLegacyModuleName("drum4x8"))
+        assertEquals("grid4x16", ModuleRegistry.resolveLegacyModuleName("drum4x16"))
+        assertEquals("grid4x32", ModuleRegistry.resolveLegacyModuleName("drum4x32"))
+        assertEquals("grid8x16", ModuleRegistry.resolveLegacyModuleName("drum8x16"))
     }
 
     @Test
-    fun testDrumGridModuleModuloBottomToTopAndPatterns() {
-        val grid = Drum4x16Module()
+    fun testGridPatternModuleModuloBottomToTopAndPatterns() {
+        val grid = Grid4x16Module()
         val log = mutableListOf<Pair<String, Message>>()
         val spy = SpyModule(log)
         for (r in 0 until grid.rows) {
@@ -200,9 +204,9 @@ class RhythmGridTest {
     }
 
     @Test
-    fun testDrumGridJackSwapRangeAdoptionAndUndo() {
+    fun testGridPatternJackSwapRangeAdoptionAndUndo() {
         val gs = GraphState()
-        val grid = Drum4x8Module()
+        val grid = Grid4x8Module()
         val targetMod = BeatClockModule()
         gs.addModule(grid, Offset(10f, 10f))
         gs.addModule(targetMod, Offset(300f, 10f))
@@ -214,7 +218,7 @@ class RhythmGridTest {
         assertEquals(1, gs.connections.size)
 
         // Switch row 1 from RAW_VALUE to RHYTHM -> swaps to VoiceOutputJack and disconnects wire
-        val cmd = ChangeDrumGridRowModeCommand(grid, 1, gs, GridOutputMode.RHYTHM)
+        val cmd = ChangeGridPatternRowModeCommand(grid, 1, gs, GridOutputMode.RHYTHM)
         cmd.execute()
         assertIs<VoiceOutputJack>(grid.rowOutputs[1])
         assertEquals("out1", grid.rowOutputs[1].name)
@@ -226,7 +230,7 @@ class RhythmGridTest {
         gs.addModule(midiIn, Offset(300f, 150f))
         gs.connect(grid.rowOutputs[1], midiIn.input)
         assertEquals(1, gs.connections.size)
-        val cmdMidiToCc = ChangeDrumGridRowModeCommand(grid, 1, gs, GridOutputMode.CONTROL)
+        val cmdMidiToCc = ChangeGridPatternRowModeCommand(grid, 1, gs, GridOutputMode.CONTROL)
         cmdMidiToCc.execute()
         assertIs<VoiceOutputJack>(grid.rowOutputs[1])
         assertEquals(1, gs.connections.size)
@@ -339,7 +343,7 @@ class RhythmGridTest {
     @Test
     fun testGridCommandsAndSerializationRoundTrip() {
         val gs = GraphState()
-        val drum = Drum4x32Module()
+        val drum = Grid4x32Module()
         val beatLine = BeatLineModule()
         val midiOut = MidiOutModule()
         val clock = BeatClockModule()
@@ -356,12 +360,12 @@ class RhythmGridTest {
         drum.rowConfigs[0].maxPitch = 48.0
         drum.quantizePatternSwitch = false
 
-        val editDrum = EditDrumGridCellsCommand(
+        val editDrum = EditGridPatternCellsCommand(
             module = drum,
             patternIndex = 2,
             edits = listOf(
-                DrumGridCellEdit(0, 5, drum.getCell(0, 5, 2), GridCell(enabled = true, pitch = 43.0)),
-                DrumGridCellEdit(1, 3, drum.getCell(1, 3, 2), GridCell(enabled = true, rawValue = 220.0))
+                GridPatternCellEdit(0, 5, drum.getCell(0, 5, 2), GridCell(enabled = true, pitch = 43.0)),
+                GridPatternCellEdit(1, 3, drum.getCell(1, 3, 2), GridCell(enabled = true, rawValue = 220.0))
             )
         )
         editDrum.execute()
@@ -389,7 +393,7 @@ class RhythmGridTest {
         val gs2 = GraphState()
         GraphSerializer.deserialize(gs2, json)
 
-        val drum2 = gs2.modules.filterIsInstance<Drum4x32Module>().single()
+        val drum2 = gs2.modules.filterIsInstance<Grid4x32Module>().single()
         assertEquals(2, drum2.activePatternIndex)
         assertEquals(1, drum2.editPatternIndex)
         assertEquals(1, drum2.displayedPatternIndex)
@@ -422,13 +426,13 @@ class RhythmGridTest {
         CopyPasteService.clear()
         CopyPasteService.copy(gs2, listOf(drum2))
         CopyPasteService.paste(gs2)
-        assertEquals(2, gs2.modules.filterIsInstance<Drum4x32Module>().size)
+        assertEquals(2, gs2.modules.filterIsInstance<Grid4x32Module>().size)
         CopyPasteService.clear()
     }
 
     @Test
-    fun testDrumGridEditPatternAndFollowPlayMode() {
-        val grid = Drum4x8Module()
+    fun testGridPatternEditPatternAndFollowPlayMode() {
+        val grid = Grid4x8Module()
         assertTrue(grid.isFollowingPlayPattern)
         assertNull(grid.editPatternIndex)
         assertEquals(0, grid.displayedPatternIndex)

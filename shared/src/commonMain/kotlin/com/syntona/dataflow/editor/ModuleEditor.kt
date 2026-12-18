@@ -33,7 +33,7 @@ import com.syntona.dataflow.model.supportsAutoDisableVoice
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.modules.AudioInputModule
-import com.syntona.dataflow.modules.DrumGridModule
+import com.syntona.dataflow.modules.GridPatternModule
 import com.syntona.dataflow.modules.EnvSegModule
 import com.syntona.dataflow.modules.GridOutputMode
 import com.syntona.dataflow.modules.InputModule
@@ -166,8 +166,8 @@ fun ModuleEditor(
                     MidiInModuleEditor(module)
                 } else if (module is MidiOutModule) {
                     MidiOutModuleEditor(module)
-                } else if (module is DrumGridModule) {
-                    DrumGridModuleEditor(module, graphState)
+                } else if (module is GridPatternModule) {
+                    GridPatternModuleEditor(module, graphState)
                 } else if (module is InputModule) {
                     module.patchJack?.takeIf { it.isModuleEditorVisible }?.let { jack ->
                         JackEditorRow(jack)
@@ -967,7 +967,7 @@ internal fun AutoDisableVoiceEditor(
 }
 
 @Composable
-private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?) {
+private fun GridPatternModuleEditor(module: GridPatternModule, graphState: GraphState?) {
     val gs = graphState ?: module.parentPatch?.graphState
     val engine = gs?.engine
 
@@ -1012,9 +1012,9 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val targetPat = module.displayedPatternIndex
-                val targetLabel = DrumGridModule.PATTERN_LABELS[targetPat]
+                val targetLabel = GridPatternModule.PATTERN_LABELS[targetPat]
                 Text("Copy $targetLabel ->", fontSize = 11.sp, color = LABEL_COLOR)
-                for (p in 0 until DrumGridModule.NUM_PATTERNS) {
+                for (p in 0 until GridPatternModule.NUM_PATTERNS) {
                     if (p != targetPat) {
                         Box(
                             modifier = Modifier
@@ -1025,7 +1025,7 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                             contentAlignment = Alignment.Center
                         ) {
                             CenteredBadgeText(
-                                text = DrumGridModule.PATTERN_LABELS[p],
+                                text = GridPatternModule.PATTERN_LABELS[p],
                                 fontSize = 11.sp,
                                 color = Color.Black,
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
@@ -1066,7 +1066,7 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                         .clickable {
                             for (r in 0 until module.rows) {
                                 if (module.rowConfigs[r].outputMode != mode) {
-                                    postCommand(ChangeDrumGridRowModeCommand(module, r, gs, mode))
+                                    postCommand(ChangeGridPatternRowModeCommand(module, r, gs, mode))
                                 }
                             }
                         }
@@ -1130,7 +1130,7 @@ private fun DrumGridModuleEditor(module: DrumGridModule, graphState: GraphState?
                                     )
                                     .clickable {
                                         if (cfg.outputMode != mode) {
-                                            postCommand(ChangeDrumGridRowModeCommand(module, r, gs, mode))
+                                            postCommand(ChangeGridPatternRowModeCommand(module, r, gs, mode))
                                         }
                                     },
                                 contentAlignment = Alignment.Center

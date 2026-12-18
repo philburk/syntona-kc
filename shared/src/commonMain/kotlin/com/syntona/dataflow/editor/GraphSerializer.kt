@@ -90,7 +90,7 @@ import com.syntona.dataflow.modules.MidiTrack
 import com.syntona.dataflow.modules.MidiSectionData
 import com.syntona.dataflow.modules.AudioTrack
 import com.syntona.dataflow.modules.AudioSectionData
-import com.syntona.dataflow.modules.DrumGridModule
+import com.syntona.dataflow.modules.GridPatternModule
 import com.syntona.dataflow.modules.GridCell
 import com.syntona.dataflow.modules.GridDivision
 import com.syntona.dataflow.modules.GridOutputMode
@@ -731,7 +731,7 @@ object GraphSerializer {
                 }
                 append("]")
             }
-            if (module is DrumGridModule) {
+            if (module is GridPatternModule) {
                 append(",\"activePattern\":${module.activePatternIndex}")
                 module.editPatternIndex?.let { append(",\"editPattern\":$it") }
                 append(",\"quantizeSwitch\":${module.quantizePatternSwitch}")
@@ -753,7 +753,7 @@ object GraphSerializer {
                 }
                 append("]")
                 append(",\"patterns\":[")
-                for (p in 0 until DrumGridModule.NUM_PATTERNS) {
+                for (p in 0 until GridPatternModule.NUM_PATTERNS) {
                     if (p > 0) append(",")
                     append("[")
                     var firstCell = true
@@ -1691,7 +1691,7 @@ object GraphSerializer {
                 }
             }
 
-            if (module is DrumGridModule) {
+            if (module is GridPatternModule) {
                 (obj?.map?.get("rows") as? JsonValue.Arr)?.items?.forEachIndexed { r, rowVal ->
                     if (r >= module.rows) return@forEachIndexed
                     val rowObj = rowVal as? JsonValue.Obj ?: return@forEachIndexed
@@ -1713,7 +1713,7 @@ object GraphSerializer {
                     module.setRowOutputMode(r, mode, graphState = null)
                 }
                 (obj?.map?.get("patterns") as? JsonValue.Arr)?.items?.forEachIndexed { p, patVal ->
-                    if (p >= DrumGridModule.NUM_PATTERNS) return@forEachIndexed
+                    if (p >= GridPatternModule.NUM_PATTERNS) return@forEachIndexed
                     module.clearPattern(p)
                     val cellArr = (patVal as? JsonValue.Arr)?.items ?: return@forEachIndexed
                     for (entryVal in cellArr) {
@@ -1815,7 +1815,7 @@ object GraphSerializer {
             if (module !is PatchModule) {
                 applyModuleJacks(module, obj, jacks)
             }
-            if (module is DrumGridModule) {
+            if (module is GridPatternModule) {
                 (obj?.map?.get("activePattern") as? JsonValue.Num)?.value?.toInt()?.let {
                     module.selectPattern(it, immediate = true)
                 }
