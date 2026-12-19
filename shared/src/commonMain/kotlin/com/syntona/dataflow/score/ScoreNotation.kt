@@ -2656,11 +2656,14 @@ object ScoreEditing {
     fun copySelectedEntries(
         measures: List<ScoreMeasure>,
         selection: Set<ScoreItemLocation>,
+        baseMeasureIdx: Int? = null,
     ): List<ScoreClipboardItem> {
         if (selection.isEmpty()) return emptyList()
         val bySlot = selection.groupBy { it.slotLocation() }
         val sortedSlots = bySlot.keys.sortedWith(compareBy<ScoreItemLocation> { it.measureIdx }.thenBy { it.itemIdx })
-        val firstMeasureIdx = sortedSlots.firstOrNull { itemAt(measures, it) != null }?.measureIdx ?: return emptyList()
+        val firstMeasureIdx = baseMeasureIdx
+            ?: sortedSlots.firstOrNull { itemAt(measures, it) != null }?.measureIdx
+            ?: return emptyList()
         val copied = mutableListOf<ScoreClipboardItem>()
         for (idx in sortedSlots.indices) {
             val slot = sortedSlots[idx]
@@ -2720,6 +2723,70 @@ object ScoreEditing {
      * - Item selections ([selectedLocations] non-empty) capture items + measure offsets + attached clefs.
      * - Standalone clef selection ([selectedClefChange] non-null) captures [ScoreClipboardContent.ClefOnly].
      */
+    fun staffIdsFor(instruments: List<ScoreInstrumentPart>): List<ScoreStaffId> = buildList {
+        for (iIdx in instruments.indices) {
+            add(ScoreStaffId(iIdx, 0))
+            if (instruments[iIdx].staffCount >= 2) {
+                add(ScoreStaffId(iIdx, 1))
+            }
+        }
+    }
+
+    /** Clears items and item-attached markings in [targetMeasures] on a single staff while pruning outgoing ties. */
+    fun clearMeasuresOnStaff(
+        measures: List<ScoreMeasure>,
+        targetMeasures: Set<Int>,
+        autoFillRests: Boolean = false,
+        initialTimeSignature: TimeSignature = TimeSignature.COMMON_TIME,
+    ): List<ScoreMeasure> {
+        if (targetMeasures.isEmpty()) return measures
+        val mutable = renumber(measures).toMutableList()
+        var changed = false
+        for (mIdx in targetMeasures) {
+            if (mIdx !in mutable.indices) continue
+            val m = mutable[mIdx]
+            val cleared = m.copy(
+                items = emptyList(),
+                clefChanges = m.clefChanges.filterKeys { it == 0 },
+                dynamics = emptyMap(),
+                techniques = emptyMap(),
+                beamOverrides = emptyMap(),
+            )
+            if (cleared != m) {
+                mutable[mIdx] = cleared
+                changed = true
+            }
+        }
+        if (!changed) return measures
+        for (mIdx in targetMeasures) {
+            if (mIdx > 0 && (mIdx - 1) !in targetMeasures) {
+                pruneOutgoingTieAtMeasureEnd(mutable, mIdx - 1)
+            }
+        }
+        return if (autoFillRests) {
+            fillMeasuresWithRests(mutable, initialTimeSignature)
+        } else {
+            renumber(mutable)
+        }
+    }
+
+    private fun pruneOutgoingTieAtMeasureEnd(measures: MutableList<ScoreMeasure>, fromMIdx: Int) {
+        if (fromMIdx !in measures.indices) return
+        val m = measures[fromMIdx]
+        val last = m.items.lastOrNull() ?: return
+        val nextMidis = nextItemLocation(measures, fromMIdx, m.items.lastIndex)
+            ?.let { itemAt(measures, it) }
+            ?.soundingPitches()
+            ?.map { it.midiPitch }
+            ?.toSet()
+            ?: emptySet()
+        val cleaned = retainMatchingOutgoingTies(last, nextMidis)
+        if (cleaned !== last) {
+            val updatedItems = m.items.toMutableList().apply { set(lastIndex, cleaned) }
+            measures[fromMIdx] = m.copy(items = updatedItems)
+        }
+    }
+
     fun copySelectionContent(
         measures: List<ScoreMeasure>,
         initialClef: Clef,
@@ -2730,6 +2797,7 @@ object ScoreEditing {
         selectedClefChange: ScoreClefLocation? = null,
         selectedDynamics: Set<ScoreDynamicLocation> = emptySet(),
         selectedTechniques: Set<ScoreTechniqueLocation> = emptySet(),
+        initialTempo: ScoreTempoMarking? = null,
     ): ScoreClipboardContent? {
         val validMeasures = selectedMeasures.filter { it in measures.indices }.sorted()
         if (validMeasures.isNotEmpty()) {
@@ -2747,6 +2815,7 @@ object ScoreEditing {
                     openingKey = effectiveKeyAtMeasure(measures, initialKeySignature, mIdx),
                     openingTime = effectiveTimeAtMeasure(measures, initialTimeSignature, mIdx),
                     openingClef = effectiveClefAt(measures, initialClef, mIdx, itemIdx = 0),
+                    openingTempo = initialTempo?.let { effectiveTempoAtMeasure(measures, it, mIdx) },
                 )
             }
             return ScoreClipboardContent.MeasureRange(copiedMeasures)
@@ -3115,7 +3184,923 @@ object ScoreEditing {
             initialTimeSignature = initialTimeSignature,
             initialClef = initialClef,
         )
+        is ScoreClipboardContent.MultiStaffMeasureRange -> null
+        is ScoreClipboardContent.MultiStaffItemSelection -> null
+        is ScoreClipboardContent.MultiStaffDynamicsOnly -> null
+        is ScoreClipboardContent.MultiStaffTechniquesOnly -> null
         is ScoreClipboardContent.ClefOnly -> null
+    }
+
+    /**
+     * Builds a typed [ScoreClipboardContent] snapshot across one or more staves in [instruments].
+     * Single-staff selections produce single-staff variants (`MeasureRange`, `ItemSelection`, etc.)
+     * while selections spanning 2+ staves produce `MultiStaff*` variants with `staffOffset` relative
+     * to the topmost copied staff.
+     */
+    fun copyScoreSelection(
+        instruments: List<ScoreInstrumentPart>,
+        initialKeySignature: KeySignature,
+        initialTimeSignature: TimeSignature,
+        initialTempo: ScoreTempoMarking = ScoreTempoMarking.DEFAULT,
+        selectedLocations: Set<ScoreItemLocation> = emptySet(),
+        selectedMeasures: Set<Int> = emptySet(),
+        selectedMeasureStaves: Set<ScoreStaffId> = emptySet(),
+        selectedClefChange: ScoreClefLocation? = null,
+        selectedDynamics: Set<ScoreDynamicLocation> = emptySet(),
+        selectedTechniques: Set<ScoreTechniqueLocation> = emptySet(),
+        activeStaff: ScoreStaffId = ScoreStaffId(0, 0),
+    ): ScoreClipboardContent? {
+        val allStaves = staffIdsFor(instruments)
+        if (allStaves.isEmpty()) return null
+        val staffOrder = allStaves.withIndex().associate { (idx, id) -> id to idx }
+        fun measuresFor(staff: ScoreStaffId): List<ScoreMeasure> =
+            instruments[staff.instrumentIdx].measuresForStaff(staff.staffIdx)
+        fun clefFor(staff: ScoreStaffId): Clef =
+            instruments[staff.instrumentIdx].clefForStaff(staff.staffIdx)
+
+        val maxBarCount = allStaves.maxOf { measuresFor(it).size }
+        val validMeasures = selectedMeasures.filter { it in 0 until maxBarCount }.sorted()
+        if (validMeasures.isNotEmpty()) {
+            val stavesToCopy = when {
+                selectedMeasureStaves.any { it in staffOrder } ->
+                    selectedMeasureStaves.filter { it in staffOrder }.distinct().sortedBy { staffOrder.getValue(it) }
+                else -> {
+                    val fromSelection = (selectedLocations.map { it.staff } +
+                        selectedDynamics.map { it.staff } +
+                        selectedTechniques.map { it.staff })
+                        .filter { it in staffOrder }
+                        .distinct()
+                        .sortedBy { staffOrder.getValue(it) }
+                    fromSelection.ifEmpty { allStaves }
+                }
+            }
+            val range = validMeasures.min()..validMeasures.max()
+            val copiedByStaff = stavesToCopy.map { staffId ->
+                val ms = measuresFor(staffId)
+                val initClef = clefFor(staffId)
+                val copiedMeasures = range.map { mIdx ->
+                    val m = ms.getOrNull(mIdx) ?: ScoreMeasure(mIdx + 1, emptyList())
+                    ScoreClipboardMeasure(
+                        measure = m.copy(
+                            items = m.items.toList(),
+                            clefChanges = m.clefChanges.toMap(),
+                            dynamics = m.dynamics.toMap(),
+                            techniques = m.techniques.toMap(),
+                            beamOverrides = m.beamOverrides.toMap(),
+                        ),
+                        openingKey = effectiveKeyAtMeasure(ms, initialKeySignature, mIdx.coerceAtMost(ms.lastIndex)),
+                        openingTime = effectiveTimeAtMeasure(ms, initialTimeSignature, mIdx.coerceAtMost(ms.lastIndex)),
+                        openingClef = if (mIdx in ms.indices) {
+                            effectiveClefAt(ms, initClef, mIdx, itemIdx = 0)
+                        } else {
+                            effectiveClefAt(ms, initClef, ms.lastIndex, Int.MAX_VALUE)
+                        },
+                        openingTempo = effectiveTempoAtMeasure(ms, initialTempo, mIdx.coerceAtMost(ms.lastIndex)),
+                    )
+                }
+                staffId to copiedMeasures
+            }
+            return if (copiedByStaff.size == 1) {
+                ScoreClipboardContent.MeasureRange(copiedByStaff[0].second)
+            } else {
+                val baseIdx = staffOrder.getValue(copiedByStaff.first().first)
+                ScoreClipboardContent.MultiStaffMeasureRange(
+                    copiedByStaff.map { (staffId, cms) ->
+                        ScoreClipboardStaffMeasures(staffOrder.getValue(staffId) - baseIdx, cms)
+                    }
+                )
+            }
+        }
+
+        val validLocs = selectedLocations.filter { loc ->
+            loc.staff in staffOrder && itemAt(measuresFor(loc.staff), loc) != null
+        }
+        if (validLocs.isNotEmpty()) {
+            val grouped = validLocs.groupBy { it.staff }
+                .entries
+                .sortedBy { staffOrder.getValue(it.key) }
+            return if (grouped.size == 1) {
+                val (staffId, locs) = grouped[0]
+                val entries = copySelectedEntries(measuresFor(staffId), locs.toCollection(linkedSetOf()))
+                if (entries.isEmpty()) null else ScoreClipboardContent.ItemSelection(entries)
+            } else {
+                val minMeasureIdx = validLocs.minOf { it.measureIdx }
+                val baseIdx = staffOrder.getValue(grouped.first().key)
+                val staffItems = grouped.mapNotNull { (staffId, locs) ->
+                    val entries = copySelectedEntries(
+                        measures = measuresFor(staffId),
+                        selection = locs.toCollection(linkedSetOf()),
+                        baseMeasureIdx = minMeasureIdx,
+                    )
+                    if (entries.isEmpty()) null else ScoreClipboardStaffItems(staffOrder.getValue(staffId) - baseIdx, entries)
+                }
+                if (staffItems.isEmpty()) null else ScoreClipboardContent.MultiStaffItemSelection(staffItems)
+            }
+        }
+
+        val validDyns = selectedDynamics.filter { loc ->
+            loc.staff in staffOrder && measuresFor(loc.staff).getOrNull(loc.measureIdx)?.dynamics?.containsKey(loc.itemIdx) == true
+        }
+        if (validDyns.isNotEmpty()) {
+            val grouped = validDyns.groupBy { it.staff }
+                .entries
+                .sortedBy { staffOrder.getValue(it.key) }
+            val sortedAll = validDyns.sortedWith(
+                compareBy<ScoreDynamicLocation> { it.measureIdx }
+                    .thenBy { staffOrder.getValue(it.staff) }
+                    .thenBy { it.itemIdx }
+            )
+            val baseM = sortedAll.first().measureIdx
+            val baseI = sortedAll.first().itemIdx
+            return if (grouped.size == 1) {
+                val (staffId, locs) = grouped[0]
+                val ms = measuresFor(staffId)
+                val copied = locs.sortedWith(compareBy<ScoreDynamicLocation> { it.measureIdx }.thenBy { it.itemIdx })
+                    .mapNotNull { loc ->
+                        val marking = ms.getOrNull(loc.measureIdx)?.dynamics?.get(loc.itemIdx) ?: return@mapNotNull null
+                        val relM = loc.measureIdx - baseM
+                        val relI = if (relM == 0) loc.itemIdx - baseI else loc.itemIdx
+                        ScoreClipboardDynamic(relM, relI, marking)
+                    }
+                if (copied.isEmpty()) null else ScoreClipboardContent.DynamicsOnly(copied)
+            } else {
+                val baseIdx = staffOrder.getValue(grouped.first().key)
+                val staffDyns = grouped.mapNotNull { (staffId, locs) ->
+                    val ms = measuresFor(staffId)
+                    val copied = locs.sortedWith(compareBy<ScoreDynamicLocation> { it.measureIdx }.thenBy { it.itemIdx })
+                        .mapNotNull { loc ->
+                            val marking = ms.getOrNull(loc.measureIdx)?.dynamics?.get(loc.itemIdx) ?: return@mapNotNull null
+                            val relM = loc.measureIdx - baseM
+                            val relI = if (relM == 0) loc.itemIdx - baseI else loc.itemIdx
+                            ScoreClipboardDynamic(relM, relI, marking)
+                        }
+                    if (copied.isEmpty()) null else ScoreClipboardStaffDynamics(staffOrder.getValue(staffId) - baseIdx, copied)
+                }
+                if (staffDyns.isEmpty()) null else ScoreClipboardContent.MultiStaffDynamicsOnly(staffDyns)
+            }
+        }
+
+        val validTechs = selectedTechniques.filter { loc ->
+            loc.staff in staffOrder && measuresFor(loc.staff).getOrNull(loc.measureIdx)?.techniques?.containsKey(loc.itemIdx) == true
+        }
+        if (validTechs.isNotEmpty()) {
+            val grouped = validTechs.groupBy { it.staff }
+                .entries
+                .sortedBy { staffOrder.getValue(it.key) }
+            val sortedAll = validTechs.sortedWith(
+                compareBy<ScoreTechniqueLocation> { it.measureIdx }
+                    .thenBy { staffOrder.getValue(it.staff) }
+                    .thenBy { it.itemIdx }
+            )
+            val baseM = sortedAll.first().measureIdx
+            val baseI = sortedAll.first().itemIdx
+            return if (grouped.size == 1) {
+                val (staffId, locs) = grouped[0]
+                val ms = measuresFor(staffId)
+                val copied = locs.sortedWith(compareBy<ScoreTechniqueLocation> { it.measureIdx }.thenBy { it.itemIdx })
+                    .mapNotNull { loc ->
+                        val marking = ms.getOrNull(loc.measureIdx)?.techniques?.get(loc.itemIdx) ?: return@mapNotNull null
+                        val relM = loc.measureIdx - baseM
+                        val relI = if (relM == 0) loc.itemIdx - baseI else loc.itemIdx
+                        ScoreClipboardTechnique(relM, relI, marking)
+                    }
+                if (copied.isEmpty()) null else ScoreClipboardContent.TechniquesOnly(copied)
+            } else {
+                val baseIdx = staffOrder.getValue(grouped.first().key)
+                val staffTechs = grouped.mapNotNull { (staffId, locs) ->
+                    val ms = measuresFor(staffId)
+                    val copied = locs.sortedWith(compareBy<ScoreTechniqueLocation> { it.measureIdx }.thenBy { it.itemIdx })
+                        .mapNotNull { loc ->
+                            val marking = ms.getOrNull(loc.measureIdx)?.techniques?.get(loc.itemIdx) ?: return@mapNotNull null
+                            val relM = loc.measureIdx - baseM
+                            val relI = if (relM == 0) loc.itemIdx - baseI else loc.itemIdx
+                            ScoreClipboardTechnique(relM, relI, marking)
+                        }
+                    if (copied.isEmpty()) null else ScoreClipboardStaffTechniques(staffOrder.getValue(staffId) - baseIdx, copied)
+                }
+                if (staffTechs.isEmpty()) null else ScoreClipboardContent.MultiStaffTechniquesOnly(staffTechs)
+            }
+        }
+
+        if (selectedClefChange != null && selectedClefChange.staff in staffOrder) {
+            val staff = selectedClefChange.staff
+            val clef = effectiveClefAt(measuresFor(staff), clefFor(staff), selectedClefChange.measureIdx, selectedClefChange.itemIdx)
+            return ScoreClipboardContent.ClefOnly(clef)
+        }
+        return null
+    }
+
+    /**
+     * Pastes single-staff or multi-staff [ScoreClipboardContent] across [instruments], replacing
+     * selected bars and inserting extra bars across ALL staves when pasting more bars than selected.
+     */
+    fun pasteScoreClipboardContent(
+        instruments: List<ScoreInstrumentPart>,
+        content: ScoreClipboardContent,
+        initialKeySignature: KeySignature,
+        initialTimeSignature: TimeSignature,
+        initialTempo: ScoreTempoMarking = ScoreTempoMarking.DEFAULT,
+        selectedLocations: Set<ScoreItemLocation> = emptySet(),
+        cursorPosition: ScoreCursorPosition? = null,
+        selectedMeasures: Set<Int> = emptySet(),
+        selectedMeasureStaves: Set<ScoreStaffId> = emptySet(),
+        selectedDynamics: Set<ScoreDynamicLocation> = emptySet(),
+        selectedTechniques: Set<ScoreTechniqueLocation> = emptySet(),
+        activeStaff: ScoreStaffId = ScoreStaffId(0, 0),
+        appendMeasureOnFull: Boolean = false,
+        autoFillRests: Boolean = false,
+    ): ScoreMultiStaffPasteResult? {
+        if (content is ScoreClipboardContent.ClefOnly) return null
+        val allStaves = staffIdsFor(instruments)
+        if (allStaves.isEmpty()) return null
+        val staffOrder = allStaves.withIndex().associate { (idx, id) -> id to idx }
+
+        val measuresByStaff = allStaves.associateWithTo(mutableMapOf()) { s ->
+            renumber(instruments[s.instrumentIdx].measuresForStaff(s.staffIdx))
+        }
+        val clefsByStaff = allStaves.associateWithTo(mutableMapOf()) { s ->
+            instruments[s.instrumentIdx].clefForStaff(s.staffIdx)
+        }
+        val currentBarCount = allStaves.maxOf { measuresByStaff.getValue(it).size }.coerceAtLeast(1)
+        for (s in allStaves) {
+            val ms = measuresByStaff.getValue(s)
+            if (ms.size < currentBarCount) {
+                measuresByStaff[s] = padMeasuresToCount(ms, currentBarCount)
+            }
+        }
+
+        fun topStaff(candidates: Collection<ScoreStaffId>): ScoreStaffId? =
+            candidates.filter { it in staffOrder }.minByOrNull { staffOrder.getValue(it) }
+
+        fun rebuildInstruments(
+            newKey: KeySignature = initialKeySignature,
+            newTime: TimeSignature = initialTimeSignature,
+            newTempo: ScoreTempoMarking = initialTempo,
+            modifiedStaves: Set<ScoreStaffId> = allStaves.toSet(),
+            padAll: Boolean = false,
+        ): List<ScoreInstrumentPart> {
+            val maxLen = allStaves.maxOf { measuresByStaff.getValue(it).size }.coerceAtLeast(1)
+            for (s in allStaves) {
+                var ms = renumber(measuresByStaff.getValue(s))
+                val wasShort = ms.size < maxLen
+                if (wasShort) {
+                    ms = padMeasuresToCount(ms, maxLen)
+                }
+                if (autoFillRests && (s in modifiedStaves || (padAll && wasShort))) {
+                    ms = fillMeasuresWithRests(ms, newTime)
+                }
+                measuresByStaff[s] = ms
+            }
+            return instruments.mapIndexed { iIdx, part ->
+                val upperId = ScoreStaffId(iIdx, 0)
+                var updated = part.copy(
+                    clef = clefsByStaff[upperId] ?: part.clef,
+                    measures = measuresByStaff[upperId] ?: part.measures,
+                )
+                if (part.staffCount >= 2) {
+                    val lowerId = ScoreStaffId(iIdx, 1)
+                    updated = updated.copy(
+                        lowerClef = clefsByStaff[lowerId] ?: part.lowerClef,
+                        lowerMeasures = measuresByStaff[lowerId] ?: part.lowerMeasures,
+                    )
+                }
+                updated
+            }
+        }
+
+        fun tickOffsetBeforeItem(measure: ScoreMeasure, itemIdx: Int): RationalTicks {
+            val limit = itemIdx.coerceIn(0, measure.items.size)
+            var sum = RationalTicks.ZERO
+            for (i in 0 until limit) {
+                sum += measure.items[i].exactTicks()
+            }
+            return sum
+        }
+
+        fun itemIdxAtTickOffset(measure: ScoreMeasure, targetOffset: RationalTicks): Int {
+            var sum = RationalTicks.ZERO
+            for (i in measure.items.indices) {
+                if (sum >= targetOffset) return i
+                sum += measure.items[i].exactTicks()
+            }
+            return measure.items.size
+        }
+
+        when (content) {
+            is ScoreClipboardContent.MeasureRange,
+            is ScoreClipboardContent.MultiStaffMeasureRange -> {
+                val entries = when (content) {
+                    is ScoreClipboardContent.MeasureRange ->
+                        if (content.measures.isEmpty()) return null
+                        else listOf(ScoreClipboardStaffMeasures(0, content.measures))
+                    is ScoreClipboardContent.MultiStaffMeasureRange ->
+                        if (content.staves.isEmpty() || content.staves.all { it.measures.isEmpty() }) return null
+                        else content.staves.filter { it.measures.isNotEmpty() }
+                }
+                val anchorStaff = when {
+                    selectedMeasures.isNotEmpty() -> topStaff(selectedMeasureStaves)
+                        ?: topStaff(selectedLocations.map { it.staff })
+                        ?: cursorPosition?.staff?.takeIf { it in staffOrder }
+                        ?: activeStaff.takeIf { it in staffOrder }
+                        ?: allStaves.first()
+                    else -> topStaff(selectedLocations.map { it.staff })
+                        ?: cursorPosition?.staff?.takeIf { it in staffOrder }
+                        ?: topStaff(selectedMeasureStaves)
+                        ?: activeStaff.takeIf { it in staffOrder }
+                        ?: allStaves.first()
+                }
+                val anchorStaffIdx = staffOrder.getValue(anchorStaff)
+                val mappedEntries = entries.mapNotNull { entry ->
+                    val destStaff = allStaves.getOrNull(anchorStaffIdx + entry.staffOffset) ?: return@mapNotNull null
+                    destStaff to entry.measures
+                }
+                if (mappedEntries.isEmpty()) return null
+
+                // Preserve partial-bar splicing for single-staff MeasureRange when explicitly targeting
+                // a mid-bar cursor or partial-bar non-rest note selection with no selectedMeasures.
+                if (content is ScoreClipboardContent.MeasureRange && selectedMeasures.isEmpty()) {
+                    val anchorMeasures = measuresByStaff.getValue(anchorStaff)
+                    val curAtMidBar = cursorPosition != null &&
+                        cursorPosition.measureIdx in anchorMeasures.indices &&
+                        cursorPosition.itemIdx > 0 &&
+                        cursorPosition.itemIdx < anchorMeasures[cursorPosition.measureIdx].items.size
+                    val anchorLocs = selectedLocations.filterTo(linkedSetOf()) { it.staff == anchorStaff }
+                    val isPartialNonRestSelection = cursorPosition == null &&
+                        anchorLocs.isNotEmpty() &&
+                        selectedLocations.all { it.staff == anchorStaff } &&
+                        run {
+                            val byBar = anchorLocs.groupBy { it.measureIdx }
+                            val allWholeRests = byBar.all { (mIdx, locs) ->
+                                val m = anchorMeasures.getOrNull(mIdx) ?: return@all false
+                                val effCap = RationalTicks.of(effectiveTimeAtMeasure(anchorMeasures, initialTimeSignature, mIdx).measureCapacityTicks)
+                                m.items.size == 1 &&
+                                    m.items[0] is ScoreItem.Rest &&
+                                    m.items[0].exactTicks() >= effCap &&
+                                    locs.any { it.itemIdx == 0 }
+                            }
+                            val allFullBars = byBar.all { (mIdx, locs) ->
+                                val m = anchorMeasures.getOrNull(mIdx) ?: return@all false
+                                val covered = locs.map { it.itemIdx }.toSet()
+                                m.items.indices.all { it in covered }
+                            }
+                            !allWholeRests && !allFullBars
+                        }
+                    if (curAtMidBar || isPartialNonRestSelection) {
+                        val singleRes = pasteMeasureRange(
+                            measures = anchorMeasures,
+                            copiedMeasures = content.measures,
+                            initialClef = clefsByStaff.getValue(anchorStaff),
+                            initialKeySignature = initialKeySignature,
+                            initialTimeSignature = initialTimeSignature,
+                            selectedLocations = anchorLocs,
+                            cursorPosition = cursorPosition?.takeIf { it.staff == anchorStaff },
+                            selectedMeasures = emptySet(),
+                            appendMeasureOnFull = appendMeasureOnFull,
+                        ) ?: return null
+                        val newKey = singleRes.initialKeySignature ?: initialKeySignature
+                        val newTime = singleRes.initialTimeSignature ?: initialTimeSignature
+                        singleRes.initialClef?.let { clefsByStaff[anchorStaff] = it }
+                        measuresByStaff[anchorStaff] = singleRes.measures
+                        val updatedInst = rebuildInstruments(
+                            newKey = newKey,
+                            newTime = newTime,
+                            newTempo = initialTempo,
+                            modifiedStaves = setOf(anchorStaff),
+                            padAll = true,
+                        )
+                        return ScoreMultiStaffPasteResult(
+                            instruments = updatedInst,
+                            initialKeySignature = newKey,
+                            initialTimeSignature = newTime,
+                            initialTempo = initialTempo,
+                            pastedLocations = singleRes.pastedLocations.mapTo(linkedSetOf()) { it.copy(staff = anchorStaff) },
+                            pastedMeasures = singleRes.pastedMeasures,
+                            pastedStaves = setOf(anchorStaff),
+                            nextCursor = singleRes.nextCursor.copy(staff = anchorStaff),
+                        )
+                    }
+                }
+
+                val targetStaffSet = mappedEntries.mapTo(linkedSetOf()) { it.first }
+                val primaryCopiedMeasures = mappedEntries.first().second
+                val pastedBarCount = mappedEntries.maxOf { it.second.size }
+                val anchorMeasures = measuresByStaff.getValue(anchorStaff)
+
+                val (startMIdx, selectedBarCount) = when {
+                    selectedMeasures.isNotEmpty() -> {
+                        val validSel = selectedMeasures.filter { it in 0 until currentBarCount }
+                        if (validSel.isNotEmpty()) {
+                            val minM = validSel.min()
+                            val maxM = validSel.max()
+                            minM to (maxM - minM + 1)
+                        } else {
+                            0 to 0
+                        }
+                    }
+                    selectedLocations.isNotEmpty() -> {
+                        val selBars = selectedLocations.map { it.measureIdx }.filter { it in 0 until currentBarCount }
+                        if (selBars.isNotEmpty()) {
+                            val minM = selBars.min()
+                            val maxM = selBars.max()
+                            minM to (maxM - minM + 1)
+                        } else {
+                            0 to 0
+                        }
+                    }
+                    cursorPosition != null -> {
+                        val curM = cursorPosition.measureIdx.coerceIn(0, currentBarCount - 1)
+                        val curI = cursorPosition.itemIdx.coerceIn(0, anchorMeasures[curM].items.size)
+                        when {
+                            curI > 0 && curI == anchorMeasures[curM].items.size -> (curM + 1) to 0
+                            targetStaffSet.all { s -> measuresByStaff.getValue(s)[curM].items.isEmpty() } -> curM to 1
+                            else -> curM to 0
+                        }
+                    }
+                    else -> {
+                        val lastNonEmpty = (currentBarCount - 1 downTo 0).firstOrNull { mIdx ->
+                            allStaves.any { s ->
+                                val m = measuresByStaff.getValue(s)[mIdx]
+                                m.items.isNotEmpty() ||
+                                    m.keySignature != null ||
+                                    m.timeSignature != null ||
+                                    m.clefChanges.isNotEmpty() ||
+                                    m.dynamics.isNotEmpty() ||
+                                    m.techniques.isNotEmpty() ||
+                                    m.tempo != null
+                            }
+                        } ?: -1
+                        val start = if (lastNonEmpty >= 0) lastNonEmpty + 1 else 0
+                        start to (currentBarCount - start).coerceIn(0, pastedBarCount)
+                    }
+                }
+
+                // Snapshot key/time/tempo/clef continuity BEFORE clearing or inserting bars.
+                val origFollowIdx = startMIdx + minOf(pastedBarCount, selectedBarCount)
+                val hasOrigFollow = origFollowIdx < currentBarCount
+                val origFollowKey = if (hasOrigFollow) effectiveKeyAtMeasure(anchorMeasures, initialKeySignature, origFollowIdx) else null
+                val origFollowTime = if (hasOrigFollow) effectiveTimeAtMeasure(anchorMeasures, initialTimeSignature, origFollowIdx) else null
+                val origFollowTempo = if (hasOrigFollow) effectiveTempoAtMeasure(anchorMeasures, initialTempo, origFollowIdx) else null
+                val origFollowClefs = if (hasOrigFollow) {
+                    targetStaffSet.associateWith { s ->
+                        effectiveClefAt(measuresByStaff.getValue(s), clefsByStaff.getValue(s), origFollowIdx, itemIdx = 0)
+                    }
+                } else {
+                    emptyMap()
+                }
+
+                // Insert extra bars across ALL staves when pasting more bars than selected.
+                val extraBars = (pastedBarCount - selectedBarCount).coerceAtLeast(0)
+                val insertAt = (startMIdx + selectedBarCount).coerceAtMost(currentBarCount)
+                if (extraBars > 0) {
+                    for (s in allStaves) {
+                        val mutable = measuresByStaff.getValue(s).toMutableList()
+                        repeat(extraBars) {
+                            mutable.add(insertAt, ScoreMeasure(insertAt + 1, emptyList()))
+                        }
+                        if (s !in targetStaffSet && insertAt > 0) {
+                            pruneOutgoingTieAtMeasureEnd(mutable, insertAt - 1)
+                        }
+                        measuresByStaff[s] = renumber(mutable)
+                    }
+                }
+
+                // Ensure trailing bars exist if startMIdx + pastedBarCount runs past the end.
+                val requiredCount = maxOf(
+                    allStaves.maxOf { measuresByStaff.getValue(it).size },
+                    startMIdx + pastedBarCount,
+                )
+                for (s in allStaves) {
+                    val ms = measuresByStaff.getValue(s)
+                    if (ms.size < requiredCount) {
+                        measuresByStaff[s] = padMeasuresToCount(ms, requiredCount)
+                    }
+                }
+
+                // Clear selected range on targeted staves only.
+                val clearEndExclusive = (startMIdx + selectedBarCount).coerceAtMost(requiredCount)
+                if (selectedBarCount > 0) {
+                    for (s in targetStaffSet) {
+                        val mutable = measuresByStaff.getValue(s).toMutableList()
+                        for (mIdx in startMIdx until clearEndExclusive) {
+                            val m = mutable[mIdx]
+                            mutable[mIdx] = m.copy(
+                                items = emptyList(),
+                                clefChanges = emptyMap(),
+                                dynamics = emptyMap(),
+                                techniques = emptyMap(),
+                                beamOverrides = emptyMap(),
+                            )
+                        }
+                        measuresByStaff[s] = mutable
+                    }
+                }
+
+                // Determine system-wide opening and per-bar key/time/tempo from primaryCopiedMeasures.
+                var afterKey = initialKeySignature
+                var afterTime = initialTimeSignature
+                var afterTempo = initialTempo
+                val sysKeys = arrayOfNulls<KeySignature>(pastedBarCount)
+                val sysTimes = arrayOfNulls<TimeSignature>(pastedBarCount)
+                val sysTempos = arrayOfNulls<ScoreTempoMarking>(pastedBarCount)
+
+                val pastedLocs = linkedSetOf<ScoreItemLocation>()
+                val pastedMeasureSet = (startMIdx until (startMIdx + pastedBarCount)).toCollection(linkedSetOf())
+
+                // Apply each staff's copied measures.
+                for ((entryIdx, pair) in mappedEntries.withIndex()) {
+                    val (destStaff, copiedMeasures) = pair
+                    val mutable = measuresByStaff.getValue(destStaff).toMutableList()
+                    var staffClef = clefsByStaff.getValue(destStaff)
+                    val usedGroupIds = collectTupletGroupIds(mutable)
+                    val remappedGroupIds = mutableMapOf<String, String>()
+
+                    for ((offset, cm) in copiedMeasures.withIndex()) {
+                        val targetMIdx = startMIdx + offset
+                        val dest = mutable[targetMIdx]
+                        val remappedItems = cm.measure.items.map { remapItemTuplet(it, usedGroupIds, remappedGroupIds) }
+                        for (i in remappedItems.indices) {
+                            pastedLocs.add(ScoreItemLocation(targetMIdx, i, staff = destStaff))
+                        }
+
+                        val mergedClefs = cm.measure.clefChanges.filterKeys { it > 0 }.toMutableMap()
+                        if (targetMIdx == 0) {
+                            staffClef = cm.openingClef
+                            mergedClefs.remove(0)
+                        } else {
+                            val prevClef = effectiveClefAt(mutable, staffClef, targetMIdx - 1, Int.MAX_VALUE)
+                            if (cm.openingClef != prevClef) {
+                                mergedClefs[0] = cm.openingClef
+                            }
+                        }
+
+                        var mergedKey: KeySignature? = dest.keySignature
+                        var mergedTime: TimeSignature? = dest.timeSignature
+                        var mergedTempo: ScoreTempoMarking? = dest.tempo
+                        if (entryIdx == 0) {
+                            if (targetMIdx == 0) {
+                                afterKey = cm.openingKey
+                                afterTime = cm.openingTime
+                                cm.openingTempo?.let { afterTempo = it }
+                                mergedKey = null
+                                mergedTime = null
+                                mergedTempo = null
+                            } else {
+                                val prevKey = effectiveKeyAtMeasure(mutable, afterKey, targetMIdx - 1)
+                                val prevTime = effectiveTimeAtMeasure(mutable, afterTime, targetMIdx - 1)
+                                val prevTempo = effectiveTempoAtMeasure(mutable, afterTempo, targetMIdx - 1)
+                                mergedKey = cm.openingKey.takeIf { it != prevKey }
+                                mergedTime = cm.openingTime.takeIf { it != prevTime }
+                                mergedTempo = cm.openingTempo?.takeIf { it != prevTempo }
+                            }
+                            sysKeys[offset] = mergedKey
+                            sysTimes[offset] = mergedTime
+                            sysTempos[offset] = mergedTempo
+                        } else {
+                            mergedKey = sysKeys[offset]
+                            mergedTime = sysTimes[offset]
+                            mergedTempo = sysTempos[offset]
+                        }
+
+                        mutable[targetMIdx] = dest.copy(
+                            items = remappedItems,
+                            keySignature = mergedKey,
+                            timeSignature = mergedTime,
+                            clefChanges = mergedClefs,
+                            dynamics = cm.measure.dynamics.toMap(),
+                            techniques = cm.measure.techniques.toMap(),
+                            beamOverrides = cm.measure.beamOverrides.filterKeys { it in 0 until remappedItems.size - 1 },
+                            tempo = mergedTempo,
+                        )
+                    }
+
+                    // Restore clef continuity at destFollowIdx on this targeted staff.
+                    val destFollowIdx = startMIdx + pastedBarCount
+                    if (hasOrigFollow && destFollowIdx in mutable.indices) {
+                        val followMeasure = mutable[destFollowIdx]
+                        val prevClef = effectiveClefAt(mutable, staffClef, destFollowIdx - 1, Int.MAX_VALUE)
+                        val nextClefs = followMeasure.clefChanges.toMutableMap()
+                        val followClef = origFollowClefs[destStaff]
+                        if (followClef != null && followClef != prevClef) {
+                            nextClefs[0] = followClef
+                        } else if (followClef == prevClef) {
+                            nextClefs.remove(0)
+                        }
+                        mutable[destFollowIdx] = followMeasure.copy(clefChanges = nextClefs)
+                    }
+
+                    if (startMIdx > 0) pruneOutgoingTieAtMeasureEnd(mutable, startMIdx - 1)
+                    pruneOutgoingTieAtMeasureEnd(mutable, startMIdx + copiedMeasures.size - 1)
+
+                    clefsByStaff[destStaff] = staffClef
+                    measuresByStaff[destStaff] = renumber(mutable)
+                }
+
+                // Sync system-wide key/time/tempo changes across ALL staves (including non-targeted ones).
+                val destFollowIdx = startMIdx + pastedBarCount
+                val refMeasures = measuresByStaff.getValue(mappedEntries.first().first)
+                val followRestoredKey = if (hasOrigFollow && destFollowIdx in refMeasures.indices) {
+                    val prevKey = effectiveKeyAtMeasure(refMeasures, afterKey, destFollowIdx - 1)
+                    origFollowKey?.takeIf { it != prevKey }
+                } else null
+                val followRestoredTime = if (hasOrigFollow && destFollowIdx in refMeasures.indices) {
+                    val prevTime = effectiveTimeAtMeasure(refMeasures, afterTime, destFollowIdx - 1)
+                    origFollowTime?.takeIf { it != prevTime }
+                } else null
+                val followRestoredTempo = if (hasOrigFollow && destFollowIdx in refMeasures.indices) {
+                    val prevTempo = effectiveTempoAtMeasure(refMeasures, afterTempo, destFollowIdx - 1)
+                    origFollowTempo?.takeIf { it != prevTempo }
+                } else null
+
+                for (s in allStaves) {
+                    val mutable = measuresByStaff.getValue(s).toMutableList()
+                    var changed = false
+                    for (offset in primaryCopiedMeasures.indices) {
+                        val mIdx = startMIdx + offset
+                        val m = mutable[mIdx]
+                        val nextK = sysKeys[offset]
+                        val nextT = sysTimes[offset]
+                        val nextTempo = sysTempos[offset]
+                        if (m.keySignature != nextK || m.timeSignature != nextT || m.tempo != nextTempo) {
+                            mutable[mIdx] = m.copy(keySignature = nextK, timeSignature = nextT, tempo = nextTempo)
+                            changed = true
+                        }
+                    }
+                    if (hasOrigFollow && destFollowIdx in mutable.indices) {
+                        val fm = mutable[destFollowIdx]
+                        if (fm.keySignature != followRestoredKey || fm.timeSignature != followRestoredTime || fm.tempo != followRestoredTempo) {
+                            mutable[destFollowIdx] = fm.copy(
+                                keySignature = followRestoredKey,
+                                timeSignature = followRestoredTime,
+                                tempo = followRestoredTempo,
+                            )
+                            changed = true
+                        }
+                    }
+                    if (changed) {
+                        measuresByStaff[s] = renumber(mutable)
+                    }
+                }
+
+                val modifiedForFill = if (extraBars > 0) allStaves.toSet() else targetStaffSet
+                val updatedInstruments = rebuildInstruments(
+                    newKey = afterKey,
+                    newTime = afterTime,
+                    newTempo = afterTempo,
+                    modifiedStaves = modifiedForFill,
+                    padAll = extraBars > 0,
+                )
+
+                val anchorUpdated = measuresByStaff.getValue(anchorStaff)
+                val lastM = (startMIdx + primaryCopiedMeasures.lastIndex).coerceAtMost(anchorUpdated.lastIndex)
+                val lastCount = primaryCopiedMeasures.last().measure.items.size
+                val nextCursor = if (lastCount == 0) {
+                    ScoreCursorPosition(lastM, 0, staff = anchorStaff)
+                } else {
+                    val finalMeasure = anchorUpdated[lastM]
+                    val finalCap = effectiveTimeAtMeasure(anchorUpdated, afterTime, lastM).measureCapacityTicks
+                    if (measureExactTicks(finalMeasure) >= RationalTicks.of(finalCap)) {
+                        val nextM = lastM + 1
+                        if (nextM < anchorUpdated.size) {
+                            ScoreCursorPosition(nextM, 0, staff = anchorStaff)
+                        } else if (appendMeasureOnFull) {
+                            ScoreCursorPosition(nextM, 0, staff = anchorStaff)
+                        } else {
+                            ScoreCursorPosition(lastM, finalMeasure.items.size, staff = anchorStaff)
+                        }
+                    } else {
+                        ScoreCursorPosition(lastM, lastCount.coerceAtMost(finalMeasure.items.size), staff = anchorStaff)
+                    }
+                }
+
+                return ScoreMultiStaffPasteResult(
+                    instruments = updatedInstruments,
+                    initialKeySignature = afterKey,
+                    initialTimeSignature = afterTime,
+                    initialTempo = afterTempo,
+                    pastedLocations = pastedLocs,
+                    pastedMeasures = pastedMeasureSet,
+                    pastedStaves = targetStaffSet,
+                    nextCursor = nextCursor,
+                )
+            }
+
+            is ScoreClipboardContent.ItemSelection,
+            is ScoreClipboardContent.MultiStaffItemSelection -> {
+                val entries = when (content) {
+                    is ScoreClipboardContent.ItemSelection ->
+                        if (content.items.isEmpty()) return null
+                        else listOf(ScoreClipboardStaffItems(0, content.items))
+                    is ScoreClipboardContent.MultiStaffItemSelection ->
+                        if (content.staves.isEmpty() || content.staves.all { it.items.isEmpty() }) return null
+                        else content.staves.filter { it.items.isNotEmpty() }
+                }
+                val anchorStaff = topStaff(selectedLocations.map { it.staff })
+                    ?: cursorPosition?.staff?.takeIf { it in staffOrder }
+                    ?: topStaff(selectedMeasureStaves)
+                    ?: activeStaff.takeIf { it in staffOrder }
+                    ?: allStaves.first()
+                val anchorStaffIdx = staffOrder.getValue(anchorStaff)
+                val mappedEntries = entries.mapNotNull { entry ->
+                    val destStaff = allStaves.getOrNull(anchorStaffIdx + entry.staffOffset) ?: return@mapNotNull null
+                    destStaff to entry.items
+                }
+                if (mappedEntries.isEmpty()) return null
+
+                val refCursor = cursorPosition?.takeIf { it.staff in staffOrder }
+                val refCursorTick = refCursor?.let { cur ->
+                    val refM = measuresByStaff.getValue(cur.staff).getOrNull(cur.measureIdx)
+                    refM?.let { tickOffsetBeforeItem(it, cur.itemIdx) }
+                }
+                val pastedLocs = linkedSetOf<ScoreItemLocation>()
+                val targetStaffSet = linkedSetOf<ScoreStaffId>()
+                var primaryNextCursor: ScoreCursorPosition? = null
+
+                for ((destStaff, staffItems) in mappedEntries) {
+                    val staffCursor = refCursor?.let { cur ->
+                        val baseMeasure = cur.measureIdx + staffItems.first().relativeMeasureOffset.coerceAtLeast(0)
+                        val destMs = measuresByStaff.getValue(destStaff)
+                        val alignedItem = if (destStaff == cur.staff) {
+                            cur.itemIdx
+                        } else if (refCursorTick != null && cur.measureIdx in destMs.indices) {
+                            itemIdxAtTickOffset(destMs[cur.measureIdx], refCursorTick)
+                        } else {
+                            0
+                        }
+                        ScoreCursorPosition(baseMeasure.coerceAtLeast(0), alignedItem, staff = destStaff)
+                    }
+                    var destMeasures = measuresByStaff.getValue(destStaff)
+                    val neededLen = (staffCursor?.measureIdx ?: 0) + 1
+                    if (destMeasures.size < neededLen) {
+                        destMeasures = padMeasuresToCount(destMeasures, neededLen)
+                    }
+                    val firstRel = staffItems.first().relativeMeasureOffset
+                    val normalizedEntries = if (firstRel != 0 && staffCursor != null) {
+                        staffItems.map { it.copy(relativeMeasureOffset = it.relativeMeasureOffset - firstRel) }
+                    } else {
+                        staffItems
+                    }
+                    val res = pasteClipboardItems(
+                        measures = destMeasures,
+                        entries = normalizedEntries,
+                        initialTimeSignature = initialTimeSignature,
+                        selectedLocations = selectedLocations.filterTo(linkedSetOf()) { it.staff == destStaff },
+                        cursorPosition = staffCursor,
+                        selectedMeasures = if (selectedMeasureStaves.isEmpty() || destStaff in selectedMeasureStaves) selectedMeasures else emptySet(),
+                        appendMeasureOnFull = appendMeasureOnFull,
+                        initialClef = clefsByStaff.getValue(destStaff),
+                    ) ?: continue
+                    measuresByStaff[destStaff] = res.measures
+                    res.initialClef?.let { clefsByStaff[destStaff] = it }
+                    res.pastedLocations.forEach { pastedLocs.add(it.copy(staff = destStaff)) }
+                    targetStaffSet.add(destStaff)
+                    if (primaryNextCursor == null || destStaff == anchorStaff) {
+                        primaryNextCursor = res.nextCursor.copy(staff = destStaff)
+                    }
+                }
+                if (targetStaffSet.isEmpty()) return null
+                val updatedInstruments = rebuildInstruments(
+                    modifiedStaves = targetStaffSet,
+                    padAll = true,
+                )
+                return ScoreMultiStaffPasteResult(
+                    instruments = updatedInstruments,
+                    initialKeySignature = initialKeySignature,
+                    initialTimeSignature = initialTimeSignature,
+                    initialTempo = initialTempo,
+                    pastedLocations = pastedLocs,
+                    pastedStaves = targetStaffSet,
+                    nextCursor = primaryNextCursor,
+                )
+            }
+
+            is ScoreClipboardContent.DynamicsOnly,
+            is ScoreClipboardContent.MultiStaffDynamicsOnly -> {
+                val entries = when (content) {
+                    is ScoreClipboardContent.DynamicsOnly ->
+                        if (content.markings.isEmpty()) return null
+                        else listOf(ScoreClipboardStaffDynamics(0, content.markings))
+                    is ScoreClipboardContent.MultiStaffDynamicsOnly ->
+                        if (content.staves.isEmpty() || content.staves.all { it.markings.isEmpty() }) return null
+                        else content.staves.filter { it.markings.isNotEmpty() }
+                }
+                val anchorStaff = topStaff(selectedDynamics.map { it.staff })
+                    ?: topStaff(selectedLocations.map { it.staff })
+                    ?: cursorPosition?.staff?.takeIf { it in staffOrder }
+                    ?: topStaff(selectedMeasureStaves)
+                    ?: activeStaff.takeIf { it in staffOrder }
+                    ?: allStaves.first()
+                val anchorStaffIdx = staffOrder.getValue(anchorStaff)
+                val mappedEntries = entries.mapNotNull { entry ->
+                    val destStaff = allStaves.getOrNull(anchorStaffIdx + entry.staffOffset) ?: return@mapNotNull null
+                    destStaff to entry.markings
+                }
+                if (mappedEntries.isEmpty()) return null
+
+                val pastedDyns = linkedSetOf<ScoreDynamicLocation>()
+                val targetStaffSet = linkedSetOf<ScoreStaffId>()
+                var primaryNextCursor: ScoreCursorPosition? = null
+                val sharedCursor = cursorPosition?.takeIf { it.staff in staffOrder }
+
+                for ((destStaff, markings) in mappedEntries) {
+                    val res = pasteDynamicsOnly(
+                        measures = measuresByStaff.getValue(destStaff),
+                        markings = markings,
+                        cursorPosition = sharedCursor,
+                        selectedLocations = selectedLocations.filterTo(linkedSetOf()) { it.staff == destStaff },
+                        selectedMeasures = selectedMeasures,
+                        initialKeySignature = initialKeySignature,
+                        initialTimeSignature = initialTimeSignature,
+                        initialClef = clefsByStaff.getValue(destStaff),
+                    ) ?: continue
+                    measuresByStaff[destStaff] = res.measures
+                    res.pastedDynamics.forEach { pastedDyns.add(it.copy(staff = destStaff)) }
+                    targetStaffSet.add(destStaff)
+                    if (primaryNextCursor == null || destStaff == anchorStaff) {
+                        primaryNextCursor = res.nextCursor.copy(staff = destStaff)
+                    }
+                }
+                if (targetStaffSet.isEmpty()) return null
+                val updatedInstruments = rebuildInstruments(
+                    modifiedStaves = targetStaffSet,
+                    padAll = true,
+                )
+                return ScoreMultiStaffPasteResult(
+                    instruments = updatedInstruments,
+                    initialKeySignature = initialKeySignature,
+                    initialTimeSignature = initialTimeSignature,
+                    initialTempo = initialTempo,
+                    pastedLocations = emptySet(),
+                    pastedStaves = targetStaffSet,
+                    pastedDynamics = pastedDyns,
+                    nextCursor = primaryNextCursor,
+                )
+            }
+
+            is ScoreClipboardContent.TechniquesOnly,
+            is ScoreClipboardContent.MultiStaffTechniquesOnly -> {
+                val entries = when (content) {
+                    is ScoreClipboardContent.TechniquesOnly ->
+                        if (content.markings.isEmpty()) return null
+                        else listOf(ScoreClipboardStaffTechniques(0, content.markings))
+                    is ScoreClipboardContent.MultiStaffTechniquesOnly ->
+                        if (content.staves.isEmpty() || content.staves.all { it.markings.isEmpty() }) return null
+                        else content.staves.filter { it.markings.isNotEmpty() }
+                }
+                val anchorStaff = topStaff(selectedTechniques.map { it.staff })
+                    ?: topStaff(selectedLocations.map { it.staff })
+                    ?: cursorPosition?.staff?.takeIf { it in staffOrder }
+                    ?: topStaff(selectedMeasureStaves)
+                    ?: activeStaff.takeIf { it in staffOrder }
+                    ?: allStaves.first()
+                val anchorStaffIdx = staffOrder.getValue(anchorStaff)
+                val mappedEntries = entries.mapNotNull { entry ->
+                    val destStaff = allStaves.getOrNull(anchorStaffIdx + entry.staffOffset) ?: return@mapNotNull null
+                    destStaff to entry.markings
+                }
+                if (mappedEntries.isEmpty()) return null
+
+                val pastedTechs = linkedSetOf<ScoreTechniqueLocation>()
+                val targetStaffSet = linkedSetOf<ScoreStaffId>()
+                var primaryNextCursor: ScoreCursorPosition? = null
+                val sharedCursor = cursorPosition?.takeIf { it.staff in staffOrder }
+
+                for ((destStaff, markings) in mappedEntries) {
+                    val res = pasteTechniquesOnly(
+                        measures = measuresByStaff.getValue(destStaff),
+                        markings = markings,
+                        cursorPosition = sharedCursor,
+                        selectedLocations = selectedLocations.filterTo(linkedSetOf()) { it.staff == destStaff },
+                        selectedMeasures = selectedMeasures,
+                        initialKeySignature = initialKeySignature,
+                        initialTimeSignature = initialTimeSignature,
+                        initialClef = clefsByStaff.getValue(destStaff),
+                    ) ?: continue
+                    measuresByStaff[destStaff] = res.measures
+                    res.pastedTechniques.forEach { pastedTechs.add(it.copy(staff = destStaff)) }
+                    targetStaffSet.add(destStaff)
+                    if (primaryNextCursor == null || destStaff == anchorStaff) {
+                        primaryNextCursor = res.nextCursor.copy(staff = destStaff)
+                    }
+                }
+                if (targetStaffSet.isEmpty()) return null
+                val updatedInstruments = rebuildInstruments(
+                    modifiedStaves = targetStaffSet,
+                    padAll = true,
+                )
+                return ScoreMultiStaffPasteResult(
+                    instruments = updatedInstruments,
+                    initialKeySignature = initialKeySignature,
+                    initialTimeSignature = initialTimeSignature,
+                    initialTempo = initialTempo,
+                    pastedLocations = emptySet(),
+                    pastedStaves = targetStaffSet,
+                    pastedTechniques = pastedTechs,
+                    nextCursor = primaryNextCursor,
+                )
+            }
+
+            is ScoreClipboardContent.ClefOnly -> return null
+        }
     }
 
     private fun pasteTechniquesOnly(
@@ -3249,21 +4234,45 @@ object ScoreEditing {
         var afterKey = initialKeySignature
         var afterTime = initialTimeSignature
 
-        val replaceSelectedMeasures = cursorPosition == null && selectedMeasures.isNotEmpty()
+        val replaceSelectedMeasures = selectedMeasures.isNotEmpty()
+        var origFollowKey: KeySignature? = null
+        var origFollowTime: TimeSignature? = null
+        var origFollowClef: Clef? = null
+        var origFollowTempo: ScoreTempoMarking? = null
+        var hasOrigFollow = false
+        var replaceStartMIdx = 0
         if (replaceSelectedMeasures) {
-            current = current.mapIndexed { idx, m ->
-                if (idx in selectedMeasures) {
-                    m.copy(
-                        items = emptyList(),
-                        clefChanges = emptyMap(),
-                        dynamics = emptyMap(),
-                        techniques = emptyMap(),
-                        beamOverrides = emptyMap(),
-                    )
-                } else {
-                    m
+            val selMin = selectedMeasures.min().coerceIn(0, current.lastIndex)
+            val selMax = selectedMeasures.max().coerceIn(selMin, current.lastIndex)
+            val selectedCount = selMax - selMin + 1
+            replaceStartMIdx = selMin
+            val origFollowIdx = selMin + minOf(copiedMeasures.size, selectedCount)
+            if (origFollowIdx < current.size) {
+                hasOrigFollow = true
+                origFollowKey = effectiveKeyAtMeasure(current, initialKeySignature, origFollowIdx)
+                origFollowTime = effectiveTimeAtMeasure(current, initialTimeSignature, origFollowIdx)
+                origFollowClef = effectiveClefAt(current, initialClef, origFollowIdx, itemIdx = 0)
+                origFollowTempo = current[origFollowIdx].tempo
+            }
+            val mutable = current.toMutableList()
+            for (idx in selMin..selMax) {
+                val m = mutable[idx]
+                mutable[idx] = m.copy(
+                    items = emptyList(),
+                    clefChanges = emptyMap(),
+                    dynamics = emptyMap(),
+                    techniques = emptyMap(),
+                    beamOverrides = emptyMap(),
+                )
+            }
+            val extraBars = (copiedMeasures.size - selectedCount).coerceAtLeast(0)
+            if (extraBars > 0) {
+                val insertAt = (selMax + 1).coerceAtMost(mutable.size)
+                repeat(extraBars) {
+                    mutable.add(insertAt, ScoreMeasure(insertAt + 1, emptyList()))
                 }
             }
+            current = renumber(mutable)
         }
         val firstSelectedSlot = if (cursorPosition == null && !replaceSelectedMeasures) {
             val (afterDelete, slot) = consumeSelectedItemsForPaste(current, selectedLocations)
@@ -3273,6 +4282,9 @@ object ScoreEditing {
             null
         }
         val (startMIdx, startIIdx) = when {
+            replaceSelectedMeasures -> {
+                replaceStartMIdx to 0
+            }
             cursorPosition != null -> {
                 if (current.isEmpty()) {
                     0 to 0
@@ -3284,9 +4296,6 @@ object ScoreEditing {
                     // retains its key/time/clef headers and new trailing bars are appended automatically.
                     if (i > 0 && i == current[m].items.size) (m + 1) to 0 else m to i
                 }
-            }
-            replaceSelectedMeasures -> {
-                selectedMeasures.min().coerceAtLeast(0) to 0
             }
             firstSelectedSlot != null -> {
                 if (current.isEmpty()) {
@@ -3437,6 +4446,36 @@ object ScoreEditing {
                 )
             }
             pastedMeasureSet.add(targetMIdx)
+        }
+
+        if (replaceSelectedMeasures) {
+            val mutable = current.toMutableList()
+            val destFollowIdx = startMIdx + copiedMeasures.size
+            if (hasOrigFollow && destFollowIdx in mutable.indices) {
+                val followMeasure = mutable[destFollowIdx]
+                val prevKey = effectiveKeyAtMeasure(mutable, afterKey, destFollowIdx - 1)
+                val prevTime = effectiveTimeAtMeasure(mutable, afterTime, destFollowIdx - 1)
+                val prevClef = effectiveClefAt(mutable, afterClef, destFollowIdx - 1, Int.MAX_VALUE)
+                val restoredKey = origFollowKey?.takeIf { it != prevKey }
+                val restoredTime = origFollowTime?.takeIf { it != prevTime }
+                val nextClefs = followMeasure.clefChanges.toMutableMap()
+                val followClef = origFollowClef
+                if (followClef != null && followClef != prevClef) {
+                    nextClefs[0] = followClef
+                } else if (followClef == prevClef) {
+                    nextClefs.remove(0)
+                }
+                val restoredTempo = followMeasure.tempo ?: origFollowTempo
+                mutable[destFollowIdx] = followMeasure.copy(
+                    keySignature = restoredKey,
+                    timeSignature = restoredTime,
+                    clefChanges = nextClefs,
+                    tempo = restoredTempo,
+                )
+            }
+            if (startMIdx > 0) pruneOutgoingTieAtMeasureEnd(mutable, startMIdx - 1)
+            pruneOutgoingTieAtMeasureEnd(mutable, startMIdx + copiedMeasures.size - 1)
+            current = mutable
         }
 
         current = renumber(current)
@@ -4479,22 +5518,65 @@ data class ScoreClipboardTechnique(
     val marking: ScoreTechniqueMarking,
 )
 
-/** Snapshot of a single copied measure, including its effective opening key/time/clef and internal clefs. */
+/** Snapshot of a single copied measure, including its effective opening key/time/clef/tempo and internal clefs. */
 data class ScoreClipboardMeasure(
     val measure: ScoreMeasure,
     val openingKey: KeySignature,
     val openingTime: TimeSignature,
     val openingClef: Clef,
+    val openingTempo: ScoreTempoMarking? = null,
 )
 
-/** Typed payload stored in [ScoreClipboard] covering whole measures, selected items, dynamics, techniques, or a standalone clef. */
+/** Per-staff measure range slice with [staffOffset] relative to the topmost copied staff. */
+data class ScoreClipboardStaffMeasures(
+    val staffOffset: Int,
+    val measures: List<ScoreClipboardMeasure>,
+)
+
+/** Per-staff item selection slice with [staffOffset] relative to the topmost copied staff. */
+data class ScoreClipboardStaffItems(
+    val staffOffset: Int,
+    val items: List<ScoreClipboardItem>,
+)
+
+/** Per-staff dynamics slice with [staffOffset] relative to the topmost copied staff. */
+data class ScoreClipboardStaffDynamics(
+    val staffOffset: Int,
+    val markings: List<ScoreClipboardDynamic>,
+)
+
+/** Per-staff techniques slice with [staffOffset] relative to the topmost copied staff. */
+data class ScoreClipboardStaffTechniques(
+    val staffOffset: Int,
+    val markings: List<ScoreClipboardTechnique>,
+)
+
+/** Typed payload stored in [ScoreClipboard] covering whole measures, selected items, dynamics, techniques, or a standalone clef across one or more staves. */
 sealed interface ScoreClipboardContent {
     data class MeasureRange(val measures: List<ScoreClipboardMeasure>) : ScoreClipboardContent
+    data class MultiStaffMeasureRange(val staves: List<ScoreClipboardStaffMeasures>) : ScoreClipboardContent
     data class ItemSelection(val items: List<ScoreClipboardItem>) : ScoreClipboardContent
+    data class MultiStaffItemSelection(val staves: List<ScoreClipboardStaffItems>) : ScoreClipboardContent
     data class DynamicsOnly(val markings: List<ScoreClipboardDynamic>) : ScoreClipboardContent
+    data class MultiStaffDynamicsOnly(val staves: List<ScoreClipboardStaffDynamics>) : ScoreClipboardContent
     data class TechniquesOnly(val markings: List<ScoreClipboardTechnique>) : ScoreClipboardContent
+    data class MultiStaffTechniquesOnly(val staves: List<ScoreClipboardStaffTechniques>) : ScoreClipboardContent
     data class ClefOnly(val clef: Clef) : ScoreClipboardContent
 }
+
+/** Result of [ScoreEditing.pasteScoreClipboardContent]. */
+data class ScoreMultiStaffPasteResult(
+    val instruments: List<ScoreInstrumentPart>,
+    val initialKeySignature: KeySignature,
+    val initialTimeSignature: TimeSignature,
+    val initialTempo: ScoreTempoMarking,
+    val pastedLocations: Set<ScoreItemLocation>,
+    val pastedMeasures: Set<Int> = emptySet(),
+    val pastedStaves: Set<ScoreStaffId> = emptySet(),
+    val pastedDynamics: Set<ScoreDynamicLocation> = emptySet(),
+    val pastedTechniques: Set<ScoreTechniqueLocation> = emptySet(),
+    val nextCursor: ScoreCursorPosition? = null,
+)
 
 /** Result of [ScoreEditing.pasteItems], [ScoreEditing.pasteClipboardItems], or [ScoreEditing.pasteClipboardContent]. */
 data class ScorePasteResult(
@@ -4517,11 +5599,17 @@ internal object ScoreClipboard {
     val items: List<ScoreClipboardItem>
         get() = when (val c = content) {
             is ScoreClipboardContent.ItemSelection -> c.items
+            is ScoreClipboardContent.MultiStaffItemSelection -> c.staves.firstOrNull()?.items.orEmpty()
             is ScoreClipboardContent.MeasureRange -> c.measures.flatMapIndexed { idx, cm ->
                 cm.measure.items.map { ScoreClipboardItem(it, idx) }
             }
+            is ScoreClipboardContent.MultiStaffMeasureRange -> c.staves.firstOrNull()?.measures?.flatMapIndexed { idx, cm ->
+                cm.measure.items.map { ScoreClipboardItem(it, idx) }
+            }.orEmpty()
             is ScoreClipboardContent.DynamicsOnly,
+            is ScoreClipboardContent.MultiStaffDynamicsOnly,
             is ScoreClipboardContent.TechniquesOnly,
+            is ScoreClipboardContent.MultiStaffTechniquesOnly,
             is ScoreClipboardContent.ClefOnly,
             null -> emptyList()
         }
@@ -4529,9 +5617,13 @@ internal object ScoreClipboard {
     val isNotEmpty: Boolean
         get() = when (val c = content) {
             is ScoreClipboardContent.MeasureRange -> c.measures.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffMeasureRange -> c.staves.any { it.measures.isNotEmpty() }
             is ScoreClipboardContent.ItemSelection -> c.items.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffItemSelection -> c.staves.any { it.items.isNotEmpty() }
             is ScoreClipboardContent.DynamicsOnly -> c.markings.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffDynamicsOnly -> c.staves.any { it.markings.isNotEmpty() }
             is ScoreClipboardContent.TechniquesOnly -> c.markings.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffTechniquesOnly -> c.staves.any { it.markings.isNotEmpty() }
             is ScoreClipboardContent.ClefOnly -> true
             null -> false
         }
@@ -4546,9 +5638,13 @@ internal object ScoreClipboard {
         if (newContent == null) return
         val nonEmpty = when (newContent) {
             is ScoreClipboardContent.MeasureRange -> newContent.measures.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffMeasureRange -> newContent.staves.any { it.measures.isNotEmpty() }
             is ScoreClipboardContent.ItemSelection -> newContent.items.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffItemSelection -> newContent.staves.any { it.items.isNotEmpty() }
             is ScoreClipboardContent.DynamicsOnly -> newContent.markings.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffDynamicsOnly -> newContent.staves.any { it.markings.isNotEmpty() }
             is ScoreClipboardContent.TechniquesOnly -> newContent.markings.isNotEmpty()
+            is ScoreClipboardContent.MultiStaffTechniquesOnly -> newContent.staves.any { it.markings.isNotEmpty() }
             is ScoreClipboardContent.ClefOnly -> true
         }
         if (nonEmpty) {

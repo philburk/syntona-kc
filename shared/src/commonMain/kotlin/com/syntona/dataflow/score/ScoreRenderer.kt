@@ -714,6 +714,20 @@ data class ScoreLayout(
         return result
     }
 
+    /** Returns every [ScoreStaffId] whose vertical staff span (with 1 staff-space margin) intersects `[top, bottom]`. */
+    fun stavesInRect(top: Float, bottom: Float): Set<ScoreStaffId> {
+        val minY = min(top, bottom)
+        val maxY = max(top, bottom)
+        val sp = staffSpacePx
+        val result = linkedSetOf<ScoreStaffId>()
+        for (ps in staves) {
+            if (maxY >= ps.topStaffY - sp && minY <= ps.bottomStaffY + sp) {
+                result.add(ps.staffId)
+            }
+        }
+        return result
+    }
+
     /** Computes the horizontal canvas coordinate for rendering the vertical cursor at [cursor]. */
     fun cursorXFor(cursor: ScoreCursorPosition): Float? {
         val targetStaff = staffForId(cursor.staff) ?: return null
@@ -2028,6 +2042,7 @@ object ScoreRenderer {
         activeItemGlobalIndex: Int? = null,
         selectedLocations: Set<ScoreItemLocation> = emptySet(),
         selectedMeasureIndices: Set<Int> = emptySet(),
+        selectedMeasureStaves: Set<ScoreStaffId> = emptySet(),
         selectedClefChange: ScoreClefLocation? = null,
         selectedDynamics: Set<ScoreDynamicLocation> = emptySet(),
         selectedTechniques: Set<ScoreTechniqueLocation> = emptySet(),
@@ -2136,7 +2151,9 @@ object ScoreRenderer {
             val measureRange = visibleMeasureRange(ps.placedMeasures, cullLeft, cullRight)
             for (idx in measureRange) {
                 val pm = ps.placedMeasures[idx]
-                if (pm.measureIdx in selectedMeasureIndices) {
+                if (pm.measureIdx in selectedMeasureIndices &&
+                    (selectedMeasureStaves.isEmpty() || ps.staffId in selectedMeasureStaves)
+                ) {
                     val hlLeft = if (idx == 0) pm.startX else ps.placedMeasures[idx - 1].barlineX
                     val hlTop = ps.topStaffY - sp * 0.55f
                     val hlBottom = ps.bottomStaffY + sp * 0.55f

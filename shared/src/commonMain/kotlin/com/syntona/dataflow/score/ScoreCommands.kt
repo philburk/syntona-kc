@@ -439,6 +439,7 @@ class ReplaceScoreInstrumentsCommand(
     private val beforeTempo: ScoreTempoMarking? = null,
     private val afterTempo: ScoreTempoMarking? = null,
     private val onSync: (() -> Unit)? = null,
+    private val onAfterApply: ((isUndo: Boolean) -> Unit)? = null,
 ) : SyntonaCommand {
     override val isUndoable = true
     override val undoScope: Any? get() = module.parentPatch?.graphState?.undoScopeKey()
@@ -453,6 +454,7 @@ class ReplaceScoreInstrumentsCommand(
         module.scoreData.replaceAllInstruments(afterInstruments)
         module.syncInstrumentOutputs()
         onSync?.invoke()
+        onAfterApply?.invoke(false)
         FileState.markDirty()
     }
 
@@ -466,6 +468,7 @@ class ReplaceScoreInstrumentsCommand(
         module.scoreData.replaceAllInstruments(beforeInstruments)
         module.syncInstrumentOutputs()
         onSync?.invoke()
+        onAfterApply?.invoke(true)
         FileState.markDirty()
     }
 }

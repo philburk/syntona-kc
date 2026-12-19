@@ -7936,4 +7936,530 @@ class ScoreModuleTest {
         assertTrue(kotlin.math.abs(note2Ns - 666_666_667L) <= 2L, "Second note at 320 ticks: $note2Ns")
         assertTrue(kotlin.math.abs(m2NoteNs - 1_333_333_333L) <= 2L, "M2 starts at exact 640 ticks: $m2NoteNs")
     }
+
+    @Test
+    fun testMultiStaffCopyPasteGrandStaffAndMultiInstrument() {
+        val c4 = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 4), NoteDuration.QUARTER)
+        val d4 = ScoreItem.Note(SpelledPitch(NoteLetter.D, 0, 4), NoteDuration.QUARTER)
+        val e4 = ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 4), NoteDuration.QUARTER)
+        val f4 = ScoreItem.Note(SpelledPitch(NoteLetter.F, 0, 4), NoteDuration.QUARTER)
+        val g3 = ScoreItem.Note(SpelledPitch(NoteLetter.G, 0, 3), NoteDuration.HALF)
+        val chord = ScoreItem.Chord(listOf(SpelledPitch(NoteLetter.C, 0, 3), SpelledPitch(NoteLetter.G, 0, 3)), NoteDuration.HALF)
+        val dynF = ScoreDynamicMarking(DynamicMark.F, DynamicPlacement.BELOW)
+        val techPizz = ScoreTechniqueMarking(ScoreTechniqueMark.PIZZICATO, DynamicPlacement.ABOVE)
+        val t32 = ScoreTuplet("grp-1", actualCount = 3, normalCount = 2, baseTicks = NoteDuration.EIGHTH.ticks)
+        val tNote = ScoreItem.Note(SpelledPitch(NoteLetter.A, 0, 4), NoteDuration.EIGHTH, tuplet = t32)
+        val e8 = ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 4), NoteDuration.EIGHTH)
+
+        // Grand Staff Piano (staves (0,0) and (0,1)) + Cello (1,0)
+        val piano = ScoreInstrumentPart(
+            id = "inst-piano",
+            name = "Piano",
+            staffCount = 2,
+            clef = Clef.TREBLE,
+            lowerClef = Clef.BASS,
+            measures = listOf(
+                ScoreMeasure(
+                    1,
+                    listOf(tNote, tNote, tNote, e8, e8),
+                    dynamics = mapOf(0 to dynF),
+                    techniques = mapOf(0 to techPizz),
+                    beamOverrides = mapOf(3 to false),
+                    clefChanges = mapOf(3 to Clef.ALTO),
+                ),
+                ScoreMeasure(2, listOf(c4, d4, e4, f4)),
+                ScoreMeasure(3, listOf(ScoreItem.Rest(NoteDuration.WHOLE))),
+                ScoreMeasure(4, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.G, 0, 4), NoteDuration.WHOLE))),
+            ),
+            lowerMeasures = listOf(
+                ScoreMeasure(1, listOf(g3, chord), dynamics = mapOf(0 to dynF)),
+                ScoreMeasure(2, listOf(chord, g3)),
+                ScoreMeasure(3, listOf(ScoreItem.Rest(NoteDuration.WHOLE))),
+                ScoreMeasure(4, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 3), NoteDuration.WHOLE))),
+            ),
+        )
+        val cello = ScoreInstrumentPart(
+            id = "inst-cello",
+            name = "Cello",
+            staffCount = 1,
+            clef = Clef.BASS,
+            measures = listOf(
+                ScoreMeasure(1, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 2), NoteDuration.WHOLE))),
+                ScoreMeasure(2, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.D, 0, 2), NoteDuration.WHOLE))),
+                ScoreMeasure(3, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 2), NoteDuration.WHOLE))),
+                ScoreMeasure(4, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.F, 0, 2), NoteDuration.WHOLE))),
+            ),
+        )
+        val instruments = listOf(piano, cello)
+        val grandStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(0, 1))
+
+        // Copy bars 1..2 on Piano Grand Staff only
+        val clip = ScoreEditing.copyScoreSelection(
+            instruments = instruments,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(0, 1),
+            selectedMeasureStaves = grandStaves,
+        )
+        assertTrue(clip is ScoreClipboardContent.MultiStaffMeasureRange)
+        assertEquals(2, clip.staves.size)
+        assertEquals(0, clip.staves[0].staffOffset)
+        assertEquals(1, clip.staves[1].staffOffset)
+
+        // Paste 2 bars into 2 selected bars (M3..M4) on Piano Grand Staff -> replaces in place, bar count stays 4
+        val replacedSame = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = clip,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(2, 3),
+            selectedMeasureStaves = grandStaves,
+        )!!
+        assertEquals(4, replacedSame.instruments[0].measures.size)
+        assertEquals(4, replacedSame.instruments[0].lowerMeasures.size)
+        assertEquals(4, replacedSame.instruments[1].measures.size)
+        assertEquals(dynF, replacedSame.instruments[0].measures[2].dynamics[0])
+        assertEquals(techPizz, replacedSame.instruments[0].measures[2].techniques[0])
+        assertEquals(Clef.ALTO, replacedSame.instruments[0].measures[2].clefChanges[3])
+        assertEquals(false, replacedSame.instruments[0].measures[2].beamOverrides[3])
+        // Tuplet group IDs remapped so pasted copy does not collide with source
+        assertFalse(replacedSame.instruments[0].measures[2].items[0].tuplet!!.groupId == "grp-1")
+        // Lower staff received chord/half notes and dynamic
+        assertEquals(listOf(g3, chord), replacedSame.instruments[0].lowerMeasures[2].items)
+        assertEquals(dynF, replacedSame.instruments[0].lowerMeasures[2].dynamics[0])
+        // Cello untouched
+        assertEquals(cello.measures, replacedSame.instruments[1].measures)
+        assertEquals(grandStaves, replacedSame.pastedStaves)
+        assertEquals(setOf(2, 3), replacedSame.pastedMeasures)
+    }
+
+    @Test
+    fun testMultiStaffPasteReplaceAndInsertBarsAcrossAllStaves() {
+        val c4 = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 4), NoteDuration.WHOLE)
+        val d4 = ScoreItem.Note(SpelledPitch(NoteLetter.D, 0, 4), NoteDuration.WHOLE)
+        val e4 = ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 4), NoteDuration.WHOLE)
+        val f4 = ScoreItem.Note(SpelledPitch(NoteLetter.F, 0, 4), NoteDuration.WHOLE)
+        val g4 = ScoreItem.Note(SpelledPitch(NoteLetter.G, 0, 4), NoteDuration.WHOLE)
+        val c3 = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 3), NoteDuration.WHOLE)
+        val d3 = ScoreItem.Note(SpelledPitch(NoteLetter.D, 0, 3), NoteDuration.WHOLE)
+        val e3 = ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 3), NoteDuration.WHOLE)
+        val f3 = ScoreItem.Note(SpelledPitch(NoteLetter.F, 0, 3), NoteDuration.WHOLE)
+        val g3 = ScoreItem.Note(SpelledPitch(NoteLetter.G, 0, 3), NoteDuration.WHOLE)
+        val b2 = ScoreItem.Note(SpelledPitch(NoteLetter.B, 0, 2), NoteDuration.WHOLE)
+        val a2 = ScoreItem.Note(SpelledPitch(NoteLetter.A, 0, 2), NoteDuration.WHOLE)
+        val g2 = ScoreItem.Note(SpelledPitch(NoteLetter.G, 0, 2), NoteDuration.WHOLE)
+        val f2 = ScoreItem.Note(SpelledPitch(NoteLetter.F, 0, 2), NoteDuration.WHOLE)
+
+        val vln = ScoreInstrumentPart("vln", "Violin", measures = listOf(ScoreMeasure(1, listOf(c4)), ScoreMeasure(2, listOf(d4)), ScoreMeasure(3, listOf(e4)), ScoreMeasure(4, listOf(f4))))
+        val vla = ScoreInstrumentPart("vla", "Viola", clef = Clef.ALTO, measures = listOf(ScoreMeasure(1, listOf(c3)), ScoreMeasure(2, listOf(d3)), ScoreMeasure(3, listOf(e3)), ScoreMeasure(4, listOf(f3))))
+        val vlc = ScoreInstrumentPart("vlc", "Cello", clef = Clef.BASS, measures = listOf(ScoreMeasure(1, listOf(b2)), ScoreMeasure(2, listOf(a2)), ScoreMeasure(3, listOf(g2)), ScoreMeasure(4, listOf(f2))))
+        val instruments = listOf(vln, vla, vlc)
+
+        // 1. Copy 3 bars (M1..M3) on Violin+Viola, paste into 1 selected bar (M2) with cursorPosition also set
+        // -> replaces M2 AND inserts 2 bars at M3 across ALL staves (total = 6 bars), shifting old M3..M4 to M5..M6
+        val clip3 = ScoreEditing.copyScoreSelection(
+            instruments = instruments,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(0, 1, 2),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(1, 0)),
+        )!!
+        val inserted = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = clip3,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(1),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(1, 0)),
+            cursorPosition = ScoreCursorPosition(1, 0, ScoreStaffId(0, 0)),
+            autoFillRests = true,
+        )!!
+        assertEquals(6, inserted.instruments[0].measures.size)
+        assertEquals(6, inserted.instruments[1].measures.size)
+        assertEquals(6, inserted.instruments[2].measures.size)
+        // Violin: M1=c4, M2..M4=[c4, d4, e4], M5=e4 (old M3), M6=f4 (old M4)
+        assertEquals(listOf(c4), inserted.instruments[0].measures[0].items)
+        assertEquals(listOf(c4), inserted.instruments[0].measures[1].items)
+        assertEquals(listOf(d4), inserted.instruments[0].measures[2].items)
+        assertEquals(listOf(e4), inserted.instruments[0].measures[3].items)
+        assertEquals(listOf(e4), inserted.instruments[0].measures[4].items)
+        assertEquals(listOf(f4), inserted.instruments[0].measures[5].items)
+        // Viola: M1=c3, M2..M4=[c3, d3, e3], M5=e3, M6=f3
+        assertEquals(listOf(c3), inserted.instruments[1].measures[1].items)
+        assertEquals(listOf(d3), inserted.instruments[1].measures[2].items)
+        assertEquals(listOf(e3), inserted.instruments[1].measures[3].items)
+        assertEquals(listOf(e3), inserted.instruments[1].measures[4].items)
+        // Cello (non-targeted): M1=b2, M2=a2 (kept!), M3..M4=whole rests (inserted!), M5=g2 (old M3), M6=f2 (old M4)
+        assertEquals(listOf(b2), inserted.instruments[2].measures[0].items)
+        assertEquals(listOf(a2), inserted.instruments[2].measures[1].items)
+        assertEquals(listOf(ScoreItem.Rest(NoteDuration.WHOLE)), inserted.instruments[2].measures[2].items)
+        assertEquals(listOf(ScoreItem.Rest(NoteDuration.WHOLE)), inserted.instruments[2].measures[3].items)
+        assertEquals(listOf(g2), inserted.instruments[2].measures[4].items)
+        assertEquals(listOf(f2), inserted.instruments[2].measures[5].items)
+
+        // 2. Paste 1 bar into 3 selected bars (M2..M4) on Violin+Viola -> replaces M2, clears M3..M4 on targeted staves only
+        val clip1 = ScoreEditing.copyScoreSelection(
+            instruments = listOf(
+                vln.copy(measures = listOf(ScoreMeasure(1, listOf(g4)))),
+                vla.copy(measures = listOf(ScoreMeasure(1, listOf(g3)))),
+            ),
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(0),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(1, 0)),
+        )!!
+        val replacedFewer = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = clip1,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(1, 2, 3),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(1, 0)),
+        )!!
+        assertEquals(4, replacedFewer.instruments[0].measures.size)
+        assertEquals(listOf(g4), replacedFewer.instruments[0].measures[1].items)
+        assertTrue(replacedFewer.instruments[0].measures[2].items.isEmpty())
+        assertTrue(replacedFewer.instruments[0].measures[3].items.isEmpty())
+        assertEquals(listOf(g3), replacedFewer.instruments[1].measures[1].items)
+        assertTrue(replacedFewer.instruments[1].measures[2].items.isEmpty())
+        // Cello untouched
+        assertEquals(vlc.measures, replacedFewer.instruments[2].measures)
+
+        // 3. Single-staff MeasureRange pasted into a 1-bar selection inserts extra bars across ALL staves
+        val singleClip2 = ScoreEditing.copyScoreSelection(
+            instruments = instruments,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(0, 1),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0)),
+        )!!
+        assertTrue(singleClip2 is ScoreClipboardContent.MeasureRange)
+        val singleIntoMulti = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = singleClip2,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(1),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0)),
+        )!!
+        assertEquals(5, singleIntoMulti.instruments[0].measures.size)
+        assertEquals(5, singleIntoMulti.instruments[1].measures.size)
+        assertEquals(5, singleIntoMulti.instruments[2].measures.size)
+        assertEquals(listOf(e4), singleIntoMulti.instruments[0].measures[3].items)
+        assertEquals(listOf(e3), singleIntoMulti.instruments[1].measures[3].items)
+        assertTrue(singleIntoMulti.instruments[1].measures[2].items.isEmpty())
+
+        // 4. Whole-rest selectedLocation with MeasureRange replaces that bar and inserts extra bars
+        val restBarScore = listOf(
+            vln.copy(measures = listOf(ScoreMeasure(1, listOf(c4)), ScoreMeasure(2, listOf(ScoreItem.Rest(NoteDuration.WHOLE))), ScoreMeasure(3, listOf(f4)))),
+            vla.copy(measures = listOf(ScoreMeasure(1, listOf(c3)), ScoreMeasure(2, listOf(d3)), ScoreMeasure(3, listOf(f3)))),
+        )
+        val pastedOntoRest = ScoreEditing.pasteScoreClipboardContent(
+            instruments = restBarScore,
+            content = singleClip2,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedLocations = setOf(ScoreItemLocation(1, 0, staff = ScoreStaffId(0, 0))),
+        )!!
+        assertEquals(4, pastedOntoRest.instruments[0].measures.size)
+        assertEquals(4, pastedOntoRest.instruments[1].measures.size)
+        assertEquals(listOf(c4), pastedOntoRest.instruments[0].measures[1].items)
+        assertEquals(listOf(d4), pastedOntoRest.instruments[0].measures[2].items)
+        assertEquals(listOf(f4), pastedOntoRest.instruments[0].measures[3].items)
+    }
+
+    @Test
+    fun testMultiStaffOffsetMappingNonContiguousAndClipped() {
+        val n0 = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 5), NoteDuration.WHOLE)
+        val n2 = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 3), NoteDuration.WHOLE)
+        val empty = listOf(ScoreMeasure(1, emptyList()))
+        val instruments = listOf(
+            ScoreInstrumentPart("s0", "S0", measures = listOf(ScoreMeasure(1, listOf(n0)))),
+            ScoreInstrumentPart("s1", "S1", measures = empty),
+            ScoreInstrumentPart("s2", "S2", measures = listOf(ScoreMeasure(1, listOf(n2)))),
+            ScoreInstrumentPart("s3", "S3", measures = empty),
+        )
+        // Copy non-contiguous staves 0 and 2 -> offsets 0 and 2
+        val clip = ScoreEditing.copyScoreSelection(
+            instruments = instruments,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(0),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(2, 0)),
+        )!!
+        assertTrue(clip is ScoreClipboardContent.MultiStaffMeasureRange)
+        assertEquals(listOf(0, 2), clip.staves.map { it.staffOffset })
+
+        // Paste anchored at staff 1 -> lands on staves 1 and 3
+        val pasted = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = clip,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(0),
+            selectedMeasureStaves = setOf(ScoreStaffId(1, 0)),
+        )!!
+        assertEquals(listOf(n0), pasted.instruments[1].measures[0].items)
+        assertTrue(pasted.instruments[2].measures[0].items.isNotEmpty()) // untouched
+        assertEquals(listOf(n2), pasted.instruments[3].measures[0].items)
+        assertEquals(setOf(ScoreStaffId(1, 0), ScoreStaffId(3, 0)), pasted.pastedStaves)
+
+        // Paste anchored at staff 2 -> offset 2 is out-of-bounds and clipped cleanly
+        val clipped = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = clip,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedMeasures = setOf(0),
+            selectedMeasureStaves = setOf(ScoreStaffId(2, 0)),
+        )!!
+        assertEquals(listOf(n0), clipped.instruments[2].measures[0].items)
+        assertTrue(clipped.instruments[3].measures[0].items.isEmpty())
+        assertEquals(setOf(ScoreStaffId(2, 0)), clipped.pastedStaves)
+    }
+
+    @Test
+    fun testMultiStaffSignatureTempoClefContinuityAndTiePruning() {
+        val c4Tied = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 4), NoteDuration.WHOLE, isTiedToNext = true)
+        val c4 = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 4), NoteDuration.WHOLE)
+        val d4 = ScoreItem.Note(SpelledPitch(NoteLetter.D, 0, 4), NoteDuration.HALF)
+        val g3 = ScoreItem.Note(SpelledPitch(NoteLetter.G, 0, 3), NoteDuration.HALF)
+        val tempo120 = ScoreTempoMarking(bpm = 120.0)
+        val tempo90 = ScoreTempoMarking(bpm = 90.0)
+        val time34 = TimeSignature(3, 4)
+
+        val src = listOf(
+            ScoreInstrumentPart(
+                "p1", "P1", clef = Clef.ALTO,
+                measures = listOf(ScoreMeasure(1, listOf(ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 4), NoteDuration.HALF, isTiedToNext = true)))),
+            ),
+            ScoreInstrumentPart(
+                "p2", "P2", clef = Clef.TENOR,
+                measures = listOf(ScoreMeasure(1, listOf(g3))),
+            ),
+        )
+        val clip = ScoreEditing.copyScoreSelection(
+            instruments = src,
+            initialKeySignature = KeySignature.G_MAJOR,
+            initialTimeSignature = time34,
+            initialTempo = tempo90,
+            selectedMeasures = setOf(0),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(1, 0)),
+        )!!
+
+        val dest = listOf(
+            ScoreInstrumentPart(
+                "d1", "D1", clef = Clef.TREBLE,
+                measures = listOf(
+                    ScoreMeasure(1, listOf(c4Tied)),
+                    ScoreMeasure(2, listOf(c4)),
+                    ScoreMeasure(3, listOf(d4)),
+                ),
+            ),
+            ScoreInstrumentPart(
+                "d2", "D2", clef = Clef.BASS,
+                measures = listOf(
+                    ScoreMeasure(1, listOf(g3)),
+                    ScoreMeasure(2, listOf(g3)),
+                    ScoreMeasure(3, listOf(g3)),
+                ),
+            ),
+        )
+        val pasted = ScoreEditing.pasteScoreClipboardContent(
+            instruments = dest,
+            content = clip,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            initialTempo = tempo120,
+            selectedMeasures = setOf(1),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(1, 0)),
+        )!!
+        // Pasted bar (M2) syncs key/time/tempo across all staves and applies per-staff clefs
+        assertEquals(KeySignature.G_MAJOR, pasted.instruments[0].measures[1].keySignature)
+        assertEquals(KeySignature.G_MAJOR, pasted.instruments[1].measures[1].keySignature)
+        assertEquals(time34, pasted.instruments[0].measures[1].timeSignature)
+        assertEquals(time34, pasted.instruments[1].measures[1].timeSignature)
+        assertEquals(tempo90, pasted.instruments[0].measures[1].tempo)
+        assertEquals(tempo90, pasted.instruments[1].measures[1].tempo)
+        assertEquals(Clef.ALTO, pasted.instruments[0].measures[1].clefChanges[0])
+        assertEquals(Clef.TENOR, pasted.instruments[1].measures[1].clefChanges[0])
+        // Following bar (M3) restores original C_MAJOR / 4/4 / 120bpm / TREBLE / BASS
+        assertEquals(KeySignature.C_MAJOR, ScoreEditing.effectiveKeyAtMeasure(pasted.instruments[0].measures, pasted.initialKeySignature, 2))
+        assertEquals(TimeSignature.COMMON_TIME, ScoreEditing.effectiveTimeAtMeasure(pasted.instruments[0].measures, pasted.initialTimeSignature, 2))
+        assertEquals(tempo120, ScoreEditing.effectiveTempoAtMeasure(pasted.instruments[0].measures, pasted.initialTempo, 2))
+        assertEquals(Clef.TREBLE, ScoreEditing.effectiveClefAt(pasted.instruments[0].measures, pasted.instruments[0].clef, 2, 0))
+        assertEquals(Clef.BASS, ScoreEditing.effectiveClefAt(pasted.instruments[1].measures, pasted.instruments[1].clef, 2, 0))
+        // Dangling ties pruned at both boundaries (M1->M2 and M2->M3)
+        assertFalse((pasted.instruments[0].measures[0].items.last() as ScoreItem.Note).isTiedToNext)
+        assertFalse((pasted.instruments[0].measures[1].items.last() as ScoreItem.Note).isTiedToNext)
+    }
+
+    @Test
+    fun testMultiStaffItemsDynamicsTechniquesAndCutUndoRedo() {
+        val c4 = ScoreItem.Note(SpelledPitch(NoteLetter.C, 0, 4), NoteDuration.QUARTER)
+        val e4 = ScoreItem.Note(SpelledPitch(NoteLetter.E, 0, 4), NoteDuration.QUARTER)
+        val g3 = ScoreItem.Note(SpelledPitch(NoteLetter.G, 0, 3), NoteDuration.QUARTER)
+        val dynP = ScoreDynamicMarking(DynamicMark.P, DynamicPlacement.BELOW)
+        val dynF = ScoreDynamicMarking(DynamicMark.F, DynamicPlacement.BELOW)
+        val techPizz = ScoreTechniqueMarking(ScoreTechniqueMark.PIZZICATO, DynamicPlacement.ABOVE)
+        val techArco = ScoreTechniqueMarking(ScoreTechniqueMark.ARCO, DynamicPlacement.ABOVE)
+
+        val instruments = listOf(
+            ScoreInstrumentPart(
+                "i0", "Vln",
+                measures = listOf(
+                    ScoreMeasure(1, listOf(c4), dynamics = mapOf(0 to dynP), techniques = mapOf(0 to techPizz)),
+                    ScoreMeasure(2, listOf(e4)),
+                    ScoreMeasure(3, emptyList()),
+                ),
+            ),
+            ScoreInstrumentPart(
+                "i1", "Vla", clef = Clef.ALTO,
+                measures = listOf(
+                    ScoreMeasure(1, emptyList()),
+                    ScoreMeasure(2, listOf(g3), dynamics = mapOf(0 to dynF), techniques = mapOf(0 to techArco)),
+                    ScoreMeasure(3, emptyList()),
+                ),
+            ),
+        )
+
+        // Staggered MultiStaffItemSelection (i0 bar 0, i1 bar 1) preserves relative bar offset
+        val itemClip = ScoreEditing.copyScoreSelection(
+            instruments = instruments,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedLocations = setOf(
+                ScoreItemLocation(0, 0, staff = ScoreStaffId(0, 0)),
+                ScoreItemLocation(1, 0, staff = ScoreStaffId(1, 0)),
+            ),
+        )!!
+        assertTrue(itemClip is ScoreClipboardContent.MultiStaffItemSelection)
+        val itemPasted = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = itemClip,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            cursorPosition = ScoreCursorPosition(1, 0, ScoreStaffId(0, 0)),
+        )!!
+        assertEquals(c4, itemPasted.instruments[0].measures[1].items[0])
+        assertEquals(g3, itemPasted.instruments[1].measures[2].items[0])
+
+        // MultiStaffDynamicsOnly
+        val dynClip = ScoreEditing.copyScoreSelection(
+            instruments = instruments,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedDynamics = setOf(
+                ScoreDynamicLocation(0, 0, staff = ScoreStaffId(0, 0)),
+                ScoreDynamicLocation(1, 0, staff = ScoreStaffId(1, 0)),
+            ),
+        )!!
+        assertTrue(dynClip is ScoreClipboardContent.MultiStaffDynamicsOnly)
+        val dynPasted = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = dynClip,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            cursorPosition = ScoreCursorPosition(1, 0, ScoreStaffId(0, 0)),
+        )!!
+        assertEquals(dynP, dynPasted.instruments[0].measures[1].dynamics[0])
+        assertEquals(dynF, dynPasted.instruments[1].measures[2].dynamics[0])
+
+        // MultiStaffTechniquesOnly
+        val techClip = ScoreEditing.copyScoreSelection(
+            instruments = instruments,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            selectedTechniques = setOf(
+                ScoreTechniqueLocation(0, 0, staff = ScoreStaffId(0, 0)),
+                ScoreTechniqueLocation(1, 0, staff = ScoreStaffId(1, 0)),
+            ),
+        )!!
+        assertTrue(techClip is ScoreClipboardContent.MultiStaffTechniquesOnly)
+        val techPasted = ScoreEditing.pasteScoreClipboardContent(
+            instruments = instruments,
+            content = techClip,
+            initialKeySignature = KeySignature.C_MAJOR,
+            initialTimeSignature = TimeSignature.COMMON_TIME,
+            cursorPosition = ScoreCursorPosition(1, 0, ScoreStaffId(0, 0)),
+        )!!
+        assertEquals(techPizz, techPasted.instruments[0].measures[1].techniques[0])
+        assertEquals(techArco, techPasted.instruments[1].measures[2].techniques[0])
+
+        // Undo / redo via ReplaceScoreInstrumentsCommand with onAfterApply callback
+        val module = ScoreModule()
+        module.scoreData.replaceAllInstruments(instruments)
+        var callbackStates = mutableListOf<Boolean>()
+        val cmd = ReplaceScoreInstrumentsCommand(
+            module = module,
+            beforeInstruments = instruments,
+            afterInstruments = itemPasted.instruments,
+            beforeKeySignature = KeySignature.C_MAJOR,
+            afterKeySignature = itemPasted.initialKeySignature,
+            beforeTimeSignature = TimeSignature.COMMON_TIME,
+            afterTimeSignature = itemPasted.initialTimeSignature,
+            onAfterApply = { isUndo -> callbackStates.add(isUndo) },
+        )
+        cmd.execute()
+        assertEquals(listOf(false), callbackStates)
+        assertEquals(g3, module.scoreData.instruments[1].measures[2].items[0])
+        cmd.undo()
+        assertEquals(listOf(false, true), callbackStates)
+        assertTrue(module.scoreData.instruments[1].measures[2].items.isEmpty())
+        cmd.execute()
+        assertEquals(listOf(false, true, false), callbackStates)
+        assertEquals(g3, module.scoreData.instruments[1].measures[2].items[0])
+    }
+
+    @Test
+    fun testScoreLayoutStavesInRectAndRendererSelectedMeasureStaves() {
+        val scoreData = ScoreData().apply {
+            replaceAllInstruments(
+                listOf(
+                    ScoreInstrumentPart("p1", "Piano", staffCount = 2, clef = Clef.TREBLE, lowerClef = Clef.BASS,
+                        measures = listOf(ScoreMeasure(1, emptyList()), ScoreMeasure(2, emptyList())),
+                        lowerMeasures = listOf(ScoreMeasure(1, emptyList()), ScoreMeasure(2, emptyList()))),
+                    ScoreInstrumentPart("p2", "Cello", staffCount = 1, clef = Clef.BASS,
+                        measures = listOf(ScoreMeasure(1, emptyList()), ScoreMeasure(2, emptyList()))),
+                )
+            )
+        }
+        val colors = ScoreRenderColors.forTheme(darkMode = false)
+        val filledHighlightRects = mutableListOf<Float>()
+        val recordingTarget = object : ScoreDrawTarget {
+            override fun drawLine(x1: Float, y1: Float, x2: Float, y2: Float, strokeWidth: Float, color: Color) {}
+            override fun fillRect(x: Float, y: Float, width: Float, height: Float, color: Color) {
+                if (color == colors.selectedBoxFill) {
+                    filledHighlightRects.add(y)
+                }
+            }
+            override fun drawCubicBezier(
+                x0: Float, y0: Float, cx1: Float, cy1: Float, cx2: Float, cy2: Float, x3: Float, y3: Float,
+                strokeWidth: Float, color: Color,
+            ) {}
+            override fun drawGlyph(glyph: String, x: Float, baselineY: Float, fontSizePx: Float, color: Color) {}
+            override fun drawText(
+                text: String, x: Float, baselineY: Float, fontSizePx: Float, color: Color, italic: Boolean, bold: Boolean,
+            ) {}
+            override fun measureGlyphWidth(glyph: String, fontSizePx: Float): Float = fontSizePx * 0.6f
+        }
+        val layout = ScoreRenderer.render(
+            score = scoreData,
+            target = recordingTarget,
+            staffSpacePx = 10f,
+            minWidthPx = 800f,
+            colors = colors,
+            selectedMeasureIndices = setOf(0),
+            selectedMeasureStaves = setOf(ScoreStaffId(0, 0), ScoreStaffId(0, 1)),
+        )
+        assertEquals(3, layout.staves.size)
+        // Highlighted exactly 2 staves (Piano RH & LH), NOT Cello
+        assertEquals(2, filledHighlightRects.size)
+        val s0 = layout.staves[0]
+        val s1 = layout.staves[1]
+        val s2 = layout.staves[2]
+        assertEquals(setOf(s0.staffId), layout.stavesInRect(s0.topStaffY, s0.bottomStaffY))
+        assertEquals(setOf(s0.staffId, s1.staffId), layout.stavesInRect(s0.topStaffY, s1.bottomStaffY))
+        assertEquals(setOf(s0.staffId, s1.staffId, s2.staffId), layout.stavesInRect(s0.topStaffY, s2.bottomStaffY))
+    }
 }

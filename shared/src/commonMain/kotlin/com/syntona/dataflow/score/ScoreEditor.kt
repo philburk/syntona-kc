@@ -305,6 +305,7 @@ private sealed interface ScoreDragState {
         val baseMeasures: Set<Int>,
         val baseDynamics: Set<ScoreDynamicLocation> = emptySet(),
         val baseTechniques: Set<ScoreTechniqueLocation> = emptySet(),
+        val baseMeasureStaves: Set<ScoreStaffId> = emptySet(),
     ) : ScoreDragState {
         var end by mutableStateOf(start)
     }
@@ -406,6 +407,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     var customTimeSigTargetMeasures by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var selectedLocations by remember { mutableStateOf<Set<ScoreItemLocation>>(emptySet()) }
     var selectedMeasures by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var selectedMeasureStaves by remember { mutableStateOf<Set<ScoreStaffId>>(emptySet()) }
     var selectedClefChange by remember { mutableStateOf<ScoreClefLocation?>(null) }
     var activePitchText by remember { mutableStateOf<String?>(null) }
     var activeChordName by remember { mutableStateOf<String?>(null) }
@@ -451,6 +453,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
 
         selectedLocations = emptySet()
         selectedMeasures = emptySet()
+        selectedMeasureStaves = emptySet()
         selectedClefChange = null
         selectedDynamics = emptySet()
         selectedTechniques = emptySet()
@@ -473,6 +476,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             onSync = {
                 selectedLocations = emptySet()
                 selectedMeasures = emptySet()
+                selectedMeasureStaves = emptySet()
                 selectedClefChange = null
                 selectedDynamics = emptySet()
                 selectedTechniques = emptySet()
@@ -526,6 +530,10 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         selectedTechniques = selectedTechniques.map { tech ->
             val mappedIdx = ScoreInstrumentPart.remapInstrumentIndex(tech.staff.instrumentIdx, fromIdx, toIdx)
             tech.copy(staff = tech.staff.copy(instrumentIdx = mappedIdx))
+        }.toSet()
+        selectedMeasureStaves = selectedMeasureStaves.map { s ->
+            val mappedIdx = ScoreInstrumentPart.remapInstrumentIndex(s.instrumentIdx, fromIdx, toIdx)
+            s.copy(instrumentIdx = mappedIdx)
         }.toSet()
         selectedClefChange = selectedClefChange?.let { sc ->
             val mappedIdx = ScoreInstrumentPart.remapInstrumentIndex(sc.staff.instrumentIdx, fromIdx, toIdx)
@@ -634,6 +642,12 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         )
         val staff = selectedClefChange?.staff
             ?: selectedLocations.firstOrNull()?.staff
+            ?: (if (selectedMeasures.isNotEmpty()) {
+                val allStaves = score.allStaffIds()
+                selectedMeasureStaves.filter { it in allStaves }.minByOrNull { allStaves.indexOf(it) }
+            } else {
+                null
+            })
             ?: module.cursorPosition?.staff
             ?: resolvedActiveStaff()
         return base.copy(staff = staff)
@@ -682,6 +696,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         val placedWithStaff = placedLoc.copy(staff = targetStaff)
         selectedLocations = emptySet()
         selectedMeasures = emptySet()
+        selectedMeasureStaves = emptySet()
         selectedClefChange = null
         selectedDynamics = setOf(placedWithStaff)
         selectedTechniques = emptySet()
@@ -716,6 +731,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         val placedWithStaff = placedLoc.copy(staff = targetStaff)
         selectedLocations = emptySet()
         selectedMeasures = emptySet()
+        selectedMeasureStaves = emptySet()
         selectedClefChange = null
         selectedDynamics = emptySet()
         selectedTechniques = setOf(placedWithStaff)
@@ -947,12 +963,14 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             return
         }
         val prevMeasures = selectedMeasures
+        val prevMeasureStaves = selectedMeasureStaves
         val prevLocs = selectedLocations
         val prevDynamics = selectedDynamics
         val prevTechniques = selectedTechniques
         val prevClef = selectedClefChange
         val prevCursor = module.cursorPosition
         val afterMeasures = setOf(insertIdx)
+        val afterMeasureStaves = prevMeasureStaves.ifEmpty { setOf(resolvedActiveStaff()) }
         val afterLocs = prevLocs.map { loc ->
             if (loc.measureIdx >= insertIdx) loc.copy(measureIdx = loc.measureIdx + 1) else loc
         }.toCollection(linkedSetOf())
@@ -972,6 +990,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             ReplaceScoreInstrumentsCommand(module, beforeInst, afterInst) {
                 if (score.instruments.toList() == beforeInst) {
                     selectedMeasures = prevMeasures
+                    selectedMeasureStaves = prevMeasureStaves
                     selectedLocations = prevLocs
                     selectedDynamics = prevDynamics
                     selectedTechniques = prevTechniques
@@ -979,6 +998,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     module.placeCursor(prevCursor)
                 } else {
                     selectedMeasures = afterMeasures
+                    selectedMeasureStaves = afterMeasureStaves
                     selectedLocations = afterLocs
                     selectedDynamics = afterDynamics
                     selectedTechniques = afterTechniques
@@ -1024,6 +1044,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
         }
         if (afterInst == beforeInst && nextKey == beforeKey && nextTime == beforeTime && nextTempo == beforeTempo) return
         val prevMeasures = selectedMeasures
+        val prevMeasureStaves = selectedMeasureStaves
         val prevLocs = selectedLocations
         val prevDynamics = selectedDynamics
         val prevTechniques = selectedTechniques
@@ -1043,6 +1064,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             ) {
                 if (score.instruments.toList() == beforeInst) {
                     selectedMeasures = prevMeasures
+                    selectedMeasureStaves = prevMeasureStaves
                     selectedLocations = prevLocs
                     selectedDynamics = prevDynamics
                     selectedTechniques = prevTechniques
@@ -1051,6 +1073,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     refreshPitchDisplayFromSelection(selection = prevLocs)
                 } else {
                     selectedMeasures = emptySet()
+                    selectedMeasureStaves = emptySet()
                     selectedLocations = emptySet()
                     selectedDynamics = emptySet()
                     selectedTechniques = emptySet()
@@ -1072,7 +1095,28 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                 return
             }
             if (selectedMeasures.isNotEmpty()) {
-                deleteMeasuresSelection(selectedMeasures)
+                val allStaves = score.allStaffIds()
+                if (selectedMeasureStaves.isNotEmpty() && selectedMeasureStaves.size < allStaves.size) {
+                    val prevBars = selectedMeasures
+                    val prevStaves = selectedMeasureStaves
+                    updateMeasuresAcrossStaves(
+                        staves = prevStaves,
+                        transform = { _, ms ->
+                            ScoreEditing.clearMeasuresOnStaff(
+                                measures = ms,
+                                targetMeasures = prevBars,
+                                autoFillRests = module.autoFillRests,
+                                initialTimeSignature = score.timeSignature,
+                            )
+                        },
+                        onAfterRestore = {
+                            selectedMeasures = prevBars
+                            selectedMeasureStaves = prevStaves
+                        },
+                    )
+                } else {
+                    deleteMeasuresSelection(selectedMeasures)
+                }
             }
             return
         }
@@ -1131,6 +1175,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     fun clearSelection() {
         selectedLocations = emptySet()
         selectedMeasures = emptySet()
+        selectedMeasureStaves = emptySet()
         selectedDynamics = emptySet()
         selectedTechniques = emptySet()
         selectedClefChange = null
@@ -1513,21 +1558,18 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
     fun toggleStaccato() = toggleArticulation(Articulation.STACCATO)
 
     fun copySelection() {
-        val targetStaff = selectedLocations.firstOrNull()?.staff
-            ?: selectedDynamics.firstOrNull()?.staff
-            ?: selectedTechniques.firstOrNull()?.staff
-            ?: selectedClefChange?.staff
-            ?: resolvedActiveStaff()
-        val content = ScoreEditing.copySelectionContent(
-            measures = score.staffMeasures(targetStaff),
-            initialClef = score.staffClef(targetStaff),
+        val content = ScoreEditing.copyScoreSelection(
+            instruments = score.instruments.toList(),
             initialKeySignature = score.keySignature,
             initialTimeSignature = score.timeSignature,
-            selectedLocations = selectedLocations.filterTo(linkedSetOf()) { it.staff == targetStaff },
+            initialTempo = score.tempo,
+            selectedLocations = selectedLocations,
             selectedMeasures = selectedMeasures,
-            selectedClefChange = selectedClefChange?.takeIf { it.staff == targetStaff },
-            selectedDynamics = selectedDynamics.filterTo(linkedSetOf()) { it.staff == targetStaff },
-            selectedTechniques = selectedTechniques.filterTo(linkedSetOf()) { it.staff == targetStaff },
+            selectedMeasureStaves = selectedMeasureStaves,
+            selectedClefChange = selectedClefChange,
+            selectedDynamics = selectedDynamics,
+            selectedTechniques = selectedTechniques,
+            activeStaff = resolvedActiveStaff(),
         )
         ScoreClipboard.copyContent(content)
     }
@@ -1538,85 +1580,80 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             applyClef(clipContent.clef, targetClefLocation())
             return
         }
-        val targetStaff = selectedLocations.firstOrNull()?.staff
-            ?: module.cursorPosition?.staff
-            ?: resolvedActiveStaff()
-        val beforeMeasures = score.staffMeasures(targetStaff).toList()
-        val beforeInitialClef = score.staffClef(targetStaff)
+        val beforeInstruments = score.instruments.toList()
         val beforeInitialKey = score.keySignature
         val beforeInitialTime = score.timeSignature
+        val beforeInitialTempo = score.tempo
         val beforeSelection = selectedLocations
         val beforeSelectedMeasures = selectedMeasures
+        val beforeSelectedMeasureStaves = selectedMeasureStaves
         val beforeSelectedDynamics = selectedDynamics
         val beforeSelectedTechniques = selectedTechniques
         val beforeCursor = module.cursorPosition
-        val result = ScoreEditing.pasteClipboardContent(
-            measures = beforeMeasures,
+        val result = ScoreEditing.pasteScoreClipboardContent(
+            instruments = beforeInstruments,
             content = clipContent,
-            initialClef = beforeInitialClef,
             initialKeySignature = beforeInitialKey,
             initialTimeSignature = beforeInitialTime,
-            selectedLocations = beforeSelection.filterTo(linkedSetOf()) { it.staff == targetStaff },
-            cursorPosition = beforeCursor?.takeIf { it.staff == targetStaff },
+            initialTempo = beforeInitialTempo,
+            selectedLocations = beforeSelection,
+            cursorPosition = beforeCursor,
             selectedMeasures = beforeSelectedMeasures,
+            selectedMeasureStaves = beforeSelectedMeasureStaves,
+            selectedDynamics = beforeSelectedDynamics,
+            selectedTechniques = beforeSelectedTechniques,
+            activeStaff = resolvedActiveStaff(),
             appendMeasureOnFull = module.isStepRecording,
+            autoFillRests = module.autoFillRests,
         ) ?: return
         selectedClefChange = null
-        val afterInitialClef = result.initialClef ?: beforeInitialClef
-        val afterInitialKey = result.initialKeySignature ?: beforeInitialKey
-        val afterInitialTime = result.initialTimeSignature ?: beforeInitialTime
-        val staffLocations = result.pastedLocations.mapTo(linkedSetOf()) { it.copy(staff = targetStaff) }
-        val staffDynamics = result.pastedDynamics.mapTo(linkedSetOf()) { it.copy(staff = targetStaff) }
-        val staffTechniques = result.pastedTechniques.mapTo(linkedSetOf()) { it.copy(staff = targetStaff) }
-        val afterMeasures = if (module.autoFillRests) {
-            ScoreEditing.fillMeasuresWithRests(result.measures, afterInitialTime)
-        } else {
-            result.measures
-        }
         postCommand(
-            ReplaceScoreDocumentCommand(
-                scoreData = score,
-                beforeInitialClef = beforeInitialClef,
-                beforeInitialKey = beforeInitialKey,
-                beforeInitialTime = beforeInitialTime,
-                beforeMeasures = beforeMeasures,
-                afterInitialClef = afterInitialClef,
-                afterInitialKey = afterInitialKey,
-                afterInitialTime = afterInitialTime,
-                afterMeasures = afterMeasures,
-                staff = targetStaff,
-            ) { _, isUndo ->
-                if (isUndo) {
-                    module.placeCursor(beforeCursor)
-                    selectedMeasures = beforeSelectedMeasures
-                    selectedLocations = filterValidLocations(beforeSelection)
-                    selectedDynamics = filterValidDynamics(beforeSelectedDynamics)
-                    selectedTechniques = filterValidTechniques(beforeSelectedTechniques)
-                } else if (module.isStepRecording) {
-                    module.placeCursor(result.nextCursor.copy(staff = targetStaff))
-                    selectedMeasures = emptySet()
-                    selectedLocations = emptySet()
-                    selectedDynamics = emptySet()
-                    selectedTechniques = emptySet()
-                    pendingScrollMeasures = result.pastedMeasures.ifEmpty {
-                        (staffLocations.map { it.measureIdx } +
-                            staffDynamics.map { it.measureIdx } +
-                            staffTechniques.map { it.measureIdx }).toCollection(linkedSetOf())
+            ReplaceScoreInstrumentsCommand(
+                module = module,
+                beforeInstruments = beforeInstruments,
+                afterInstruments = result.instruments,
+                beforeKeySignature = beforeInitialKey,
+                afterKeySignature = result.initialKeySignature,
+                beforeTimeSignature = beforeInitialTime,
+                afterTimeSignature = result.initialTimeSignature,
+                beforeTempo = beforeInitialTempo,
+                afterTempo = result.initialTempo,
+                onAfterApply = { isUndo ->
+                    if (isUndo) {
+                        module.placeCursor(beforeCursor)
+                        selectedMeasures = beforeSelectedMeasures
+                        selectedMeasureStaves = beforeSelectedMeasureStaves
+                        selectedLocations = filterValidLocations(beforeSelection)
+                        selectedDynamics = filterValidDynamics(beforeSelectedDynamics)
+                        selectedTechniques = filterValidTechniques(beforeSelectedTechniques)
+                    } else if (module.isStepRecording) {
+                        module.placeCursor(result.nextCursor)
+                        selectedMeasures = emptySet()
+                        selectedMeasureStaves = emptySet()
+                        selectedLocations = emptySet()
+                        selectedDynamics = emptySet()
+                        selectedTechniques = emptySet()
+                        pendingScrollMeasures = result.pastedMeasures.ifEmpty {
+                            (result.pastedLocations.map { it.measureIdx } +
+                                result.pastedDynamics.map { it.measureIdx } +
+                                result.pastedTechniques.map { it.measureIdx }).toCollection(linkedSetOf())
+                        }
+                    } else {
+                        module.placeCursor(null)
+                        selectedMeasures = result.pastedMeasures
+                        selectedMeasureStaves = if (result.pastedMeasures.isNotEmpty()) result.pastedStaves else emptySet()
+                        selectedLocations = filterValidLocations(result.pastedLocations)
+                        selectedDynamics = filterValidDynamics(result.pastedDynamics)
+                        selectedTechniques = filterValidTechniques(result.pastedTechniques)
+                        pendingScrollMeasures = result.pastedMeasures.ifEmpty {
+                            (result.pastedLocations.map { it.measureIdx } +
+                                result.pastedDynamics.map { it.measureIdx } +
+                                result.pastedTechniques.map { it.measureIdx }).toCollection(linkedSetOf())
+                        }
                     }
-                } else {
-                    module.placeCursor(null)
-                    selectedMeasures = result.pastedMeasures
-                    selectedLocations = filterValidLocations(staffLocations)
-                    selectedDynamics = filterValidDynamics(staffDynamics)
-                    selectedTechniques = filterValidTechniques(staffTechniques)
-                    pendingScrollMeasures = result.pastedMeasures.ifEmpty {
-                        (staffLocations.map { it.measureIdx } +
-                            staffDynamics.map { it.measureIdx } +
-                            staffTechniques.map { it.measureIdx }).toCollection(linkedSetOf())
-                    }
-                }
-                refreshPitchDisplayFromSelection(selection = selectedLocations)
-            }
+                    refreshPitchDisplayFromSelection(selection = selectedLocations)
+                },
+            )
         )
     }
 
@@ -1631,14 +1668,18 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
 
             override fun canCut() =
                 selectedLocations.isNotEmpty() ||
+                    selectedMeasures.isNotEmpty() ||
                     selectedDynamics.isNotEmpty() ||
                     selectedTechniques.isNotEmpty() ||
                     selectedClefChange?.let { it.measureIdx > 0 || it.itemIdx > 0 } == true
 
             override fun canPaste() = ScoreClipboard.isNotEmpty
             override fun canDelete() =
-                selectedLocations.isNotEmpty() || selectedClefChange != null ||
-                    selectedDynamics.isNotEmpty() || selectedTechniques.isNotEmpty()
+                selectedLocations.isNotEmpty() ||
+                    selectedMeasures.isNotEmpty() ||
+                    selectedClefChange != null ||
+                    selectedDynamics.isNotEmpty() ||
+                    selectedTechniques.isNotEmpty()
             override fun cut() {
                 copySelection()
                 deleteSelection()
@@ -1997,6 +2038,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                     module.requestRewind()
                     selectedLocations = emptySet()
                     selectedMeasures = emptySet()
+                    selectedMeasureStaves = emptySet()
                     selectedClefChange = null
                     selectedDynamics = emptySet()
                     selectedTechniques = emptySet()
@@ -2733,24 +2775,71 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
             } else {
                 selectedTechniques
             }
-            val displayedSelectedMeasures = if (rubberBandState != null && rubberBand != null) {
+            fun resolveRubberBandMeasuresAndStaves(
+                lyt: ScoreLayout,
+                left: Float,
+                top: Float,
+                right: Float,
+                bottom: Float,
+                hits: Set<ScoreItemLocation>,
+                dynHits: Set<ScoreDynamicLocation>,
+                techHits: Set<ScoreTechniqueLocation>,
+                additive: Boolean,
+                baseMeasures: Set<Int>,
+                baseMeasureStaves: Set<ScoreStaffId>,
+            ): Pair<Set<Int>, Set<ScoreStaffId>> {
+                val mHits = lyt.measuresInRect(left, top, right, bottom)
+                val sHits = (lyt.stavesInRect(top, bottom) +
+                    hits.map { it.staff } +
+                    dynHits.map { it.staff } +
+                    techHits.map { it.staff }).toCollection(linkedSetOf())
+                val coversFullSingleBarAcrossStaves = mHits.size == 1 && sHits.size > 1 && run {
+                    val mIdx = mHits.first()
+                    val hitSlotsByStaff = hits.filter { it.measureIdx == mIdx }
+                        .groupBy({ it.staff }, { it.itemIdx })
+                        .mapValues { (_, list) -> list.toSet() }
+                    sHits.all { staffId ->
+                        val items = score.staffMeasures(staffId).getOrNull(mIdx)?.items ?: return@all false
+                        val covered = hitSlotsByStaff[staffId].orEmpty()
+                        items.indices.all { it in covered }
+                    }
+                }
+                val shouldSelectMeasures = mHits.size > 1 ||
+                    (hits.isEmpty() && dynHits.isEmpty() && techHits.isEmpty()) ||
+                    coversFullSingleBarAcrossStaves
+                return if (shouldSelectMeasures) {
+                    val nextM = if (additive) baseMeasures + mHits else mHits
+                    val nextS = if (additive) baseMeasureStaves + sHits else sHits
+                    nextM to nextS
+                } else {
+                    emptySet<Int>() to emptySet()
+                }
+            }
+            val (displayedSelectedMeasures, displayedSelectedMeasureStaves) = if (rubberBandState != null && rubberBand != null) {
                 val isTiny = abs(rubberBandState.end.x - rubberBandState.start.x) < 4f &&
                     abs(rubberBandState.end.y - rubberBandState.start.y) < 4f
                 if (isTiny) {
-                    selectedMeasures
+                    selectedMeasures to selectedMeasureStaves
                 } else {
                     val liveHits = layout.itemsInRect(rubberBand.left, rubberBand.top, rubberBand.right, rubberBand.bottom)
                     val liveDynHits = layout.dynamicsInRect(rubberBand.left, rubberBand.top, rubberBand.right, rubberBand.bottom)
                     val liveTechHits = layout.techniquesInRect(rubberBand.left, rubberBand.top, rubberBand.right, rubberBand.bottom)
-                    val liveMeasures = layout.measuresInRect(rubberBand.left, rubberBand.top, rubberBand.right, rubberBand.bottom)
-                    if (liveMeasures.size > 1 || (liveHits.isEmpty() && liveDynHits.isEmpty() && liveTechHits.isEmpty())) {
-                        if (rubberBandState.additive) rubberBandState.baseMeasures + liveMeasures else liveMeasures
-                    } else {
-                        emptySet()
-                    }
+                    resolveRubberBandMeasuresAndStaves(
+                        lyt = layout,
+                        left = rubberBand.left,
+                        top = rubberBand.top,
+                        right = rubberBand.right,
+                        bottom = rubberBand.bottom,
+                        hits = liveHits,
+                        dynHits = liveDynHits,
+                        techHits = liveTechHits,
+                        additive = rubberBandState.additive,
+                        baseMeasures = rubberBandState.baseMeasures,
+                        baseMeasureStaves = rubberBandState.baseMeasureStaves,
+                    )
                 }
             } else {
-                selectedMeasures
+                selectedMeasures to selectedMeasureStaves
             }
 
             val effectiveLoopRange = module.effectiveLoopRange(layout.placedMeasures.size)
@@ -2979,6 +3068,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                         selectedTechniques = emptySet()
                                         selectedLocations = emptySet()
                                         selectedMeasures = emptySet()
+                                        selectedMeasureStaves = emptySet()
                                         activePitchText = null
                                         activeChordName = null
                                         return@awaitEachGesture
@@ -3003,6 +3093,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                             selectedTechniques = emptySet()
                                             selectedLocations = emptySet()
                                             selectedMeasures = emptySet()
+                                            selectedMeasureStaves = emptySet()
                                             activePitchText = null
                                             activeChordName = null
                                         }
@@ -3027,6 +3118,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                             selectedDynamics = emptySet()
                                             selectedLocations = emptySet()
                                             selectedMeasures = emptySet()
+                                            selectedMeasureStaves = emptySet()
                                             activePitchText = null
                                             activeChordName = null
                                         }
@@ -3059,6 +3151,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                         } else {
                                             selectedLocations = setOf(clickedLoc)
                                             selectedMeasures = emptySet()
+                                            selectedMeasureStaves = emptySet()
                                             val staffMeasuresCopy = score.staffMeasures(clickedLoc.staff).toList()
                                             when (val item = hit.item) {
                                                 is ScoreItem.Note -> {
@@ -3106,6 +3199,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                     } else if (module.isStepRecording && hit == null) {
                                         selectedLocations = emptySet()
                                         selectedMeasures = emptySet()
+                                        selectedMeasureStaves = emptySet()
                                         activePitchText = null
                                         activeChordName = null
                                         val cPos = lyt.cursorPositionAt(downPos.x, downPos.y)
@@ -3114,6 +3208,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                     } else if (module.isStepRecording && hit != null) {
                                         selectedLocations = emptySet()
                                         selectedMeasures = emptySet()
+                                        selectedMeasureStaves = emptySet()
                                         activePitchText = null
                                         activeChordName = null
                                         val cPos = lyt.cursorPositionAt(downPos.x, downPos.y)
@@ -3125,6 +3220,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                             selectedTechniques = emptySet()
                                             selectedLocations = emptySet()
                                             selectedMeasures = emptySet()
+                                            selectedMeasureStaves = emptySet()
                                             activePitchText = null
                                             activeChordName = null
                                         }
@@ -3139,6 +3235,11 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                             },
                                             baseDynamics = selectedDynamics,
                                             baseTechniques = selectedTechniques,
+                                            baseMeasureStaves = if (selectedMeasureStaves.isNotEmpty()) {
+                                                selectedMeasureStaves
+                                            } else {
+                                                selectedLocations.map { it.staff }.toSet()
+                                            },
                                         )
                                     }
                                 } else if (editorMode == ScoreEditMode.DYNAMIC) {
@@ -3255,6 +3356,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                         } else {
                                             selectedLocations = setOf(hit.location)
                                             selectedMeasures = emptySet()
+                                            selectedMeasureStaves = emptySet()
                                             activePitchText = null
                                             activeChordName = null
                                         }
@@ -3310,6 +3412,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                                 }
                                                 selectedLocations = setOf(loc)
                                                 selectedMeasures = emptySet()
+                                                selectedMeasureStaves = emptySet()
                                                 refreshPitchDisplayFromSelection()
                                                 module.previewPitch(
                                                     existingCn.pitch.midiPitch.toDouble(),
@@ -3335,6 +3438,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                             score.replaceStaffMeasures(colStaff, after)
                                             selectedLocations = setOf(newLoc)
                                             selectedMeasures = emptySet()
+                                            selectedMeasureStaves = emptySet()
                                             refreshPitchDisplayFromSelection(colStaff, after, selectedLocations)
                                             module.previewPitch(
                                                 pitch.midiPitch.toDouble(),
@@ -3524,6 +3628,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                                 abs(drag.end.y - drag.start.y) < 4f
                                             if (isClick) {
                                                 val clickedMeasure = lyt.measureAt(drag.start.x, drag.start.y)
+                                                val clickedStaff = lyt.staffAtY(drag.start.y)?.staffId
                                                 if (!drag.additive) {
                                                     selectedDynamics = emptySet()
                                                     selectedTechniques = emptySet()
@@ -3531,14 +3636,31 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                                     activePitchText = null
                                                     activeChordName = null
                                                     selectedMeasures = clickedMeasure?.let(::setOf) ?: emptySet()
+                                                    selectedMeasureStaves = if (clickedMeasure != null && clickedStaff != null) {
+                                                        setOf(clickedStaff)
+                                                    } else {
+                                                        emptySet()
+                                                    }
                                                     module.placeCursor(lyt.cursorPositionAt(drag.start.x, drag.start.y))
                                                 } else if (clickedMeasure != null) {
-                                                    val nextMeasures = if (clickedMeasure in drag.baseMeasures) {
-                                                        drag.baseMeasures - clickedMeasure
-                                                    } else {
-                                                        drag.baseMeasures + clickedMeasure
+                                                    val (nextMeasures, nextStaves) = when {
+                                                        clickedMeasure !in drag.baseMeasures -> {
+                                                            (drag.baseMeasures + clickedMeasure) to
+                                                                (if (clickedStaff != null) drag.baseMeasureStaves + clickedStaff else drag.baseMeasureStaves)
+                                                        }
+                                                        clickedStaff != null && clickedStaff !in drag.baseMeasureStaves -> {
+                                                            drag.baseMeasures to (drag.baseMeasureStaves + clickedStaff)
+                                                        }
+                                                        clickedStaff != null && drag.baseMeasureStaves.size > 1 && drag.baseMeasures.size == 1 -> {
+                                                            drag.baseMeasures to (drag.baseMeasureStaves - clickedStaff)
+                                                        }
+                                                        else -> {
+                                                            val reduced = drag.baseMeasures - clickedMeasure
+                                                            reduced to if (reduced.isEmpty()) emptySet() else drag.baseMeasureStaves
+                                                        }
                                                     }
                                                     selectedMeasures = nextMeasures
+                                                    selectedMeasureStaves = nextStaves
                                                     selectedDynamics = emptySet()
                                                     selectedTechniques = emptySet()
                                                     selectedLocations = emptySet()
@@ -3556,15 +3678,24 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                                                 val hits = lyt.itemsInRect(left, top, right, bottom)
                                                 val dynHits = lyt.dynamicsInRect(left, top, right, bottom)
                                                 val techHits = lyt.techniquesInRect(left, top, right, bottom)
-                                                val mHits = lyt.measuresInRect(left, top, right, bottom)
+                                                val (nextMeasures, nextMeasureStaves) = resolveRubberBandMeasuresAndStaves(
+                                                    lyt = lyt,
+                                                    left = left,
+                                                    top = top,
+                                                    right = right,
+                                                    bottom = bottom,
+                                                    hits = hits,
+                                                    dynHits = dynHits,
+                                                    techHits = techHits,
+                                                    additive = drag.additive,
+                                                    baseMeasures = drag.baseMeasures,
+                                                    baseMeasureStaves = drag.baseMeasureStaves,
+                                                )
                                                 selectedLocations = if (drag.additive) drag.baseSelection + hits else hits
                                                 selectedDynamics = if (drag.additive) drag.baseDynamics + dynHits else dynHits
                                                 selectedTechniques = if (drag.additive) drag.baseTechniques + techHits else techHits
-                                                selectedMeasures = if (mHits.size > 1 || (hits.isEmpty() && dynHits.isEmpty() && techHits.isEmpty())) {
-                                                    if (drag.additive) drag.baseMeasures + mHits else mHits
-                                                } else {
-                                                    emptySet()
-                                                }
+                                                selectedMeasures = nextMeasures
+                                                selectedMeasureStaves = nextMeasureStaves
                                                 if (selectedLocations.isNotEmpty() ||
                                                     selectedDynamics.isNotEmpty() ||
                                                     selectedMeasures.isNotEmpty()
@@ -3610,6 +3741,7 @@ fun ScoreEditor(module: ScoreModule, state: GraphState) {
                         activeItemGlobalIndex = module.activeItemIndex,
                         selectedLocations = displayedSelectedLocations,
                         selectedMeasureIndices = displayedSelectedMeasures,
+                        selectedMeasureStaves = displayedSelectedMeasureStaves,
                         selectedClefChange = selectedClefChange,
                         selectedDynamics = displayedSelectedDynamics,
                         selectedTechniques = displayedSelectedTechniques,

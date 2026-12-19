@@ -8,11 +8,14 @@ Bug: occasional audio output glitches can be heard. They do not show up in the C
 For performance rig:
 bowed string model?
 
-WHen multiple notes selected, allow dragging up or down as a group.
+When multiple notes selected, allow dragging up or down as a group.
 
-Support copy/paste across multiple bars so we can copy and move sections of a score.
+In the score editor, support copy/paste across multiple staves so we can copy and move sections of a score.
+Replace selected measures. Insert bars if pasting more than selected number of bars.
 
-Reduce vertical size of the timeline trigger track.
+Add random offset in grid* that will affect amplitude or value.
+
+# ----------------------------------------------- HIGH PRIORITY
 
 Make a core/patches bundle.
 Move patch, polypatch, input, command and output modules into it.
@@ -46,7 +49,12 @@ Website softsynth.com/syntona
 * archive old Syntona
 * Overview, screen shots, recordings
 
-# ----------------------------------------------- HIGH PRIORITY
+Add bundle of 8 recent modules at top.
+
+Add custom bundle hierarchy with whatever is in ~/Documents/syntona/custom/*
+Add Setting for default ~Documents/syntona/custom/ path.
+If empty then do not show a bundle in the tree.
+
 BUG?: A loop in an event gesture timeline track can leave the last value on the track hanging.
 When looping, look back for the previous value and send an update event. What if no prior events?
 
@@ -85,15 +93,9 @@ TimeLine and BeatLine Tutorial
 
 Add synthesis tutorials.
 
-BUG: deleting modules using BACKSPACE or DELETE key sometimes does not work. Edit menu Cut always works.
-Need repro steps.
-
 Add Asset Manager that can Zip WAV files in a ZIP.
 
 Label wire outputs with order (1) (2)
-
-Move polyPatch into ksyn.patches bundle.
-
 
 Timeline - show time as a popup when dragging a Trigger or a region.
 
