@@ -1,0 +1,247 @@
+{
+  "version": "0.8.9 beta",
+  "versionCode": 524297,
+  "type": "core.patch",
+  "windowX": 183.91162109375,
+  "windowY": 190.08837890625,
+  "windowWidth": 1085.96044921875,
+  "windowHeight": 841.8814086914062,
+  "patch": {
+    "modules": [
+      {
+        "id": 0,
+        "type": "ksyn.output~",
+        "name": "out",
+        "x": 678.9,
+        "y": 342,
+        "jacks": {
+          "in": {
+            "v": 0,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "add": false
+          }
+        }
+      },
+      {
+        "id": 1,
+        "type": "ksyn.sources.redNoise",
+        "name": "redNoise",
+        "x": 292.9,
+        "y": 325,
+        "jacks": {
+          "frequency": {
+            "v": 68.24901580810547,
+            "min": 40,
+            "max": 8000,
+            "kickable": false,
+            "exponential": true,
+            "add": false
+          },
+          "amplitude": {
+            "v": 369.4649658203125,
+            "min": 0,
+            "max": 1000,
+            "kickable": false,
+            "exponential": false,
+            "add": false
+          }
+        }
+      },
+      {
+        "id": 2,
+        "type": "core.command",
+        "name": "trigger",
+        "x": 60.9,
+        "y": 258
+      },
+      {
+        "id": 3,
+        "type": "core.input.comment",
+        "name": "comment",
+        "x": 48.9,
+        "y": 19,
+        "text": "The \"Claps\" synth creates vintage handclap impulses probabilistically instead of using samples.\nA decaying WhiteNoise signal is fed into a Compare unit with a high threshold (0.985). \nAs the noise amplitude decays via an envelope, it bridges the threshold less frequently, \nproducing distinctly clustered discrete impulsive spikes that naturally separate over time.\nThose spikes are run through a resonant LowPass filter whose cutoff frequency wildly \nmodulates using a RedNoise generator, adding organic variation to successive hits.\nThis was first used in the Transjam WebDrum.",
+        "w": 709.60986,
+        "h": 146.91162
+      },
+      {
+        "id": 4,
+        "type": "core.input",
+        "name": "amplitude",
+        "x": 60.1,
+        "y": 456,
+        "jacks": {
+          "amplitude": {
+            "v": 1,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "exponential": true
+          }
+        }
+      },
+      {
+        "id": 5,
+        "type": "ksyn.sources.whiteNoise",
+        "name": "whiteNoise",
+        "x": 290.1,
+        "y": 261,
+        "jacks": {
+          "amplitude": {
+            "v": 1,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "exponential": true,
+            "add": false
+          }
+        }
+      },
+      {
+        "id": 6,
+        "type": "ksyn.math.>~",
+        "name": ">~",
+        "x": 425.9,
+        "y": 272,
+        "jacks": {
+          "inA": {
+            "v": 0,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "add": false
+          },
+          "inB": {
+            "v": 0.9881678223609924,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "add": false
+          }
+        }
+      },
+      {
+        "id": 7,
+        "type": "ksyn.filters.lowPass",
+        "name": "lowPass",
+        "x": 552.9,
+        "y": 311,
+        "jacks": {
+          "in": {
+            "v": 0,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "add": false
+          },
+          "frequency": {
+            "v": 2000,
+            "min": 40,
+            "max": 6000,
+            "kickable": false,
+            "exponential": true,
+            "add": true
+          },
+          "amplitude": {
+            "v": 1,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "exponential": true,
+            "add": false
+          },
+          "q": {
+            "v": 10,
+            "min": 0.10000000149011612,
+            "max": 12,
+            "kickable": false,
+            "add": false
+          }
+        }
+      },
+      {
+        "id": 8,
+        "type": "ksyn.control.envSeg",
+        "name": "envSeg",
+        "x": 173,
+        "y": 198.9,
+        "jacks": {
+          "looping": {
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "integer": true
+          },
+          "speed": {
+            "v": 1,
+            "min": 0,
+            "max": 8,
+            "kickable": false,
+            "exponential": true,
+            "add": false
+          },
+          "amplitude": {
+            "v": 1,
+            "min": 0,
+            "max": 1,
+            "kickable": false,
+            "exponential": true,
+            "add": false
+          }
+        },
+        "envData": [0.004627523943781853, 0.8767836093902588, 0.009833487682044506, 0.9977192878723145, 0.00809816736727953, 1.002758264541626, 0.10585460066795349, 0.9473294019699097],
+        "sustainBegin": -1,
+        "sustainEnd": -1,
+        "releaseBegin": -1,
+        "releaseEnd": -1,
+        "autoDisableVoice": "NO"
+      }
+    ],
+    "connections": [
+      {
+        "from": 5,
+        "fromJack": "out",
+        "to": 6,
+        "toJack": "inA"
+      },
+      {
+        "from": 6,
+        "fromJack": "out",
+        "to": 7,
+        "toJack": "in"
+      },
+      {
+        "from": 7,
+        "fromJack": "out",
+        "to": 0,
+        "toJack": "in"
+      },
+      {
+        "from": 4,
+        "fromJack": "out",
+        "to": 7,
+        "toJack": "amplitude"
+      },
+      {
+        "from": 2,
+        "fromJack": "out",
+        "to": 8,
+        "toJack": "on"
+      },
+      {
+        "from": 8,
+        "fromJack": "out",
+        "to": 5,
+        "toJack": "amplitude"
+      },
+      {
+        "from": 1,
+        "fromJack": "out",
+        "to": 7,
+        "toJack": "frequency"
+      }
+    ]
+  }
+}
