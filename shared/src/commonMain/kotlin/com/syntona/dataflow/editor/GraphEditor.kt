@@ -3765,7 +3765,8 @@ fun EnvSegModuleNode(module: EnvSegModule, state: GraphState) {
                                     Box(modifier = Modifier.weight(1f)) {
                                         SegmentedEnvelopeEditor(
                                             envelope = module.envelope,
-                                            onChanged = {
+                                            onEnvelopeChanged = { updated ->
+                                                module.envelope = updated
                                                 state.markChanged()
                                                 FileState.markDirty()
                                             }

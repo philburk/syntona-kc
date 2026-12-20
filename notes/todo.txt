@@ -8,11 +8,6 @@ Bug: occasional audio output glitches can be heard. They do not show up in the C
 For performance rig:
 bowed string model?
 
-When multiple notes selected, allow dragging up or down as a group.
-
-In the score editor, support copy/paste across multiple staves so we can copy and move sections of a score.
-Replace selected measures. Insert bars if pasting more than selected number of bars.
-
 Add random offset in grid* that will affect amplitude or value.
 
 # ----------------------------------------------- HIGH PRIORITY

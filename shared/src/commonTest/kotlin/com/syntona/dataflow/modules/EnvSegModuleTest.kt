@@ -1,6 +1,7 @@
 package com.syntona.dataflow.modules
 
 import androidx.compose.ui.geometry.Offset
+import com.softsynth.ksyn.data.SegmentedEnvelope
 import com.syntona.core.model.ScoreTime
 import com.syntona.dataflow.editor.GraphSerializer
 import com.syntona.dataflow.editor.GraphState
@@ -309,5 +310,70 @@ class EnvSegModuleTest {
         assertEquals(envSeg, conn.input.module)
 
         envSeg.teardown()
+    }
+
+    @Test
+    fun testEmptyEnvelopeTriggerIsSafe() {
+        val envSeg = EnvSegModule()
+        val now = ScoreTime.Zero
+        envSeg.envelope = SegmentedEnvelope(0)
+
+        envSeg.loopInput.isChecked = false
+        envSeg.onIn.receive(Message.FloatValue(now, 1.0))
+        envSeg.offIn.receive(Message.FloatValue(now, 0.0))
+
+        envSeg.loopInput.isChecked = true
+        envSeg.onIn.receive(Message.FloatValue(now, 1.0))
+        envSeg.offIn.receive(Message.FloatValue(now, 0.0))
+
+        envSeg.teardown()
+    }
+
+    @Test
+    fun testRapidSnapshotReplacementWhileTriggering() {
+        val envSeg = EnvSegModule()
+        val now = ScoreTime.Zero
+
+        for (i in 0 until 200) {
+            val count = (i % 5) + 1
+            val pairs = FloatArray(count * 2) { idx ->
+                if (idx % 2 == 0) 0.001f + (idx % 3) * 0.001f else (idx % 2).toFloat()
+            }
+            val next = SegmentedEnvelope(pairs).apply {
+                sustainBegin = if (i % 2 == 0) count else -1
+                sustainEnd = if (i % 2 == 0) count else -1
+            }
+            envSeg.envelope = next
+            envSeg.loopInput.isChecked = (i % 3 == 0)
+            envSeg.onIn.receive(Message.FloatValue(now, 1.0))
+            envSeg.offIn.receive(Message.FloatValue(now, 0.0))
+        }
+
+        envSeg.teardown()
+    }
+
+    @Test
+    fun testPolyPatchPropagatesImmutableEnvelopeSnapshot() {
+        val poly = PolyPatchModule("EnvTest")
+        poly.initializeVoices(2)
+        val template = EnvSegModule()
+        val original = template.envelope
+        poly.graphState.addModule(template, Offset.Zero)
+
+        val updated = SegmentedEnvelope(floatArrayOf(0.001f, 1.0f, 0.002f, 0.0f)).apply {
+            sustainBegin = -1
+            sustainEnd = -1
+        }
+        template.envelope = updated
+
+        assertEquals(3, original.numFrames, "Previous snapshot must remain unchanged")
+        assertEquals(2, updated.numFrames)
+        for (voice in poly.voices) {
+            val voiceMod = voice.templateToVoiceMap[template] as EnvSegModule
+            assertEquals(2, voiceMod.envelope.numFrames)
+            assertTrue(voiceMod.envelope === updated)
+        }
+
+        poly.teardown()
     }
 }

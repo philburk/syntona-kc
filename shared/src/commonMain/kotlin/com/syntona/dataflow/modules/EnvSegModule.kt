@@ -15,6 +15,7 @@ import com.syntona.dataflow.model.CommandJack
 import com.syntona.dataflow.model.InputJack
 import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
+import kotlin.concurrent.Volatile
 
 /**
  * An integrated Segmented Envelope generator and player module.
@@ -30,21 +31,25 @@ class EnvSegModule : Module("envSeg"), com.syntona.dataflow.model.AutoDisableVoi
 
     override var autoDisableVoice = com.syntona.dataflow.model.defaultAutoDisableVoiceMode(unit)
 
-    private var _envelope by mutableStateOf(
-        SegmentedEnvelope(
-            doubleArrayOf(
-                0.02, 0.9, // duration,value pair 0, "attack"
-                0.10, 0.5, // pair 1, "decay"
-                0.50, 0.0  // pair 2, "release"
-            )
-        ).apply {
-            sustainBegin = 2
-            sustainEnd = 2
-        }
-    )
+    private val defaultEnvelope = SegmentedEnvelope(
+        doubleArrayOf(
+            0.02, 0.9, // duration,value pair 0, "attack"
+            0.10, 0.5, // pair 1, "decay"
+            0.50, 0.0  // pair 2, "release"
+        )
+    ).apply {
+        sustainBegin = 2
+        sustainEnd = 2
+    }
+
+    @Volatile
+    private var liveEnvelope: SegmentedEnvelope = defaultEnvelope
+
+    private var _envelope by mutableStateOf(defaultEnvelope)
     var envelope: SegmentedEnvelope
         get() = _envelope
         set(value) {
+            liveEnvelope = value
             _envelope = value
             val poly = parentPatch as? PolyPatchModule
             poly?.syncEnvSegEnvelope(this, value)
@@ -89,17 +94,19 @@ class EnvSegModule : Module("envSeg"), com.syntona.dataflow.model.AutoDisableVoi
 
     override fun onMessageReceived(jack: InputJack, msg: Message) {
         super.onMessageReceived(jack, msg)
+        val env = liveEnvelope
+        if (env.numFrames <= 0) return
         val timeStamp = SynthKSyn.synth.createTimeStamp()
         when (jack) {
             onIn -> {
                 if (isLooping || loopInput.isChecked) {
-                    unit.dataQueue.queueLoop(envelope)
+                    unit.dataQueue.queueLoop(env)
                 } else {
-                    unit.dataQueue.queueOn(envelope, timeStamp)
+                    unit.dataQueue.queueOn(env, timeStamp)
                 }
             }
             offIn -> {
-                unit.dataQueue.queueOff(envelope, false, timeStamp)
+                unit.dataQueue.queueOff(env, false, timeStamp)
             }
         }
     }

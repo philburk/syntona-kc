@@ -35,7 +35,7 @@ object JSynSourceExporter {
 
     /** KSyn unit generators that have no equivalent in JSyn. Add new KSyn-only units here. */
     private val KSYN_ONLY_UNITS = setOf(
-        "SchmittTrigger", "ScopeProbe", "SampleScrubber", "SineGrains", "SampleGrains", "DelayGrains"
+        "SchmittTrigger", "ScopeProbe", "SampleScrubber", "SineGrains", "SampleGrains", "DelayGrains", "BowedString"
     )
 
     /**

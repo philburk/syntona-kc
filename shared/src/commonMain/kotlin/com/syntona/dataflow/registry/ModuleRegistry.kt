@@ -290,6 +290,7 @@ object ModuleRegistry {
         // KSyn -> Models
         // ==========================================
         "stringRes" to "resonating string using Karplus-Strong algorithm",
+        "bowedString" to "physical model of a bowed string using a digital waveguide",
 
         // ==========================================
         // KSyn -> View
@@ -567,6 +568,7 @@ object ModuleRegistry {
 
         val models = getOrCreateBundle(ksyn, "models")
         addKSynModule(models, "stringRes", ::VariableStringResonator)
+        addKSynModule(models, "bowedString", ::BowedString)
 
         val ksynView = getOrCreateBundle(ksyn, "view")
         ksynView.modules.add(ModuleEntry("scope") { ScopeModule() })
