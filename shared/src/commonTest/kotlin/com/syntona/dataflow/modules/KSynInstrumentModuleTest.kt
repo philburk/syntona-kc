@@ -125,6 +125,51 @@ class KSynInstrumentModuleTest {
     }
 
     @Test
+    fun testSoloReedRegisteredWithPresetsAndPlaysNotes() = runTest {
+        assertNotNull(ModuleRegistry.moduleDescriptions["soloReed"])
+        val creator = assertNotNull(ModuleRegistry.findCreator("music.instruments.soloReed"))
+        val soloReed = assertIs<KSynInstrumentModule>(creator())
+        val lineOut = UnitGeneratorModule("lineOut", LineOut())
+        val rootGraph = GraphState()
+        try {
+            rootGraph.addModule(soloReed, Offset.Zero)
+            rootGraph.addModule(lineOut, Offset(200f, 0f))
+            assertEquals("soloReed", soloReed.name)
+            assertEquals("Clarinet", soloReed.presetName)
+
+            val inputNames = soloReed.inputs.map { it.name }
+            for (name in listOf("amplitude", "brightness", "breathNoise", "conicity",
+                    "reedStiffness", "vibratoDepth", "vibratoRate", "bodySize", "bodyMix")) {
+                assertTrue(name in inputNames, "missing jack $name in $inputNames")
+            }
+
+            // The body settings belong to the instrument, not to the voice.
+            soloReed.presetName = "Bassoon"
+            assertEquals(0.9, soloReed.inputs.first { it.name == "conicity" }.getValue(), 1e-4)
+            assertEquals(2.3, soloReed.inputs.first { it.name == "bodySize" }.getValue(), 1e-4)
+
+            rootGraph.connect(soloReed.outputs.single(), lineOut.inputs.first { it.name == "in0" })
+            soloReed.voiceInputJack.receive(
+                Message.VoiceMessage(
+                    ScoreTime.Zero,
+                    Message.VoiceOpcode.NOTE_ON,
+                    tag = 48,
+                    value = 48.0,
+                    extra = 0.8
+                )
+            )
+            var maxSample = 0.0f
+            repeat(100) {
+                engine.generateNextBuffer()
+                maxSample = maxOf(maxSample, abs(soloReed.instrument.getOutputPort().get(0)))
+            }
+            assertTrue(maxSample > 1e-2f, "soloReed should sound after NOTE_ON (max=$maxSample)")
+        } finally {
+            rootGraph.clearAllModules()
+        }
+    }
+
+    @Test
     fun testStereoKSynInstrumentExposesOut0AndOut1() {
         val module = KSynInstrumentModule("panningSaw", PanningSaw.getVoiceDescription())
         try {

@@ -1,6 +1,7 @@
 package com.syntona.dataflow.registry
 
 import com.softsynth.ksyn.instruments.BowedStringVoice
+import com.softsynth.ksyn.instruments.ReedVoice
 import com.softsynth.ksyn.unitgen.*
 import com.softsynth.ksyn.voices.VoiceDescription
 import com.syntona.dataflow.model.Module
@@ -186,6 +187,7 @@ object ModuleRegistry {
         // Music -> Instruments
         // ==========================================
         "soloString" to "physical-modeling bowed string instrument (violin, viola, cello, double bass)",
+        "soloReed" to "physical-modeling monophonic reed instrument (clarinet, oboe, bassoon, saxophone)",
 
         // ==========================================
         // KSyn (Top-level)
@@ -458,6 +460,12 @@ object ModuleRegistry {
             voiceDescription = BowedStringVoice.getVoiceDescription(),
             name = "soloString",
             numVoices = 4
+        )
+        addKSynInstrument(
+            bundle = instruments,
+            voiceDescription = ReedVoice.getVoiceDescription(),
+            name = "soloReed",
+            numVoices = 1
         )
         val sounds = getOrCreateBundle(music, "sounds")
 
