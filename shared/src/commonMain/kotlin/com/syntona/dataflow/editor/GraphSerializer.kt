@@ -18,6 +18,7 @@ import com.syntona.dataflow.modules.KeyboardModule
 import com.syntona.dataflow.modules.ScopeModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PolyPatchModule
+import com.syntona.dataflow.modules.VoicePatchModule
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
@@ -1201,7 +1202,7 @@ object GraphSerializer {
             (rootVal.map["windowHeight"] as? JsonValue.Num)?.value?.let { patch.windowHeight = it.toFloat() }
         }
         val isLegacyVersion = isVersionBefore0_7_3(rootVal)
-        val result = if (finalType == "patch" || finalType == "polyPatch") {
+        val result = if (finalType == "patch" || finalType == "polyPatch" || finalType == "monoPatch") {
             val innerPatchObj = rootVal.map["patch"] as? JsonValue.Obj
             if (innerPatchObj != null) {
                 deserializeObj(graphState, innerPatchObj, offset, density, problemsList, basePath, isLegacyVersion)
@@ -1845,7 +1846,7 @@ object GraphSerializer {
                                 module.clearVoices()
                             }
                             deserializeObj(module.graphState, patchObj, Offset.Zero, density, problems, resolvedFilePath ?: effectiveBasePath, isLegacyVersion)
-                            if (module is PolyPatchModule) {
+                            if (module is VoicePatchModule) {
                                 module.ensureDefaultModulesExist()
                             }
                         } finally {
@@ -1876,7 +1877,7 @@ object GraphSerializer {
                                     } else {
                                         deserializeObj(module.graphState, childRootVal, Offset.Zero, density, problems, resolvedFilePath ?: effectiveBasePath, childIsLegacy)
                                     }
-                                    if (module is PolyPatchModule) {
+                                    if (module is VoicePatchModule) {
                                         module.ensureDefaultModulesExist()
                                     }
                                 } finally {
@@ -1911,7 +1912,7 @@ object GraphSerializer {
                                 } else {
                                     deserializeObj(module.graphState, childRootVal, Offset.Zero, density, problems, resolvedFilePath, childIsLegacy)
                                 }
-                                if (module is PolyPatchModule) {
+                                if (module is VoicePatchModule) {
                                     module.ensureDefaultModulesExist()
                                 }
                             } finally {
@@ -1928,7 +1929,7 @@ object GraphSerializer {
                                     module.clearVoices()
                                 }
                                 deserializeObj(module.graphState, patchObj, Offset.Zero, density, problems, resolvedFilePath, isLegacyVersion)
-                                if (module is PolyPatchModule) {
+                                if (module is VoicePatchModule) {
                                     module.ensureDefaultModulesExist()
                                 }
                             } finally {
@@ -1949,7 +1950,7 @@ object GraphSerializer {
                                 module.clearVoices()
                             }
                             deserializeObj(module.graphState, patchObj, Offset.Zero, density, problems, effectiveBasePath, isLegacyVersion)
-                            if (module is PolyPatchModule) {
+                            if (module is VoicePatchModule) {
                                 module.ensureDefaultModulesExist()
                             }
                         } finally {

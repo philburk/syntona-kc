@@ -42,6 +42,7 @@ object ModuleRegistry {
         // ==========================================
         "patch" to "container for a nested sub-patch",
         "polyPatch" to "polyphonic voice allocator and patch container",
+        "monoPatch" to "patch that plays one note at a time and returns to notes that are still held",
         "input" to "add an input jack to a patch",
         "command" to "add a command jack to a patch",
         "output" to "add an output jack to a patch",
@@ -325,6 +326,7 @@ object ModuleRegistry {
         val core = getOrCreateBundle(root, "core")
         core.modules.add(ModuleEntry("patch") { PatchModule() })
         core.modules.add(ModuleEntry("polyPatch") { PolyPatchModule() })
+        core.modules.add(ModuleEntry("monoPatch") { MonoPatchModule() })
         core.modules.add(ModuleEntry("input") { InputModule() })
         core.modules.add(ModuleEntry("command") { CommandModule() })
         core.modules.add(ModuleEntry("output") { OutputModule() })

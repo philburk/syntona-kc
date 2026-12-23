@@ -804,18 +804,8 @@ fun App(
                                                            showOpenFileDialog { path, content ->
                                                                val parsed = try { JsonParser(content).parse() as? JsonValue.Obj } catch (_: Exception) { null }
                                                                if (parsed != null) {
-                                                                    val fileType = (parsed.map["type"] as? JsonValue.Str)?.value ?: "patch"
-                                                                    val isPoly = fileType == "polyPatch" || fileType == "core.polyPatch"
                                                                     val fileName = path.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast(SYNTONA_FILE_SUFFIX)
-                                                                    val newPatch = if (isPoly) {
-                                                                        val poly = PolyPatchModule(fileName)
-                                                                        val maxV = (parsed.map["maxVoices"] as? JsonValue.Num)?.value?.toInt() ?: 4
-                                                                        val isStereo = (parsed.map["isStereo"] as? JsonValue.Bool)?.value ?: false
-                                                                        poly.initializeVoices(maxV, isStereo = isStereo)
-                                                                        poly
-                                                                    } else {
-                                                                        PatchModule(fileName)
-                                                                    }
+                                                                    val newPatch = com.syntona.dataflow.registry.createPatchForFile(fileName, parsed)
                                                                     (parsed.map["windowX"] as? JsonValue.Num)?.value?.let { newPatch.windowX = it.toFloat() }
                                                                     (parsed.map["windowY"] as? JsonValue.Num)?.value?.let { newPatch.windowY = it.toFloat() }
                                                                     (parsed.map["windowWidth"] as? JsonValue.Num)?.value?.let { newPatch.windowWidth = it.toFloat() }
@@ -830,7 +820,7 @@ fun App(
                                                                            newPatch.clearVoices()
                                                                        }
                                                                        GraphSerializer.deserialize(newPatch.graphState, content, Offset.Zero, appDensity, basePath = path)
-                                                                       if (newPatch is PolyPatchModule) {
+                                                                       if (newPatch is VoicePatchModule) {
                                                                            newPatch.ensureDefaultModulesExist()
                                                                        }
                                                                    } finally {

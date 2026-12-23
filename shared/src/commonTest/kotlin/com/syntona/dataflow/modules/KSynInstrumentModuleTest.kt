@@ -170,6 +170,41 @@ class KSynInstrumentModuleTest {
     }
 
     @Test
+    fun testSoloReedReturnsToHeldNote() = runTest {
+        val soloReed = assertIs<KSynInstrumentModule>(
+            assertNotNull(ModuleRegistry.findCreator("music.instruments.soloReed"))()
+        )
+        val lineOut = UnitGeneratorModule("lineOut", LineOut())
+        val rootGraph = GraphState()
+        suspend fun play(opcode: Message.VoiceOpcode, note: Int): Float {
+            soloReed.voiceInputJack.receive(
+                Message.VoiceMessage(ScoreTime.Zero, opcode, tag = note, value = note.toDouble(), extra = 0.8)
+            )
+            // Wait for the note to change and then measure it.
+            repeat(2000) { engine.generateNextBuffer() }
+            var peak = 0.0f
+            repeat(200) {
+                engine.generateNextBuffer()
+                peak = maxOf(peak, abs(soloReed.instrument.getOutputPort().get(0)))
+            }
+            return peak
+        }
+        try {
+            rootGraph.addModule(soloReed, Offset.Zero)
+            rootGraph.addModule(lineOut, Offset(200f, 0f))
+            rootGraph.connect(soloReed.outputs.single(), lineOut.inputs.first { it.name == "in0" })
+            play(Message.VoiceOpcode.NOTE_ON, 60)
+            play(Message.VoiceOpcode.NOTE_ON, 62)
+            val returned = play(Message.VoiceOpcode.NOTE_OFF, 62)
+            assertTrue(returned > 1e-2f, "First note is still held so it should sound (peak=$returned)")
+            val released = play(Message.VoiceOpcode.NOTE_OFF, 60)
+            assertTrue(released < 1e-3f, "Should stop when both are released (peak=$released)")
+        } finally {
+            rootGraph.clearAllModules()
+        }
+    }
+
+    @Test
     fun testStereoKSynInstrumentExposesOut0AndOut1() {
         val module = KSynInstrumentModule("panningSaw", PanningSaw.getVoiceDescription())
         try {

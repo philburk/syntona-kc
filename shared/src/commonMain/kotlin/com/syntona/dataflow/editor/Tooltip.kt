@@ -111,7 +111,7 @@ fun TooltipArea(
 
 fun getModuleTooltipText(module: Module): String {
     val type = when (module) {
-        is com.syntona.dataflow.modules.PolyPatchModule -> "polyPatch"
+        is com.syntona.dataflow.modules.VoicePatchModule -> module.type
         is com.syntona.dataflow.modules.PatchModule -> "patch"
         else -> module.type
     }

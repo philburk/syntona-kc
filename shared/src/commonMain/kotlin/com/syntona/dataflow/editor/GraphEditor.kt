@@ -3939,7 +3939,7 @@ fun openHelpForModule(
     scope: kotlinx.coroutines.CoroutineScope
 ) {
     val type = when (module) {
-        is com.syntona.dataflow.modules.PolyPatchModule -> "polyPatch"
+        is com.syntona.dataflow.modules.VoicePatchModule -> module.type
         is com.syntona.dataflow.modules.PatchModule -> "patch"
         else -> module.type
     }
@@ -3961,7 +3961,7 @@ fun ModuleHeader(
     val density = LocalDensity.current.density
     val scope = rememberCoroutineScope()
     val type = when (module) {
-        is com.syntona.dataflow.modules.PolyPatchModule -> "polyPatch"
+        is com.syntona.dataflow.modules.VoicePatchModule -> module.type
         is com.syntona.dataflow.modules.PatchModule -> "patch"
         else -> module.type
     }

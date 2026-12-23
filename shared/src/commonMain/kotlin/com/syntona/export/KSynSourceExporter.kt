@@ -20,16 +20,17 @@ import com.syntona.dataflow.modules.EnvSegModule
 import com.syntona.dataflow.modules.FaderModule
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.MonoPatchModule
 import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PitchToFrequencyModule
-import com.syntona.dataflow.modules.PolyPatchModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
+import com.syntona.dataflow.modules.VoicePatchModule
 import com.syntona.dataflow.modules.XyPadModule
 import com.syntona.dataflow.registry.ModuleRegistry
 
 /**
- * Generates compile-ready Kotlin source code for KSyn from a Syntona PatchModule or PolyPatchModule.
+ * Generates compile-ready Kotlin source code for KSyn from a Syntona PatchModule or VoicePatchModule.
  */
 object KSynSourceExporter {
 
@@ -42,11 +43,13 @@ object KSynSourceExporter {
 
     fun export(patch: PatchModule, rawClassName: String, packageName: String = "com.softsynth.ksyn.instruments"): String {
         val className = SourceExporter.sanitizeClassName(rawClassName)
-        val isPoly = patch is PolyPatchModule
+        val isPoly = patch is VoicePatchModule // a polyPatch or monoPatch is exported as a voice
+        val isMono = patch is MonoPatchModule
 
         // Filter and map unit generator modules
         val unitMap = mutableMapOf<UnitGeneratorModule, UnitInfo>()
         val usedVarNames = if (isPoly) mutableSetOf("pitch", "amplitude") else mutableSetOf()
+        if (isMono) usedVarNames.add("isHeld")
         val isSink = SourceExporter.findSinkInput(patch) != null
         if (isSink) usedVarNames.add(SourceExporter.SINK_INPUT_VAR)
 
@@ -178,6 +181,12 @@ object KSynSourceExporter {
         sb.appendLine("import com.softsynth.ksyn.ports.UnitOutputPort")
         sb.appendLine("import com.softsynth.ksyn.shared.time.TimeStamp")
         sb.appendLine("import com.softsynth.ksyn.unitgen.*")
+        if (isMono) {
+            sb.appendLine("import com.softsynth.ksyn.Synthesizer")
+            sb.appendLine("import com.softsynth.ksyn.voices.Articulation")
+            sb.appendLine("import com.softsynth.ksyn.voices.MonophonicInstrument")
+            sb.appendLine("import com.softsynth.ksyn.voices.PolyphonicInstrument")
+        }
         if (isPoly) {
             sb.appendLine("import com.softsynth.ksyn.voices.PitchedVoice")
             sb.appendLine("import com.softsynth.ksyn.voices.VoiceDescription")
@@ -238,6 +247,9 @@ object KSynSourceExporter {
         if (isPoly) {
             sb.appendLine("    val pitch: UnitInputPort")
             sb.appendLine("    val amplitude: UnitInputPort")
+        }
+        if (isMono) {
+            sb.appendLine("    private var isHeld = false")
         }
         for (info in customInputs) {
             val declaration = if (info.isSinkInput) "override var" else "val"
@@ -595,6 +607,7 @@ object KSynSourceExporter {
             } else emptyList()
 
             sb.appendLine("    override fun noteOff(timeStamp: TimeStamp) {")
+            if (isMono) sb.appendLine("        isHeld = false")
             var hasOff = false
             for (target in offUnitTargets) {
                 val envInfo = envSegMap.values.firstOrNull { it.readerVarName == target.varName }
@@ -645,8 +658,20 @@ object KSynSourceExporter {
             } else emptyList()
 
             sb.appendLine("    override fun noteOn(pitch: Double, amplitude: Double, timeStamp: TimeStamp) {")
+            if (isMono) {
+                sb.appendLine("        noteOn(pitch, amplitude, timeStamp, Articulation.NORMAL)")
+                sb.appendLine("    }")
+                sb.appendLine()
+                sb.appendLine("    override fun noteOn(pitch: Double, amplitude: Double, timeStamp: TimeStamp, articulation: Articulation) {")
+            }
             sb.appendLine("        this.pitch.set(pitch, timeStamp)")
             sb.appendLine("        this.amplitude.set(amplitude, timeStamp)")
+            if (isMono) {
+                sb.appendLine("        // MonophonicInstrument uses LEGATO to return to a held note, which only changes the pitch.")
+                sb.appendLine("        val isSlurred = isHeld && articulation == Articulation.LEGATO")
+                sb.appendLine("        isHeld = true")
+                sb.appendLine("        if (isSlurred) return")
+            }
 
             var hasOn = false
             for (target in onUnitTargets) {
@@ -751,6 +776,12 @@ object KSynSourceExporter {
             sb.appendLine("            return $className()")
             sb.appendLine("        }")
             sb.appendLine()
+            if (isMono) {
+                sb.appendLine("        override fun createPolyphonicInstrument(synth: Synthesizer, numVoices: Int): PolyphonicInstrument {")
+                sb.appendLine("            return MonophonicInstrument(synth, createPitchedVoice())")
+                sb.appendLine("        }")
+                sb.appendLine()
+            }
             sb.appendLine("        override fun getTags(presetIndex: Int): Array<String> {")
             sb.appendLine("            return tags")
             sb.appendLine("        }")

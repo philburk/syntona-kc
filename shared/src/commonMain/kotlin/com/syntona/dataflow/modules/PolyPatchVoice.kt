@@ -9,10 +9,8 @@ import com.softsynth.ksyn.unitgen.PassThrough
 import com.softsynth.ksyn.unitgen.UnitGenerator
 import com.softsynth.ksyn.voices.PitchedVoice
 import com.syntona.core.audio.SynthKSyn
-import com.syntona.core.model.ScoreClock
 import com.syntona.core.model.ScoreTime
 import com.syntona.dataflow.engine.SyntonaCommand
-import com.syntona.dataflow.model.Message
 import com.syntona.dataflow.model.Module
 
 /**
@@ -32,10 +30,12 @@ class PolyPatchVoice(
     val voiceCircuit = Circuit()
     val outputPassThrough = PassThrough()
 
-    var currentPitch: Double = 60.0
-    var currentAmplitude: Double = 1.0
-    var currentDuration: Double = 1.0
-    var pitchBend: Double = 0.0
+    private val sender = VoiceInputSender(::findVoiceSpecialInput)
+
+    val currentPitch: Double get() = sender.pitch
+    val currentAmplitude: Double get() = sender.amplitude
+    val currentDuration: Double get() = sender.duration
+    val pitchBend: Double get() = sender.pitchBend
 
     init {
         voiceCircuit.add(outputPassThrough)
@@ -136,85 +136,22 @@ class PolyPatchVoice(
         SynthKSyn.synth.queueCommand {
             voiceCircuit.isEnabled = true
         }
-        this.currentPitch = pitch
-        this.currentAmplitude = amplitude
-        this.currentDuration = duration
-        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
-
-        // 1. Dispatch duration (in seconds)
-        val durMod = findVoiceSpecialInput("duration")
-        when (durMod) {
-            is InputModule -> durMod.receive(Message.FloatValue(now, duration))
-            is AudioInputModule -> durMod.passThrough.input.set(0, duration.toFloat())
-        }
-
-        // 2. Dispatch amplitude
-        val ampMod = findVoiceSpecialInput("amplitude")
-        when (ampMod) {
-            is InputModule -> ampMod.receive(Message.FloatValue(now, amplitude))
-            is AudioInputModule -> ampMod.passThrough.input.set(0, amplitude.toFloat())
-        }
-
-        // 3. Dispatch pitch
-        val totalPitch = pitch + pitchBend
-        val pitchMod = findVoiceSpecialInput("pitch")
-        when (pitchMod) {
-            is InputModule -> pitchMod.receive(Message.FloatValue(now, totalPitch))
-            is AudioInputModule -> pitchMod.passThrough.input.set(0, totalPitch.toFloat())
-        }
-
-        // 4. Dispatch gate (high) if legacy/custom gate module exists
-        val gateMod = findVoiceSpecialInput("gate")
-        when (gateMod) {
-            is AudioInputModule -> gateMod.passThrough.input.set(0, 1.0f)
-            is InputModule -> gateMod.receive(Message.FloatValue(now, 1.0))
-        }
-
-        // 5. Dispatch "on" event last so parameters have settled before envelopes trigger
-        val onMod = findVoiceSpecialInput("on")
-        when (onMod) {
-            is InputModule -> onMod.receive(Message.FloatValue(now, 1.0))
-        }
+        sender.noteOn(pitch, amplitude, duration, msgTime)
     }
 
     /** Executes voice dataflow note-off release on the DataFlowEngine thread. */
     internal fun dispatchNoteOff(msgTime: ScoreTime, timeStamp: TimeStamp) {
-        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
-
-        // 1. Dispatch "off" event
-        val offMod = findVoiceSpecialInput("off")
-        when (offMod) {
-            is InputModule -> offMod.receive(Message.FloatValue(now, 0.0))
-        }
-
-        // 2. Dispatch gate (low) if legacy/custom gate module exists
-        val gateMod = findVoiceSpecialInput("gate")
-        when (gateMod) {
-            is AudioInputModule -> gateMod.passThrough.input.set(0, 0.0f)
-            is InputModule -> gateMod.receive(Message.FloatValue(now, 0.0))
-        }
+        sender.noteOff(msgTime)
     }
 
     /** Updates per-voice pitch bend on the DataFlowEngine thread. */
     internal fun dispatchSetPitchBend(pitchBend: Double, msgTime: ScoreTime, timeStamp: TimeStamp) {
-        this.pitchBend = pitchBend
-        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
-        val totalPitch = currentPitch + pitchBend
-        val pitchMod = findVoiceSpecialInput("pitch")
-        when (pitchMod) {
-            is InputModule -> pitchMod.receive(Message.FloatValue(now, totalPitch))
-            is AudioInputModule -> pitchMod.passThrough.input.set(0, totalPitch.toFloat())
-        }
+        sender.bendPitch(pitchBend, msgTime)
     }
 
     /** Dispatches a named voice control port update on the DataFlowEngine thread. */
     internal fun dispatchSetPort(portName: String, value: Double, msgTime: ScoreTime, timeStamp: TimeStamp) {
-        val now = if (msgTime != ScoreTime.Zero) msgTime else ScoreClock.now()
-        val mod = findVoiceSpecialInput(portName)
-        when (mod) {
-            is InputModule -> mod.receive(Message.FloatValue(now, value))
-            is AudioInputModule -> mod.passThrough.input.set(0, value.toFloat())
-        }
+        sender.send(portName, value, msgTime)
     }
 
     fun findVoiceSpecialInput(name: String): Module? {

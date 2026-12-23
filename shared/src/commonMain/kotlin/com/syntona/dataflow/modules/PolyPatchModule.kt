@@ -16,10 +16,7 @@ import com.syntona.dataflow.engine.ScheduledEvent
 import com.syntona.dataflow.model.*
 import com.syntona.dataflow.registry.ModuleRegistry
 
-class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch") {
-    override val isAllowedInPolyPatch: Boolean
-        get() = false
-
+class PolyPatchModule(name: String = "polyPatch") : VoicePatchModule(name, "polyPatch") {
     var maxVoices: Int = 8
         private set
 
@@ -36,8 +33,6 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
     var isInitialized = false
         private set
 
-    val voiceInputJack = addVoiceInput("input", isKickable = true)
-
     private val pendingNoteOffs = mutableMapOf<Int, ScheduledEvent>()
 
     internal val auxMixers = mutableMapOf<String, PassThrough>()
@@ -49,40 +44,7 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         graphState.onConnectionAddedCallback = ::syncConnectionAdded
         graphState.onConnectionRemovedCallback = ::syncConnectionRemoved
 
-        // 1. "on" (event kick for triggering envelopes, sample queues, sequencers)
-        val onIn = InputModule().apply { isIntrinsic = true }
-        onIn.name = "on"
-        graphState.addModule(onIn, androidx.compose.ui.geometry.Offset(50f, 50f))
-
-        // 2. "off" (event kick for releasing envelopes, sequencers)
-        val offIn = InputModule().apply { isIntrinsic = true }
-        offIn.name = "off"
-        graphState.addModule(offIn, androidx.compose.ui.geometry.Offset(50f, 100f))
-
-        // 3. "pitch" (event input)
-        val pitchIn = InputModule().apply { isIntrinsic = true }
-        pitchIn.name = "pitch"
-        graphState.addModule(pitchIn, androidx.compose.ui.geometry.Offset(50f, 150f))
-
-        // 4. "amplitude" (event input)
-        val ampIn = InputModule().apply { isIntrinsic = true }
-        ampIn.name = "amplitude"
-        graphState.addModule(ampIn, androidx.compose.ui.geometry.Offset(50f, 200f))
-
-        // 5. "pressure" (event input)
-        val pressIn = InputModule().apply { isIntrinsic = true }
-        pressIn.name = "pressure"
-        graphState.addModule(pressIn, androidx.compose.ui.geometry.Offset(50f, 250f))
-
-        // 6. "duration" (event input, in seconds)
-        val durIn = InputModule().apply { isIntrinsic = true }
-        durIn.name = "duration"
-        graphState.addModule(durIn, androidx.compose.ui.geometry.Offset(50f, 300f))
-
-        // 7. "output" (audio output)
-        val defaultOutput = AudioOutputModule().apply { isIntrinsic = true }
-        defaultOutput.name = "output"
-        graphState.addModule(defaultOutput, androidx.compose.ui.geometry.Offset(450f, 200f))
+        ensureDefaultModulesExist()
     }
 
     override fun setEngine(engine: DataFlowEngine) {
@@ -90,18 +52,6 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         for (voice in voices) {
             voice.setEngine(engine)
         }
-    }
-
-    override fun isReservedInputName(name: String): Boolean = isSpecialVoiceInput(name)
-
-    private fun isSpecialVoiceInput(name: String): Boolean {
-        val n = name.lowercase()
-        if (n == "pitch" || n == "amplitude" || n == "pressure" || n == "duration" || n == "pitchbend" || n == "gate" || n == "on" || n == "off") return true
-        if (n.startsWith("control") && n.length > 7) {
-            val numPart = n.substring(7)
-            return numPart.toIntOrNull() != null
-        }
-        return false
     }
 
     override fun onChildModuleAdded(module: Module) {
@@ -123,30 +73,6 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
             val proposedName = "aOut${outputs.size}"
             module.name = proposedName
             return
-        }
-        if (module is AudioInputModule) {
-            module.patch = this
-            if (isSpecialVoiceInput(module.name)) {
-                return
-            }
-        }
-        if (module is InputModule) {
-            module.patch = this
-            if (isSpecialVoiceInput(module.name)) {
-                return
-            }
-        }
-        if (module is CommandModule) {
-            module.patch = this
-            if (isSpecialVoiceInput(module.name)) {
-                return
-            }
-        }
-        if (module is MidiJackInModule) {
-            module.patch = this
-            if (isSpecialVoiceInput(module.name)) {
-                return
-            }
         }
         super.onChildModuleAdded(module)
     }
@@ -219,67 +145,8 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         updateAutoDisableBindings()
     }
 
-    fun ensureDefaultModulesExist() {
-        val onIn = graphState.modules.find { it is InputModule && it.name == "on" }
-        if (onIn == null) {
-            val newOn = InputModule().apply { isIntrinsic = true }
-            newOn.name = "on"
-            graphState.addModule(newOn, androidx.compose.ui.geometry.Offset(50f, 50f))
-        } else {
-            onIn.isIntrinsic = true
-        }
-
-        val offIn = graphState.modules.find { it is InputModule && it.name == "off" }
-        if (offIn == null) {
-            val newOff = InputModule().apply { isIntrinsic = true }
-            newOff.name = "off"
-            graphState.addModule(newOff, androidx.compose.ui.geometry.Offset(50f, 100f))
-        } else {
-            offIn.isIntrinsic = true
-        }
-
-        val pitchIn = graphState.modules.find { (it is InputModule || it is AudioInputModule) && it.name == "pitch" }
-        if (pitchIn == null) {
-            val newPitch = InputModule().apply { isIntrinsic = true }
-            newPitch.name = "pitch"
-            graphState.addModule(newPitch, androidx.compose.ui.geometry.Offset(50f, 150f))
-        } else {
-            pitchIn.isIntrinsic = true
-        }
-
-        val ampIn = graphState.modules.find { (it is InputModule || it is AudioInputModule) && it.name == "amplitude" }
-        if (ampIn == null) {
-            val newAmp = InputModule().apply { isIntrinsic = true }
-            newAmp.name = "amplitude"
-            graphState.addModule(newAmp, androidx.compose.ui.geometry.Offset(50f, 200f))
-        } else {
-            ampIn.isIntrinsic = true
-        }
-
-        val pressIn = graphState.modules.find { (it is InputModule || it is AudioInputModule) && it.name == "pressure" }
-        if (pressIn == null) {
-            val newPress = InputModule().apply { isIntrinsic = true }
-            newPress.name = "pressure"
-            graphState.addModule(newPress, androidx.compose.ui.geometry.Offset(50f, 250f))
-        } else {
-            pressIn.isIntrinsic = true
-        }
-
-        val durIn = graphState.modules.find { (it is InputModule || it is AudioInputModule) && it.name == "duration" }
-        if (durIn == null) {
-            val newDur = InputModule().apply { isIntrinsic = true }
-            newDur.name = "duration"
-            val pressMod = graphState.modules.find { (it is InputModule || it is AudioInputModule) && it.name == "pressure" }
-            val pressPos = pressMod?.let { graphState.modulePositions[it] }
-            val durPos = if (pressPos != null) {
-                androidx.compose.ui.geometry.Offset(pressPos.x, pressPos.y + 50f)
-            } else {
-                androidx.compose.ui.geometry.Offset(50f, 300f)
-            }
-            graphState.addModule(newDur, durPos)
-        } else {
-            durIn.isIntrinsic = true
-        }
+    override fun ensureDefaultModulesExist() {
+        super.ensureDefaultModulesExist()
 
         if (isStereo) {
             val output2 = graphState.modules.find { it is AudioOutput2Module && (it.name == "output" || it.name == "output2~") }
@@ -302,31 +169,12 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
         }
     }
 
-    /**
-     * Checks if [module] is intrinsic (built-in) to this [PolyPatchModule].
-     */
-    fun isModuleIntrinsic(module: Module): Boolean {
-        if (module.isIntrinsic) return true
+    override fun isModuleIntrinsic(module: Module): Boolean {
+        if (super.isModuleIntrinsic(module)) return true
         if (module is AudioOutputModule && module.name == "output") return true
         if (module is AudioOutput2Module && (module.name == "output" || module.name == "output2~")) return true
-        if ((module is InputModule || module is AudioInputModule) &&
-            (module.name.equals("on", ignoreCase = true) ||
-             module.name.equals("off", ignoreCase = true) ||
-             module.name.equals("pitch", ignoreCase = true) ||
-             module.name.equals("amplitude", ignoreCase = true) ||
-             module.name.equals("pressure", ignoreCase = true) ||
-             module.name.equals("duration", ignoreCase = true) ||
-             module.name.equals("in", ignoreCase = true) ||
-             module.name.equals("input", ignoreCase = true))) {
-            return true
-        }
-        return false
-    }
-
-    override fun canDeleteChildModule(module: Module): Boolean {
-        if (!super.canDeleteChildModule(module)) return false
-        if (isModuleIntrinsic(module)) return false
-        return true
+        return (module is InputModule || module is AudioInputModule) &&
+            (module.name.equals("in", ignoreCase = true) || module.name.equals("input", ignoreCase = true))
     }
 
     override fun onMessageReceived(jack: InputJack, msg: Message) {
@@ -1260,6 +1108,6 @@ class PolyPatchModule(name: String = "polyPatch") : PatchModule(name, "polyPatch
 
     companion object {
         /** Fallback duration (seconds) dispatched to voices on plain NOTE_ON commands. */
-        const val DEFAULT_NOTE_DURATION_SECONDS = 0.3
+        const val DEFAULT_NOTE_DURATION_SECONDS = VoicePatchModule.DEFAULT_NOTE_DURATION_SECONDS
     }
 }

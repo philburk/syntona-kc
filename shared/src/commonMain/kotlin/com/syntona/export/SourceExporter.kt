@@ -20,7 +20,7 @@ import com.syntona.dataflow.modules.KnobModule
 import com.syntona.dataflow.modules.OutputModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PitchToFrequencyModule
-import com.syntona.dataflow.modules.PolyPatchModule
+import com.syntona.dataflow.modules.VoicePatchModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
 import com.syntona.dataflow.modules.XyPadModule
 
@@ -142,11 +142,11 @@ object SourceExporter {
     private val SINK_INPUT_NAMES = setOf("in", "input")
 
     /**
-     * Returns the input~ module named "in" or "input" in a PolyPatch, or null.
+     * Returns the input~ module named "in" or "input" in a PolyPatch or MonoPatch, or null.
      * The exported voice implements UnitSink using that input.
      */
     fun findSinkInput(patch: PatchModule): AudioInputModule? {
-        if (patch !is PolyPatchModule) return null
+        if (patch !is VoicePatchModule) return null
         return patch.graphState.modules.filterIsInstance<AudioInputModule>()
             .firstOrNull { it.name.trim().lowercase() in SINK_INPUT_NAMES }
     }
@@ -439,7 +439,7 @@ object SourceExporter {
         val ignored = mutableListOf<Module>()
         val audio = mutableListOf<Module>()
 
-        val isPoly = patch is PolyPatchModule
+        val isPoly = patch is VoicePatchModule
 
         for (module in patch.graphState.modules) {
             when (module) {

@@ -15,14 +15,15 @@ import com.syntona.dataflow.modules.EnvSegModule
 import com.syntona.dataflow.modules.FaderModule
 import com.syntona.dataflow.modules.InputModule
 import com.syntona.dataflow.modules.KnobModule
+import com.syntona.dataflow.modules.MonoPatchModule
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PitchToFrequencyModule
-import com.syntona.dataflow.modules.PolyPatchModule
 import com.syntona.dataflow.modules.UnitGeneratorModule
+import com.syntona.dataflow.modules.VoicePatchModule
 import com.syntona.dataflow.modules.XyPadModule
 
 /**
- * Generates compile-ready Java source code for JSyn from a Syntona PatchModule or PolyPatchModule.
+ * Generates compile-ready Java source code for JSyn from a Syntona PatchModule or VoicePatchModule.
  */
 object JSynSourceExporter {
 
@@ -47,7 +48,7 @@ object JSynSourceExporter {
             .mapNotNull { it.unit::class.simpleName }
             .filter { it in KSYN_ONLY_UNITS }
             .toMutableList()
-        if (patch !is PolyPatchModule) {
+        if (patch !is VoicePatchModule) {
             val hasPitchToFrequency = patch.graphState.modules.any {
                 it is PitchToFrequencyModule ||
                     (it is UnitGeneratorModule && it.unit is com.softsynth.ksyn.unitgen.PitchToFrequency)
@@ -61,7 +62,7 @@ object JSynSourceExporter {
 
     fun export(patch: PatchModule, rawClassName: String, packageName: String = "com.jsyn.instruments"): String {
         val className = SourceExporter.sanitizeClassName(rawClassName)
-        val isPoly = patch is PolyPatchModule
+        val isPoly = patch is VoicePatchModule // a polyPatch or monoPatch is exported as a voice
 
         val unitMap = mutableMapOf<UnitGeneratorModule, UnitInfo>()
         val usedVarNames = if (isPoly) mutableSetOf("frequency", "amplitude") else mutableSetOf()
@@ -206,6 +207,12 @@ object JSynSourceExporter {
         }
         sb.appendLine(" * This code was exported from Syntona. Rather then editing this file, you may want to")
         sb.appendLine(" * modify the Syntona patch and then re-export this source code.")
+        if (patch is MonoPatchModule) {
+            sb.appendLine(" *")
+            sb.appendLine(" * This was a monoPatch, which returns to a held note when a newer note is released.")
+            sb.appendLine(" * JSyn cannot do that. If you play one of these using a VoiceAllocator then")
+            sb.appendLine(" * releasing the newer note will stop the sound.")
+        }
         sb.appendLine(" */")
 
         val inheritance = when {

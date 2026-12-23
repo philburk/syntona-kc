@@ -9,6 +9,7 @@ import com.syntona.dataflow.editor.JsonValue
 import com.syntona.dataflow.model.Module
 import com.syntona.dataflow.modules.PatchModule
 import com.syntona.dataflow.modules.PolyPatchModule
+import com.syntona.dataflow.modules.VoicePatchModule
 
 /**
  * Registry that discovers and manages sound patches from composeResources/files/sounds/.
@@ -76,22 +77,12 @@ object SoundRegistry {
     }
 
     /**
-     * Instantiates a PatchModule or PolyPatchModule from sound JSON content,
+     * Instantiates a [PatchModule], or a kind that can play notes, from sound JSON content,
      * identical to "Add Patch from File...".
      */
     fun createSoundPatch(name: String, jsonContent: String, resourcePath: String? = null): Module {
         val parsed = try { JsonParser(jsonContent).parse() as? JsonValue.Obj } catch (_: Exception) { null }
-        val fileType = (parsed?.map?.get("type") as? JsonValue.Str)?.value ?: "patch"
-        val isPoly = fileType == "polyPatch" || fileType == "core.polyPatch"
-        val newPatch = if (isPoly) {
-            val poly = PolyPatchModule(name)
-            val maxV = (parsed?.map?.get("maxVoices") as? JsonValue.Num)?.value?.toInt() ?: 4
-            val isStereo = (parsed?.map?.get("isStereo") as? JsonValue.Bool)?.value ?: false
-            poly.initializeVoices(maxV, isStereo = isStereo)
-            poly
-        } else {
-            PatchModule(name)
-        }
+        val newPatch = createPatchForFile(name, parsed)
         (parsed?.map?.get("windowX") as? JsonValue.Num)?.value?.let { newPatch.windowX = it.toFloat() }
         (parsed?.map?.get("windowY") as? JsonValue.Num)?.value?.let { newPatch.windowY = it.toFloat() }
         (parsed?.map?.get("windowWidth") as? JsonValue.Num)?.value?.let { newPatch.windowWidth = it.toFloat() }
@@ -108,7 +99,7 @@ object SoundRegistry {
                 newPatch.clearVoices()
             }
             GraphSerializer.deserialize(newPatch.graphState, jsonContent, Offset.Zero, 1.0f)
-            if (newPatch is PolyPatchModule) {
+            if (newPatch is VoicePatchModule) {
                 newPatch.ensureDefaultModulesExist()
             }
         } finally {
