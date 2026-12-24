@@ -3405,6 +3405,21 @@ class ScoreModuleTest {
         )
         assertEquals(1, trumpetRec.staffCount)
         assertEquals(Clef.TREBLE, trumpetRec.clef)
+
+        for (reed in listOf(InstrumentPreset.CLARINET, InstrumentPreset.OBOE)) {
+            val reedRec = ScoreInstrumentPart.recommendStaffSetup(reed.minMidiPitch, reed.maxMidiPitch)
+            assertEquals(1, reedRec.staffCount, reed.displayName)
+            assertEquals(Clef.TREBLE, reedRec.clef, reed.displayName)
+        }
+    }
+
+    @Test
+    fun testReedPresetsMatchMusicXmlCatalog() {
+        for (reed in listOf(InstrumentPreset.CLARINET, InstrumentPreset.OBOE)) {
+            val entry = MusicXmlInstrumentCatalog.entries.first { it.soundId == reed.musicXmlSound }
+            assertEquals(entry.midiProgram, reed.midiProgram, reed.displayName)
+            assertEquals(entry.instrumentType, reed.instrumentType, reed.displayName)
+        }
     }
 
     @Test

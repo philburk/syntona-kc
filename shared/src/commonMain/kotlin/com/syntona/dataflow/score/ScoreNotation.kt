@@ -835,6 +835,8 @@ enum class InstrumentPreset(
     GUITAR("Guitar", InstrumentType.PLUCKED_STRINGS, 40, 83, "pluck.guitar.nylon-string", 25),
     PIANO("Piano", InstrumentType.KEYBOARDS, 21, 108, "keyboard.piano", 1),
     TRUMPET("Trumpet", InstrumentType.BRASS, 52, 86, "brass.trumpet.bflat", 57),
+    CLARINET("Clarinet", InstrumentType.WOODWIND, 50, 94, "wind.reed.clarinet.bflat", 72),
+    OBOE("Oboe", InstrumentType.WOODWIND, 58, 91, "wind.reed.oboe", 69),
 }
 
 /** Clef and staff count recommendation derived automatically from an instrument's playable pitch range. */

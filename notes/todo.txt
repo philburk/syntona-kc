@@ -5,6 +5,10 @@ MAKE SOME MUSIC!
 
 Bug: occasional audio output glitches can be heard. They do not show up in the Captured WAV file.
 
+Bug 4 violin quarter notes sounds like a whole note. No separation! Same behavior in 0.8.8.
+
+Make showMany expandable window.
+
 Humanize: Add random offset in grid* that will affect amplitude or value.
 
 Add more physical models. Modal resonators, violin, guitar body, reed with feedback.
